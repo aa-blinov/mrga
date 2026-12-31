@@ -4,6 +4,17 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.5] - 2027-01-01
+
+### Fixed
+
+- Fixed `Cmd/Ctrl+R` so it reloads the active feed (or user profile) and syncs account metadata instead of only refreshing the account snapshot.
+
+### Added
+
+- Spinning refresh icon (`aria-busy`) and smooth scroll-to-top when refreshing the feed via `TopBar` or `Cmd/Ctrl+R`.
+- Layout-independent keyboard shortcut resolution (`src/core/keyboard-layout.ts`) so all shortcuts work identically in English and Russian ЙЦУКЕН layouts across the shell (`App.tsx`), `VideoPlayer`, `Lightbox`, and `reddit-dom.ts` (including physical `event.code`, Cyrillic fallback, and Russian macOS `Shift+7` for `?`).
+
 ## [1.1.4] - 2026-12-31
 
 ### Added

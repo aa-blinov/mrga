@@ -2,6 +2,8 @@ import type { RedditCustomFeed } from './reddit-types'
 import { normalizeSubredditName } from './settings-store'
 import { classifyUrl, toOldRedditUrl } from './url-router'
 
+import { resolveShortcutKey } from './keyboard-layout'
+
 export interface AccountSnapshot {
   loggedIn: boolean
   username: string | null
@@ -295,9 +297,9 @@ export function handleRedditKeydown(
   pane: 'feed' | 'thread',
   callbacks: KeyboardCallbacks
 ): boolean {
-  const key = event.key
+  const key = resolveShortcutKey(event)
 
-  if ((event.metaKey || event.ctrlKey) && key.toLowerCase() === 'k') {
+  if ((event.metaKey || event.ctrlKey) && key === 'k') {
     event.preventDefault()
     callbacks.onOpenQuickSwitcher()
     return true

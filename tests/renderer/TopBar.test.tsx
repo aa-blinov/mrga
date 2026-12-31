@@ -145,4 +145,15 @@ describe('TopBar', () => {
       'Silent mode on (click to unmute videos)'
     )
   })
+
+  it('shows spinning indicator and aria-busy when refreshing feed', () => {
+    const { rerender } = render(<TopBar {...defaultProps} refreshing={false} />)
+    const refreshBtn = screen.getByRole('button', { name: /refresh feed/i })
+    expect(refreshBtn).toHaveAttribute('aria-busy', 'false')
+    expect(refreshBtn.querySelector('svg')).not.toHaveClass('is-spinning')
+
+    rerender(<TopBar {...defaultProps} refreshing={true} />)
+    expect(refreshBtn).toHaveAttribute('aria-busy', 'true')
+    expect(refreshBtn.querySelector('svg')).toHaveClass('is-spinning')
+  })
 })

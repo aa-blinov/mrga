@@ -6,6 +6,7 @@ import {
   NARROW_BREAKPOINT
 } from '@core/layout-bounds'
 import { filterFeedPosts } from '@core/feed-filters'
+import { resolveShortcutKey } from '@core/keyboard-layout'
 import {
   getCurrentFeedLocation,
   pushFeedHistory,
@@ -761,6 +762,24 @@ export function App() {
     []
   )
 
+  const triggerRefresh = useCallback(() => {
+    const cur = stateRef.current
+    if (cur.authRequired || cur.modernOverlayUrl) {
+      window.mrga?.refreshFeed()
+      return
+    }
+    const scrollEl = document.querySelector('.mrga-feed-scroll')
+    if (scrollEl) {
+      scrollEl.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+    if (cur.activeUser) {
+      setProfileNonce((n) => n + 1)
+    } else {
+      setFeedNonce((n) => n + 1)
+      window.mrga?.refreshFeed()
+    }
+  }, [])
+
   useEffect(() => {
     const bridge = window.mrga
     if (!bridge) {
@@ -775,8 +794,9 @@ export function App() {
       if (mounted) setState(snapshot)
     })
     const offCmd = bridge.onShellCommand((cmd) => {
-      if (cmd === 'quick-switcher') setModal('switcher')
-      else if (cmd === 'shortcuts') setModal('shortcuts')
+      if (cmd === 'quick-switcher') setModal((m) => (m === 'switcher' ? 'none' : 'switcher'))
+      else if (cmd === 'shortcuts') setModal((m) => (m === 'shortcuts' ? 'none' : 'shortcuts'))
+      else if (cmd === 'refresh-feed') triggerRefresh()
       else if (cmd === 'find-in-thread') {
         if (activePermalinkRef.current) setFindRequestNonce((n) => n + 1)
       } else if (cmd === 'toggle-sidebar') {
@@ -794,7 +814,7 @@ export function App() {
       offState()
       offCmd()
     }
-  }, [closeThread])
+  }, [closeThread, triggerRefresh])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', state.settings.theme)
@@ -877,31 +897,38 @@ export function App() {
           target.tagName === 'SELECT' ||
           target.isContentEditable)
 
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      const key = resolveShortcutKey(event)
+
+      if ((event.metaKey || event.ctrlKey) && key === 'k') {
         event.preventDefault()
         setModal((m) => (m === 'switcher' ? 'none' : 'switcher'))
         return
       }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+      if ((event.metaKey || event.ctrlKey) && key === 'f') {
         if (activePermalinkRef.current && !stateRef.current.modernOverlayUrl) {
           event.preventDefault()
           setFindRequestNonce((n) => n + 1)
         }
         return
       }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
+      if ((event.metaKey || event.ctrlKey) && key === 'b') {
         event.preventDefault()
         updateSettings({ sidebarCollapsed: !stateRef.current.settings.sidebarCollapsed })
         return
       }
-      if ((event.metaKey || event.ctrlKey) && event.key === '\\') {
+      if ((event.metaKey || event.ctrlKey) && key === '\\') {
         event.preventDefault()
         window.mrga?.toggleFocusMode()
         return
       }
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && key === 'r') {
+        event.preventDefault()
+        triggerRefresh()
+        return
+      }
       if (
         !editable &&
-        ((event.metaKey && event.key === '[') || (event.altKey && event.key === 'ArrowLeft'))
+        ((event.metaKey && key === '[') || (event.altKey && key === 'ArrowLeft'))
       ) {
         if (
           resolveBackTarget(feedHistoryRef.current, getCurrentFeedLocation(stateRef.current)).target
@@ -913,17 +940,17 @@ export function App() {
       }
       if (editable || event.metaKey || event.ctrlKey || event.altKey) return
 
-      if (event.key === '/') {
+      if (key === '/') {
         event.preventDefault()
         setModal('switcher')
         return
       }
-      if (event.key === '?') {
+      if (key === '?') {
         event.preventDefault()
         setModal((m) => (m === 'shortcuts' ? 'none' : 'shortcuts'))
         return
       }
-      if (event.key === 'Escape') {
+      if (key === 'Escape') {
         if (modalRef.current !== 'none') setModal('none')
         else if (stateRef.current.modernOverlayUrl) window.mrga?.closeModern()
         else if (activePermalinkRef.current || activeInboxItemRef.current) closeThread()
@@ -938,12 +965,12 @@ export function App() {
         return
       }
 
-      if (event.key === 'n' && activePermalinkRef.current) {
+      if (key === 'n' && activePermalinkRef.current) {
         event.preventDefault()
         jumpThreadRootBranch(1)
         return
       }
-      if (event.key === 'p' && activePermalinkRef.current) {
+      if (key === 'p' && activePermalinkRef.current) {
         event.preventDefault()
         jumpThreadRootBranch(-1)
         return
@@ -952,11 +979,11 @@ export function App() {
       const list = visiblePostsRef.current
       if (list.length === 0) return
 
-      if (event.key === 'j' || event.key === 'k') {
+      if (key === 'j' || key === 'k') {
         event.preventDefault()
         const idx = list.findIndex((p) => p.id === selectedIdRef.current)
         const nextIdx =
-          event.key === 'j'
+          key === 'j'
             ? Math.min(list.length - 1, idx < 0 ? 0 : idx + 1)
             : Math.max(0, idx < 0 ? list.length - 1 : idx - 1)
         const nextPost = list[nextIdx]
@@ -970,16 +997,16 @@ export function App() {
       const currentPost = list.find((p) => p.id === selectedIdRef.current)
       if (!currentPost) return
 
-      if (event.key === 'Enter' || event.key === 'o') {
+      if (key === 'Enter' || key === 'o') {
         event.preventDefault()
         openPost(currentPost)
-      } else if (event.key === 'u') {
+      } else if (key === 'u') {
         void handleVotePost(currentPost, currentPost.likes === true ? 0 : 1)
-      } else if (event.key === 'd') {
+      } else if (key === 'd') {
         void handleVotePost(currentPost, currentPost.likes === false ? 0 : -1)
-      } else if (event.key === 's') {
+      } else if (key === 's') {
         void handleSavePost(currentPost, !currentPost.saved)
-      } else if (event.key === 'h') {
+      } else if (key === 'h') {
         void handleHidePost(currentPost)
       }
     }
@@ -999,7 +1026,7 @@ export function App() {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('mouseup', onMouseUp)
     }
-  }, [closeThread, handleGoBack, handleHidePost, handleSavePost, handleVotePost, openPost, updateSettings])
+  }, [closeThread, handleGoBack, handleHidePost, handleSavePost, handleVotePost, openPost, triggerRefresh, updateSettings])
 
   useEffect(() => {
     if (!dragging) return
@@ -1370,6 +1397,7 @@ export function App() {
         shortcutsOpen={modal === 'shortcuts'}
         newPostOpen={modal === 'submit-post'}
         videoMuted={state.settings.videoMuted}
+        refreshing={feedLoading || profileLoading}
         updateInfo={updateDismissed ? null : state.updateInfo}
         onDismissUpdate={() => setUpdateDismissed(true)}
         onOpenUpdate={handleOpenExternal}
@@ -1391,11 +1419,7 @@ export function App() {
             )
           }
         }}
-        onRefreshFeed={() => {
-          if (state.authRequired || state.modernOverlayUrl) window.mrga?.refreshFeed()
-          else if (state.activeUser) setProfileNonce((n) => n + 1)
-          else setFeedNonce((n) => n + 1)
-        }}
+        onRefreshFeed={triggerRefresh}
         onOpenShortcuts={() => setModal((m) => (m === 'shortcuts' ? 'none' : 'shortcuts'))}
         onOpenSettings={() => setModal((m) => (m === 'settings' ? 'none' : 'settings'))}
       />

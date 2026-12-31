@@ -290,4 +290,24 @@ describe('VideoPlayer', () => {
     expect(video.muted).toBe(true)
     expect(audio.muted).toBe(true)
   })
+
+  it('supports Russian keyboard layout for mute shortcut (KeyM / ь)', () => {
+    const loadMock = vi.fn()
+    Object.defineProperty(HTMLMediaElement.prototype, 'load', {
+      configurable: true,
+      value: loadMock
+    })
+
+    const { container } = render(
+      <VideoPlayer src="https://v.redd.it/clip-ru/CMAF_720.mp4" autoPlay={false} />
+    )
+    const stage = container.querySelector('.mrga-player') as HTMLDivElement
+    const video = container.querySelector('video.mrga-media-video') as HTMLVideoElement
+    expect(video.muted).toBe(false)
+
+    fireEvent.keyDown(stage, { key: 'ь', code: 'KeyM' })
+    expect(video.muted).toBe(true)
+    fireEvent.keyDown(stage, { key: 'ь', code: 'KeyM' })
+    expect(video.muted).toBe(false)
+  })
 })

@@ -3049,3 +3049,19 @@ body:has(.mrga-modal-backdrop:not([data-state='closing']), .mrga-drawer-backdrop
     transition: none;
   }
 }
+
+@keyframes mrga-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.mrga-icon-btn .is-spinning {
+  animation: mrga-spin 700ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mrga-icon-btn .is-spinning {
+    animation: none;
+  }
+}

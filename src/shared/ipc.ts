@@ -122,6 +122,7 @@ export type ShellCommand =
   | 'toggle-sidebar'
   | 'toggle-focus'
   | 'find-in-thread'
+  | 'refresh-feed'
 
 export interface MrgaBridge {
   getState: () => Promise<ShellStateSnapshot>

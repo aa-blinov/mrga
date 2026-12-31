@@ -18,6 +18,7 @@ export interface TopBarProps {
   shortcutsOpen?: boolean
   newPostOpen?: boolean
   videoMuted?: boolean
+  refreshing?: boolean
   updateInfo?: UpdateCheckResult | null
   onDismissUpdate?: () => void
   onOpenUpdate?: (url: string) => void
@@ -38,6 +39,7 @@ export function TopBar({
   shortcutsOpen = false,
   newPostOpen = false,
   videoMuted = false,
+  refreshing = false,
   updateInfo = null,
   onDismissUpdate,
   onOpenUpdate,
@@ -150,10 +152,11 @@ export function TopBar({
           type="button"
           className="mrga-icon-btn"
           aria-label="Refresh feed"
+          aria-busy={refreshing}
           data-tooltip="Refresh feed (Cmd/Ctrl+R)"
           onClick={onRefreshFeed}
         >
-          <IconRefresh />
+          <IconRefresh className={refreshing ? 'is-spinning' : undefined} />
         </button>
 
         <button

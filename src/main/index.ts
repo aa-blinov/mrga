@@ -255,7 +255,7 @@ function buildAppMenu(getVm: () => ViewManager | null): void {
         {
           label: 'Refresh Feed',
           accelerator: 'CmdOrCtrl+R',
-          click: () => getVm()?.refreshFeed()
+          click: () => getVm()?.sendShellCommand('refresh-feed')
         },
         { type: 'separator' },
         { role: 'resetZoom' },

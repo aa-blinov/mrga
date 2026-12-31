@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { resolveShortcutKey } from '@core/keyboard-layout'
 import { useAnimatedPresence } from '../hooks/useAnimatedPresence'
 import {
   IconCheck,
@@ -111,22 +112,23 @@ export function Lightbox({
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      const key = resolveShortcutKey(event)
+      if (key === 'Escape') {
         event.preventDefault()
         onClose()
-      } else if (event.key === 'ArrowLeft') {
+      } else if (key === 'ArrowLeft') {
         event.preventDefault()
         stepIndex(-1)
-      } else if (event.key === 'ArrowRight') {
+      } else if (key === 'ArrowRight') {
         event.preventDefault()
         stepIndex(1)
-      } else if (event.key === '+' || event.key === '=') {
+      } else if (key === '+' || key === '=') {
         event.preventDefault()
         applyZoom(zoom + 0.5)
-      } else if (event.key === '-') {
+      } else if (key === '-') {
         event.preventDefault()
         applyZoom(zoom - 0.5)
-      } else if (event.key === '0') {
+      } else if (key === '0') {
         event.preventDefault()
         applyZoom(1)
       }

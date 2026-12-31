@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { resolveShortcutKey } from '@core/keyboard-layout'
 import {
   IconExitFullscreen,
   IconFullscreen,
@@ -357,17 +358,18 @@ export const VideoPlayer = memo(function VideoPlayer({
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement | null
     if (target?.tagName === 'INPUT') return
+    const key = resolveShortcutKey(event)
 
-    if (event.key === ' ') {
+    if (key === ' ') {
       event.preventDefault()
       togglePlay()
-    } else if (event.key.toLowerCase() === 'm') {
+    } else if (key === 'm') {
       event.preventDefault()
       toggleMute()
-    } else if (event.key.toLowerCase() === 'f') {
+    } else if (key === 'f') {
       event.preventDefault()
       toggleFullscreen()
-    } else if (event.key === 'ArrowLeft') {
+    } else if (key === 'ArrowLeft') {
       event.preventDefault()
       if (videoRef.current) {
         const next = Math.max(0, videoRef.current.currentTime - 5)
