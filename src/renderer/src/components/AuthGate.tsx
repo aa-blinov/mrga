@@ -19,6 +19,9 @@ export function AuthGate({ signingIn, onSignIn, onRetry }: AuthGateProps) {
           standard login page and returns straight to old.reddit.com once complete.
         </p>
         <div className="mrga-state-actions">
+          <button type="button" className="mrga-btn" onClick={onRetry}>
+            Retry Old Reddit
+          </button>
           <button
             type="button"
             className="mrga-btn mrga-btn-accent"
@@ -26,9 +29,6 @@ export function AuthGate({ signingIn, onSignIn, onRetry }: AuthGateProps) {
             onClick={onSignIn}
           >
             {signingIn ? 'Opening Reddit sign-in...' : 'Sign in with Reddit'}
-          </button>
-          <button type="button" className="mrga-btn" onClick={onRetry}>
-            Retry Old Reddit
           </button>
         </div>
       </div>

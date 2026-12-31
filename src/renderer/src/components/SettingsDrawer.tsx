@@ -5,6 +5,7 @@ import {
   MIN_FONT_SCALE,
   type MrgaSettings
 } from '@core/settings-store'
+import { useAnimatedPresence } from '../hooks/useAnimatedPresence'
 import { IconClose } from './Icons'
 
 export interface SettingsDrawerProps {
@@ -15,6 +16,8 @@ export interface SettingsDrawerProps {
 }
 
 export function SettingsDrawer({ open, settings, onUpdateSettings, onClose }: SettingsDrawerProps) {
+  const { mounted, state } = useAnimatedPresence(open, 160)
+
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -27,16 +30,23 @@ export function SettingsDrawer({ open, settings, onUpdateSettings, onClose }: Se
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [open, onClose])
 
-  if (!open) return null
+  if (!mounted) return null
 
   return (
     <div
       className="mrga-drawer-backdrop"
+      data-state={state}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="mrga-drawer" role="dialog" aria-modal="true" aria-labelledby="mrga-settings-title">
+      <div
+        className="mrga-drawer"
+        data-state={state}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mrga-settings-title"
+      >
         <div className="mrga-modal-header">
           <h2 id="mrga-settings-title">Settings</h2>
           <button type="button" className="mrga-icon-btn" aria-label="Close settings" onClick={onClose}>

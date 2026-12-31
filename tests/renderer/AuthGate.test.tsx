@@ -12,6 +12,10 @@ describe('AuthGate', () => {
     render(<AuthGate signingIn={false} onSignIn={onSignIn} onRetry={onRetry} />)
 
     expect(screen.getByRole('heading', { name: 'Sign in to use Old Reddit' })).toBeInTheDocument()
+    const buttons = screen.getAllByRole('button')
+    expect(buttons[0]).toHaveAccessibleName('Retry Old Reddit')
+    expect(buttons[1]).toHaveAccessibleName('Sign in with Reddit')
+
     await user.click(screen.getByRole('button', { name: 'Sign in with Reddit' }))
     await user.click(screen.getByRole('button', { name: 'Retry Old Reddit' }))
 

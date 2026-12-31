@@ -1,12 +1,12 @@
 # MRGA Design System
 
-> Reading this as: high-density split-pane desktop Reddit client for power readers, in a calm matte Obsidian Studio visual language (with an Editorial Paper light companion), dial `ENERGY 1 / RHYTHM 2 / MOTION 1`.
+> Reading this as: high-density split-pane desktop Reddit client for power readers, in a calm matte Obsidian Studio visual language (with an Editorial Paper light companion), dial `ENERGY 1 / RHYTHM 2 / MOTION 2`.
 
 ## Dials
 
 - **ENERGY 1 (Calm):** matte flat surfaces, no neon glows, no gradients, content leads.
 - **RHYTHM 2 (Balanced):** uniform dense post rows in the feed paired with generous readable measure and vertical indentation rhythm in the thread reader.
-- **MOTION 1 (Static):** crisp hover, active, and focus state transitions only; zero decorative loops, zero bounces. Respects `prefers-reduced-motion: reduce`.
+- **MOTION 2 (Balanced transitions):** crisp 150-180ms cubic-bezier ease-out transitions on sidebar collapse, drawer slide, modal enter/exit, and hover/active states for spatial continuity; zero decorative loops, zero bounces. Respects `prefers-reduced-motion: reduce`.
 
 ## Palette (Max 2 core neutrals + 1 accent)
 

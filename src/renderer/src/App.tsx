@@ -89,8 +89,16 @@ export function App() {
   }, [state.settings.theme])
 
   useEffect(() => {
-    const open = modal !== 'none'
-    window.mrga?.setOverlayOpen(open)
+    const bridge = window.mrga
+    if (!bridge) return
+    if (modal !== 'none') {
+      bridge.setOverlayOpen(true)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      bridge.setOverlayOpen(false)
+    }, 165)
+    return () => window.clearTimeout(timer)
   }, [modal])
 
   useEffect(() => {
@@ -239,7 +247,7 @@ export function App() {
         />
 
         <main className="mrga-main" aria-label="Reddit workspace">
-          {state.authRequired && !state.modernOverlayUrl && modal === 'none' && (
+          {state.authRequired && !state.modernOverlayUrl && (
             <AuthGate
               signingIn={state.signingIn}
               onSignIn={() => window.mrga?.openSignIn()}

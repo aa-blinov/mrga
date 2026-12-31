@@ -1,6 +1,6 @@
 import { join } from 'path'
 import { BrowserWindow, WebContentsView, session, shell } from 'electron'
-import { computeLayoutBounds } from '../core/layout-bounds'
+import { computeLayoutBounds, DEFAULT_SIDEBAR_WIDTH } from '../core/layout-bounds'
 import { shouldBlockRequest } from '../core/network-filter'
 import type { AccountSnapshot } from '../core/reddit-dom'
 import {
@@ -58,6 +58,8 @@ export class ViewManager {
   private wwwBootstrapped = false
   private isNarrow = false
   private isDestroyed = false
+  private animatedSidebarWidth: number | null = null
+  private sidebarAnimTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(win: BrowserWindow) {
     this.win = win
@@ -336,13 +338,54 @@ export class ViewManager {
     this.win.webContents.send(IPC.SHELL_COMMAND, command)
   }
 
+  private stopSidebarAnimation(): void {
+    if (this.sidebarAnimTimer) {
+      clearInterval(this.sidebarAnimTimer)
+      this.sidebarAnimTimer = null
+    }
+    this.animatedSidebarWidth = null
+  }
+
+  private animateSidebarWidth(fromCollapsed: boolean, toCollapsed: boolean): void {
+    this.stopSidebarAnimation()
+    if (fromCollapsed === toCollapsed || this.authRequired || this.shellOverlayOpen) {
+      this.updateBounds()
+      return
+    }
+    const startWidth = fromCollapsed ? 0 : DEFAULT_SIDEBAR_WIDTH
+    const endWidth = toCollapsed ? 0 : DEFAULT_SIDEBAR_WIDTH
+    const durationMs = 180
+    const startedAt = Date.now()
+
+    this.animatedSidebarWidth = startWidth
+    this.updateBounds()
+
+    this.sidebarAnimTimer = setInterval(() => {
+      if (this.isDestroyed || this.win.isDestroyed()) {
+        this.stopSidebarAnimation()
+        return
+      }
+      const elapsed = Date.now() - startedAt
+      const progress = Math.min(1, elapsed / durationMs)
+      const eased = 1 - Math.pow(1 - progress, 3)
+      this.animatedSidebarWidth = Math.round(startWidth + (endWidth - startWidth) * eased)
+      this.updateBounds()
+      if (progress >= 1) {
+        this.stopSidebarAnimation()
+        this.updateBounds()
+      }
+    }, 16)
+  }
+
   public updateBounds(): void {
     if (this.isDestroyed || this.win.isDestroyed()) return
     const [windowWidth, windowHeight] = this.win.getContentSize()
+    const isAnimatingSidebar = this.animatedSidebarWidth !== null
     const bounds = computeLayoutBounds({
       windowWidth,
       windowHeight,
-      sidebarCollapsed: this.settings.sidebarCollapsed,
+      sidebarCollapsed: isAnimatingSidebar ? false : this.settings.sidebarCollapsed,
+      sidebarWidth: isAnimatingSidebar ? this.animatedSidebarWidth! : undefined,
       splitRatio: this.settings.splitRatio,
       hasActiveThread: Boolean(this.thread.url),
       threadStatus: this.thread.status,
@@ -517,6 +560,7 @@ export class ViewManager {
   }
 
   public updateSettings(partial: Partial<MrgaSettings>): void {
+    const prevCollapsed = this.settings.sidebarCollapsed
     this.settings = sanitizeSettings({ ...this.settings, ...partial })
     savePersistedSettings(this.settings)
 
@@ -529,7 +573,11 @@ export class ViewManager {
     this.feedView.webContents.send(IPC.APPLY_SETTINGS, this.settings)
     this.threadView.webContents.send(IPC.APPLY_SETTINGS, this.settings)
 
-    this.updateBounds()
+    if (typeof partial.sidebarCollapsed === 'boolean' && prevCollapsed !== this.settings.sidebarCollapsed) {
+      this.animateSidebarWidth(prevCollapsed, this.settings.sidebarCollapsed)
+    } else {
+      this.updateBounds()
+    }
     this.emitState()
   }
 
@@ -558,6 +606,7 @@ export class ViewManager {
   }
 
   public dispose(): void {
+    this.stopSidebarAnimation()
     this.isDestroyed = true
   }
 }

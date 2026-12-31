@@ -119,9 +119,6 @@ export function DetailPane({
             <h2>Could not load thread</h2>
             <p>{thread.errorMessage || 'An unexpected network error occurred.'}</p>
             <div className="mrga-state-actions">
-              <button type="button" className="mrga-btn mrga-btn-accent" onClick={onRetryThread}>
-                Retry
-              </button>
               {thread.url && (
                 <button
                   type="button"
@@ -131,6 +128,9 @@ export function DetailPane({
                   Open in browser
                 </button>
               )}
+              <button type="button" className="mrga-btn mrga-btn-accent" onClick={onRetryThread}>
+                Retry
+              </button>
             </div>
           </div>
         </div>
