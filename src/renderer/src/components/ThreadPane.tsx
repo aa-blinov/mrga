@@ -1404,7 +1404,7 @@ export function ThreadPane({
                 className="mrga-icon-btn"
                 aria-label="Find in comments"
                 aria-pressed={findOpen}
-                title="Find in comments (Cmd/Ctrl+F)"
+                data-tooltip="Find in comments (Cmd/Ctrl+F)"
                 onClick={() => {
                   setFindOpen((prev) => {
                     const next = !prev
@@ -1420,7 +1420,9 @@ export function ThreadPane({
                 className="mrga-icon-btn"
                 aria-label={focusMode ? 'Exit reading focus mode' : 'Expand reading pane'}
                 aria-pressed={focusMode}
-                title="Expand reading pane (Cmd/Ctrl+\)"
+                data-tooltip={
+                  focusMode ? 'Exit focus mode (Cmd/Ctrl+\\)' : 'Expand reading pane (Cmd/Ctrl+\\)'
+                }
                 onClick={onToggleFocusMode}
               >
                 <IconExpand />
@@ -1429,7 +1431,7 @@ export function ThreadPane({
                 type="button"
                 className="mrga-icon-btn"
                 aria-label="Open in browser"
-                title="Open in system browser"
+                data-tooltip="Open in browser"
                 onClick={() => onOpenExternal(fullPermalink)}
               >
                 <IconExternal />
@@ -1441,7 +1443,8 @@ export function ThreadPane({
               type="button"
               className="mrga-icon-btn"
               aria-label="Close thread"
-              title="Close thread (Esc)"
+              data-tooltip="Close thread (Esc)"
+              data-tooltip-align="right"
               onClick={onCloseThread}
             >
               <IconClose />

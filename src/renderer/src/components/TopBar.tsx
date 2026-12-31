@@ -12,6 +12,9 @@ import {
 export interface TopBarProps {
   sidebarCollapsed: boolean
   modernOpen: boolean
+  settingsOpen?: boolean
+  shortcutsOpen?: boolean
+  newPostOpen?: boolean
   updateInfo?: UpdateCheckResult | null
   onDismissUpdate?: () => void
   onOpenUpdate?: (url: string) => void
@@ -27,6 +30,9 @@ export interface TopBarProps {
 export function TopBar({
   sidebarCollapsed,
   modernOpen,
+  settingsOpen = false,
+  shortcutsOpen = false,
+  newPostOpen = false,
   updateInfo = null,
   onDismissUpdate,
   onOpenUpdate,
@@ -46,12 +52,13 @@ export function TopBar({
           className="mrga-icon-btn"
           aria-label="Toggle sidebar"
           aria-expanded={!sidebarCollapsed}
-          title="Toggle sidebar (Cmd/Ctrl+B)"
+          data-tooltip={sidebarCollapsed ? 'Show sidebar (Cmd/Ctrl+B)' : 'Hide sidebar (Cmd/Ctrl+B)'}
+          data-tooltip-align="left"
           onClick={onToggleSidebar}
         >
           <IconSidebar />
         </button>
-        <h1 className="mrga-wordmark" title="Misha's Reddit Great Again">
+        <h1 className="mrga-wordmark" data-tooltip="Misha's Reddit Great Again" data-tooltip-align="left">
           MRGA
         </h1>
       </div>
@@ -108,7 +115,8 @@ export function TopBar({
             type="button"
             className="mrga-icon-btn"
             aria-label="New post"
-            title="New post"
+            aria-pressed={newPostOpen}
+            data-tooltip={newPostOpen ? 'Close new post' : 'New post'}
             onClick={onOpenNewPost}
           >
             <IconSquarePen />
@@ -119,7 +127,7 @@ export function TopBar({
           type="button"
           className="mrga-icon-btn"
           aria-label="Refresh feed"
-          title="Refresh feed"
+          data-tooltip="Refresh feed (Cmd/Ctrl+R)"
           onClick={onRefreshFeed}
         >
           <IconRefresh />
@@ -129,7 +137,8 @@ export function TopBar({
           type="button"
           className="mrga-icon-btn"
           aria-label="Keyboard shortcuts"
-          title="Keyboard shortcuts (?)"
+          aria-pressed={shortcutsOpen}
+          data-tooltip={shortcutsOpen ? 'Close shortcuts (?)' : 'Keyboard shortcuts (?)'}
           onClick={onOpenShortcuts}
         >
           <IconKeyboard />
@@ -139,7 +148,9 @@ export function TopBar({
           type="button"
           className="mrga-icon-btn"
           aria-label="Settings"
-          title="Settings"
+          aria-pressed={settingsOpen}
+          data-tooltip={settingsOpen ? 'Close settings' : 'Settings'}
+          data-tooltip-align="right"
           onClick={onOpenSettings}
         >
           <IconSettings />

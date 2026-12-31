@@ -8,14 +8,14 @@ Downloads and overview: [aa-blinov.github.io/mrga](https://aa-blinov.github.io/m
 
 ## Install
 
-Download prebuilt installers for `v1.1.1` from [GitHub Releases](https://github.com/aa-blinov/mrga/releases/tag/v1.1.1):
+Download prebuilt installers for `v1.1.2` from [GitHub Releases](https://github.com/aa-blinov/mrga/releases/tag/v1.1.2):
 
 | Platform | Package |
 | --- | --- |
-| macOS (Apple Silicon) | `MRGA-1.1.1-mac-arm64.dmg` or `MRGA-1.1.1-mac-arm64.zip` |
-| macOS (Intel) | `MRGA-1.1.1-mac-x64.dmg` or `MRGA-1.1.1-mac-x64.zip` |
-| Windows (x64) | `MRGA-1.1.1-win-x64-setup.exe` or `MRGA-1.1.1-win-x64-portable.exe` |
-| Linux (x64) | `MRGA-1.1.1-linux-x86_64.AppImage` or `MRGA-1.1.1-linux-amd64.deb` |
+| macOS (Apple Silicon) | `MRGA-1.1.2-mac-arm64.dmg` or `MRGA-1.1.2-mac-arm64.zip` |
+| macOS (Intel) | `MRGA-1.1.2-mac-x64.dmg` or `MRGA-1.1.2-mac-x64.zip` |
+| Windows (x64) | `MRGA-1.1.2-win-x64-setup.exe` or `MRGA-1.1.2-win-x64-portable.exe` |
+| Linux (x64) | `MRGA-1.1.2-linux-x86_64.AppImage` or `MRGA-1.1.2-linux-amd64.deb` |
 
 Every release publishes `SHA256SUMS.txt` so you can verify downloads locally:
 

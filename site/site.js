@@ -258,7 +258,7 @@
     }
   };
 
-  var version = document.documentElement.getAttribute("data-version") || "1.1.1";
+  var version = document.documentElement.getAttribute("data-version") || "1.1.2";
   var currentLang = document.documentElement.lang === "ru" ? "ru" : "en";
 
   function t(key) {

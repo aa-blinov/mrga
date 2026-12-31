@@ -348,7 +348,8 @@ export function FeedPane({
               type="button"
               className="mrga-icon-btn mrga-pane-back-btn"
               aria-label={backLabel ? `Back to ${backLabel}` : 'Back'}
-              title={backLabel ? `Back to ${backLabel} (Cmd+[ / Alt+Left)` : 'Back'}
+              data-tooltip={backLabel ? `Back to ${backLabel} (Cmd+[ / Alt+Left)` : 'Back'}
+              data-tooltip-align="left"
               onClick={onGoBack}
             >
               <IconArrowLeft width={15} height={15} />
@@ -375,7 +376,7 @@ export function FeedPane({
               type="button"
               className="mrga-icon-btn"
               aria-label="Community info and rules"
-              title="Community info and rules"
+              data-tooltip="Community info and rules"
               onClick={onOpenSubredditInfo}
             >
               <IconInfo width={15} height={15} />
@@ -386,7 +387,7 @@ export function FeedPane({
               type="button"
               className="mrga-icon-btn"
               aria-label="Create new post"
-              title="Create new post"
+              data-tooltip="Create new post"
               onClick={onOpenNewPost}
             >
               <IconSquarePen width={15} height={15} />

@@ -57,4 +57,70 @@ describe('TopBar', () => {
     await user.click(screen.getByRole('button', { name: /return to split view/i }))
     expect(props.onToggleModern).toHaveBeenCalledTimes(1)
   })
+
+  it('exposes themed tooltip text and aria-pressed state for toggleable TopBar overlays', () => {
+    const props = {
+      ...defaultProps,
+      onOpenNewPost: vi.fn(),
+      settingsOpen: false,
+      shortcutsOpen: false,
+      newPostOpen: false
+    }
+    const { rerender } = render(<TopBar {...props} />)
+
+    expect(screen.getByRole('button', { name: /toggle sidebar/i })).toHaveAttribute(
+      'data-tooltip',
+      'Hide sidebar (Cmd/Ctrl+B)'
+    )
+    expect(screen.getByRole('button', { name: /refresh feed/i })).toHaveAttribute(
+      'data-tooltip',
+      'Refresh feed (Cmd/Ctrl+R)'
+    )
+    expect(screen.getByRole('button', { name: /settings/i })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+    expect(screen.getByRole('button', { name: /settings/i })).toHaveAttribute(
+      'data-tooltip',
+      'Settings'
+    )
+    expect(screen.getByRole('button', { name: /keyboard shortcuts/i })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+    expect(screen.getByRole('button', { name: /new post/i })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+
+    rerender(
+      <TopBar
+        {...props}
+        sidebarCollapsed={true}
+        settingsOpen={true}
+        shortcutsOpen={true}
+        newPostOpen={true}
+      />
+    )
+    expect(screen.getByRole('button', { name: /toggle sidebar/i })).toHaveAttribute(
+      'data-tooltip',
+      'Show sidebar (Cmd/Ctrl+B)'
+    )
+    expect(screen.getByRole('button', { name: /settings/i })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(screen.getByRole('button', { name: /settings/i })).toHaveAttribute(
+      'data-tooltip',
+      'Close settings'
+    )
+    expect(screen.getByRole('button', { name: /keyboard shortcuts/i })).toHaveAttribute(
+      'data-tooltip',
+      'Close shortcuts (?)'
+    )
+    expect(screen.getByRole('button', { name: /new post/i })).toHaveAttribute(
+      'data-tooltip',
+      'Close new post'
+    )
+  })
 })

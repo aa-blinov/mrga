@@ -1366,10 +1366,17 @@ export function App() {
       <TopBar
         sidebarCollapsed={state.settings.sidebarCollapsed}
         modernOpen={Boolean(state.modernOverlayUrl)}
+        settingsOpen={modal === 'settings'}
+        shortcutsOpen={modal === 'shortcuts'}
+        newPostOpen={modal === 'submit-post'}
         updateInfo={updateDismissed ? null : state.updateInfo}
         onDismissUpdate={() => setUpdateDismissed(true)}
         onOpenUpdate={handleOpenExternal}
-        onOpenNewPost={state.account.loggedIn ? () => setModal('submit-post') : undefined}
+        onOpenNewPost={
+          state.account.loggedIn
+            ? () => setModal((m) => (m === 'submit-post' ? 'none' : 'submit-post'))
+            : undefined
+        }
         onToggleSidebar={() => updateSettings({ sidebarCollapsed: !state.settings.sidebarCollapsed })}
         onOpenQuickSwitcher={() => setModal('switcher')}
         onToggleModern={() => {
@@ -1385,8 +1392,8 @@ export function App() {
           else if (state.activeUser) setProfileNonce((n) => n + 1)
           else setFeedNonce((n) => n + 1)
         }}
-        onOpenShortcuts={() => setModal('shortcuts')}
-        onOpenSettings={() => setModal('settings')}
+        onOpenShortcuts={() => setModal((m) => (m === 'shortcuts' ? 'none' : 'shortcuts'))}
+        onOpenSettings={() => setModal((m) => (m === 'settings' ? 'none' : 'settings'))}
       />
 
       <div className="mrga-workspace">

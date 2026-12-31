@@ -88,6 +88,8 @@ select {
 /* Top Bar */
 .mrga-topbar {
   grid-row: 1;
+  position: relative;
+  z-index: 60;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1130,7 +1132,9 @@ body:has(.mrga-modal-backdrop:not([data-state='closing']), .mrga-drawer-backdrop
   flex: 0 0 var(--detail-header-height);
   height: var(--detail-header-height);
   min-width: 0;
-  overflow: hidden;
+  position: relative;
+  z-index: 15;
+  overflow: visible;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2858,5 +2862,68 @@ body:has(.mrga-modal-backdrop:not([data-state='closing']), .mrga-drawer-backdrop
   .mrga-article {
     max-width: min(92ch, 1140px);
     padding: 28px 40px 64px;
+  }
+}
+
+/* Themed hover tooltips */
+[data-tooltip] {
+  position: relative;
+}
+
+[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%) translateY(-2px);
+  padding: 5px 9px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text-primary);
+  font-size: calc(11.5px * var(--ui-scale));
+  font-weight: 500;
+  letter-spacing: normal;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 80;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+[data-tooltip-align='left']::after {
+  left: 0;
+  transform: translateY(-2px);
+}
+
+[data-tooltip-align='right']::after {
+  left: auto;
+  right: 0;
+  transform: translateY(-2px);
+}
+
+[data-tooltip]:hover:not(:disabled)::after,
+[data-tooltip]:focus-visible:not(:disabled)::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+  transition-delay: 180ms;
+}
+
+[data-tooltip-align='left']:hover:not(:disabled)::after,
+[data-tooltip-align='left']:focus-visible:not(:disabled)::after,
+[data-tooltip-align='right']:hover:not(:disabled)::after,
+[data-tooltip-align='right']:focus-visible:not(:disabled)::after {
+  transform: translateY(0);
+}
+
+[data-tooltip]:disabled::after {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-tooltip]::after {
+    transition: none;
   }
 }
