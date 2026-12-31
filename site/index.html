@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MRGA: Misha's Reddit Great Again</title>
-  <meta name="description" content="Lightweight open-source desktop Reddit client built on Electron, React, TypeScript, and old.reddit.com. Fast split-pane reading for macOS, Windows, and Linux.">
+  <meta name="description" content="Lightweight open-source desktop Reddit client built on old.reddit.com. Fast three-column reading for macOS, Windows, and Linux.">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#ffffff">
   <meta property="og:title" content="MRGA: Misha's Reddit Great Again">
-  <meta property="og:description" content="Fast split-pane desktop Reddit client over old.reddit.com. Low RAM, zero Shreddit bloat, keyboard-first reading on macOS, Windows, and Linux.">
+  <meta property="og:description" content="Fast desktop Reddit client built on old.reddit.com. Clean three-column reading, low memory usage, and video with sound on macOS, Windows, and Linux.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://aa-blinov.github.io/mrga/">
   <meta property="og:image" content="https://aa-blinov.github.io/mrga/assets/og-cover.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="MRGA: Misha's Reddit Great Again">
-  <meta name="twitter:description" content="Fast split-pane desktop Reddit client over old.reddit.com for macOS, Windows, and Linux.">
+  <meta name="twitter:description" content="Fast desktop Reddit client built on old.reddit.com for macOS, Windows, and Linux.">
   <meta name="twitter:image" content="https://aa-blinov.github.io/mrga/assets/og-cover.png">
   <link rel="canonical" href="https://aa-blinov.github.io/mrga/">
   <link rel="icon" type="image/png" href="assets/favicon.png">
@@ -36,7 +36,7 @@
     "softwareVersion": "1.0.2",
     "license": "https://opensource.org/licenses/MIT",
     "codeRepository": "https://github.com/aa-blinov/mrga",
-    "description": "Lightweight open-source split-pane desktop Reddit client built on Electron, React, TypeScript, and old.reddit.com."
+    "description": "Lightweight open-source desktop Reddit client built on old.reddit.com."
   }
   </script>
 </head>
@@ -80,7 +80,7 @@
       <div class="hero-copy">
         <img class="hero-app-icon" src="assets/app-icon.png" width="76" height="76" fetchpriority="high" decoding="async" alt="MRGA app icon" data-i18n-alt="iconAlt">
         <h1 data-i18n="heroTitle">Misha's Reddit Great Again.</h1>
-        <p class="hero-lede" data-i18n="heroLede">Lightweight open-source split-pane desktop Reddit client over old.reddit.com. Fast keyboard-first reading, low idle RAM, synchronized video and audio playback, and zero Shreddit bloat on macOS, Windows, and Linux.</p>
+        <p class="hero-lede" data-i18n="heroLede">Fast desktop Reddit client built on old.reddit.com. Clean three-column reading, keyboard navigation, video with sound, low memory usage, and none of the clutter of the modern web app.</p>
         <div class="hero-actions">
           <a class="btn btn-primary btn-large" data-os="macos" href="https://github.com/aa-blinov/mrga/releases/download/v1.0.2/MRGA-1.0.2-mac-arm64.dmg" data-i18n="dlMacPrimary">Download for macOS</a>
           <a class="btn btn-primary btn-large" data-os="windows" hidden href="https://github.com/aa-blinov/mrga/releases/download/v1.0.2/MRGA-1.0.2-win-x64-setup.exe" data-i18n="dlWinPrimary">Download for Windows</a>
@@ -88,7 +88,7 @@
           <a class="btn btn-secondary btn-large" href="#downloads" data-i18n="allDownloads">All downloads</a>
         </div>
         <p class="hero-note">
-          <span data-i18n="heroNote">MIT licensed open-source client, not affiliated with Reddit. Current installers ship unsigned; SHA-256 checksums are published with every release.</span>
+          <span data-i18n="heroNote">Free open-source client (MIT), not affiliated with Reddit. Checksums are published with every release.</span>
           <a class="inline-link" href="https://github.com/aa-blinov/mrga" data-i18n="viewSource">Source on GitHub</a>
         </p>
       </div>
@@ -98,10 +98,10 @@
           <div class="desktop-frame">
             <picture>
               <source srcset="assets/app-preview.webp" type="image/webp">
-              <img class="desktop-shot" src="assets/app-preview.png" width="2880" height="1564" fetchpriority="high" decoding="async" alt="MRGA three-column split-pane interface in Obsidian Studio dark theme" data-i18n-alt="previewAlt">
+              <img class="desktop-shot" src="assets/app-preview.png" width="2880" height="1564" fetchpriority="high" decoding="async" alt="MRGA interface with sidebar, feed, and open post on one screen" data-i18n-alt="previewAlt">
             </picture>
           </div>
-          <figcaption data-i18n="previewCap">Three-column split-pane desktop reader over old.reddit.com</figcaption>
+          <figcaption data-i18n="previewCap">Sidebar, feed, and open thread on one screen</figcaption>
         </figure>
       </div>
     </section>
@@ -109,7 +109,7 @@
     <section class="section-band wrap" id="features" aria-labelledby="features-heading">
       <div class="section-head">
         <h2 id="features-heading" data-i18n="featuresTitle">What MRGA changes</h2>
-        <p data-i18n="featuresSub">Focused on information density, predictable split-pane layout, and fast keyboard navigation on older laptops and 4K displays.</p>
+        <p data-i18n="featuresSub">Clean layout, fast loading, and comfortable keyboard reading on both older laptops and large displays.</p>
       </div>
 
       <div class="highlight-grid">
@@ -117,80 +117,80 @@
           <div class="highlight-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 4v16"/></svg>
           </div>
-          <h3 data-i18n="hl1Title">Three-column split pane</h3>
-          <p data-i18n="hl1Text">Keep your feed scroll position intact while reading threads, nested comments, and media side by side. Collapse the rail with Cmd/Ctrl+B or expand the reader with Cmd/Ctrl+\.</p>
+          <h3 data-i18n="hl1Title">Three columns on one screen</h3>
+          <p data-i18n="hl1Text">Read posts and comments on the right without losing your place in the feed. Hide the sidebar with Cmd/Ctrl+B or expand the thread with Cmd/Ctrl+\.</p>
         </article>
 
         <article class="highlight-card">
           <div class="highlight-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h4l3-7 4 14 2-7h3"/></svg>
           </div>
-          <h3 data-i18n="hl2Title">Authentic old.reddit.com data</h3>
-          <p data-i18n="hl2Text">Structured JSON and HTML parsers replace heavy Shreddit hydration. Sign in once inside an isolated persist:mrga session with no custom API keys or third-party servers.</p>
+          <h3 data-i18n="hl2Title">Classic Reddit speed, modern look</h3>
+          <p data-i18n="hl2Text">Uses classic old.reddit.com data instead of the heavy new website. Sign in once with your regular account, with no setup or extra keys.</p>
         </article>
 
         <article class="highlight-card">
           <div class="highlight-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
           </div>
-          <h3 data-i18n="hl3Title">Stable media, video, and RedGIFs</h3>
-          <p data-i18n="hl3Text">Aspect-ratio placeholders stop layout shift. Reddit videos sync companion audio tracks, crossposts resolve media properly, and RedGIFs v2 plays with audio and fallback.</p>
+          <h3 data-i18n="hl3Title">Smooth media, video, and GIFs</h3>
+          <p data-i18n="hl3Text">Images load without jumping the page. Reddit videos and crossposts play with sound, and RedGIFs links open directly inside the app.</p>
         </article>
 
         <article class="highlight-card">
           <div class="highlight-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6.5v5.3c0 5 3.4 8.6 8 9.9 4.6-1.3 8-4.9 8-9.9V6.5L12 3Z"/><path d="M9 12h6"/></svg>
           </div>
-          <h3 data-i18n="hl4Title">Hardened defaults and low RAM</h3>
-          <p data-i18n="hl4Text">Sandboxed renderer, single-file preloads, default-deny permissions, blocked webview tags, single-instance lock, and network-level ad and tracker filtering.</p>
+          <h3 data-i18n="hl4Title">Clean, private, and light on memory</h3>
+          <p data-i18n="hl4Text">Blocks Reddit ads and trackers automatically, keeps everything on your computer, and stays responsive even on older hardware.</p>
         </article>
       </div>
     </section>
 
     <section class="section-band wrap" id="all-features" aria-labelledby="all-features-heading">
       <div class="section-head">
-        <h2 id="all-features-heading" data-i18n="allTitle">Capabilities and measured footprint</h2>
-        <p data-i18n="allSub">Everything shipping in MRGA v1.0.2, measured live on macOS ARM64 for older laptops and multi-display desktops.</p>
+        <h2 id="all-features-heading" data-i18n="allTitle">Everything included</h2>
+        <p data-i18n="allSub">Full feature set and real-world resource usage in MRGA v1.0.2.</p>
       </div>
 
       <div class="spec-grid">
         <div class="spec-group">
           <h3 data-i18n="grpReading">Reading and Navigation</h3>
           <ul class="spec-list">
-            <li><strong data-i18n="sSplitT">Split-Pane Reader</strong><span class="spec-badge" data-i18n="badgeDefault">Core workflow</span><span data-i18n="sSplitD">Sidebar, feed, and thread panes resize smoothly with splitter persistence and separate active-post and keyboard-cursor highlights.</span></li>
-            <li><strong data-i18n="sHistT">Feed Back History</strong><span data-i18n="sHistD">Drill into subreddits from posts, Quick Switcher, or search and jump straight back with the Back button, Cmd+[ / Alt+Left, or mouse Back. Sidebar clicks reset to root.</span></li>
-            <li><strong data-i18n="sSearchT">Live Search and Custom Feeds</strong><span data-i18n="sSearchD">Press Cmd/Ctrl+K or / for live subreddit autocomplete and direct post search. Create, edit, and delete multireddits directly in the sidebar.</span></li>
-            <li><strong data-i18n="sCopyT">Clean Post Sharing</strong><span data-i18n="sCopyD">One-click Copy link button copies the canonical reddit.com permalink with inline confirmation inside the thread header.</span></li>
+            <li><strong data-i18n="sSplitT">Split-pane reading</strong><span class="spec-badge" data-i18n="badgeDefault">Core</span><span data-i18n="sSplitD">Resize the sidebar, feed, and post pane to fit your screen; your layout is remembered automatically.</span></li>
+            <li><strong data-i18n="sHistT">Back navigation</strong><span data-i18n="sHistD">Open any subreddit from a post or search and jump right back with the Back button, keyboard shortcut, or mouse Back button.</span></li>
+            <li><strong data-i18n="sSearchT">Quick search and custom feeds</strong><span data-i18n="sSearchD">Press Cmd/Ctrl+K or / to find subreddits and posts instantly. Create, edit, and organize your own custom feeds in the sidebar.</span></li>
+            <li><strong data-i18n="sCopyT">One-click link sharing</strong><span data-i18n="sCopyD">Copy a clean link to any post directly from the thread header.</span></li>
           </ul>
         </div>
 
         <div class="spec-group">
           <h3 data-i18n="grpMedia">Media and Inbox</h3>
           <ul class="spec-list">
-            <li><strong data-i18n="sVideoT">Reddit Video with Audio</strong><span class="spec-badge" data-i18n="badgeNew">Updated in v1.0.2</span><span data-i18n="sVideoD">Synchronized companion audio tracks for v.redd.it (CMAF/DASH), custom player controls, and recursive crosspost media parsing.</span></li>
-            <li><strong data-i18n="sRedgifsT">RedGIFs and GIFs</strong><span data-i18n="sRedgifsD">Resolves RedGIFs v2 video with audio and Reddit fallback, plus smooth inline MP4 GIF variants and comment GIF previews.</span></li>
-            <li><strong data-i18n="sInboxT">Inbox and Private Messages</strong><span data-i18n="sInboxD">Accurate unread badge counts, All and Unread filters, mark-read actions, Markdown rendering, and a built-in reply form.</span></li>
-            <li><strong data-i18n="sThemeT">Themes and Font Scaling</strong><span data-i18n="sThemeD">Switch between Obsidian Studio (dark) and Editorial Paper (light), Compact or Cozy feed density, and continuous font scaling.</span></li>
+            <li><strong data-i18n="sVideoT">Video with sound</strong><span class="spec-badge" data-i18n="badgeNew">Updated in v1.0.2</span><span data-i18n="sVideoD">Built-in player plays Reddit videos with audio, supports crossposts, and lets you scrub or toggle fullscreen smoothly.</span></li>
+            <li><strong data-i18n="sRedgifsT">RedGIFs and GIFs</strong><span data-i18n="sRedgifsD">Plays RedGIFs clips with audio and smooth looping GIFs both in posts and in comments.</span></li>
+            <li><strong data-i18n="sInboxT">Inbox and replies</strong><span data-i18n="sInboxD">Accurate unread counter, All and Unread filters, mark-as-read actions, and quick replies without leaving the app.</span></li>
+            <li><strong data-i18n="sThemeT">Themes and text size</strong><span data-i18n="sThemeD">Choose dark or light mode, compact or cozy feed rows, and adjust the text size to your liking.</span></li>
           </ul>
         </div>
 
         <div class="spec-group">
-          <h3 data-i18n="grpPerf">Measured Footprint</h3>
+          <h3 data-i18n="grpPerf">Lightweight by design</h3>
           <ul class="spec-list">
-            <li><strong>199-207 MB</strong><span class="spec-badge" data-i18n="badgeMac">macOS ARM64</span><span data-i18n="sRamD">Idle physical memory measured live with authenticated session open.</span></li>
-            <li><strong>~1.6% CPU</strong><span data-i18n="sCpuD">Idle CPU usage across main and renderer processes with active decoders torn down on unmount.</span></li>
-            <li><strong>504 MB RSS</strong><span data-i18n="sRssD">Total resident set size with capped feed lists, batched comments, and bounded 80 MB disk cache.</span></li>
-            <li><strong data-i18n="sScaleT">HD to 4K Scaling</strong><span data-i18n="sScaleD">Verified responsive layout and sidebar width math from 1280x800 up to 3840x2160.</span></li>
+            <li><strong>199-207 MB</strong><span class="spec-badge" data-i18n="badgeIdle">Idle memory</span><span data-i18n="sRamD">Typical memory usage while open and signed in.</span></li>
+            <li><strong>~1.6% CPU</strong><span data-i18n="sCpuD">Minimal background processor load; videos stop decoding as soon as you close a post.</span></li>
+            <li><strong>504 MB</strong><span data-i18n="sRssD">Total memory footprint including the app engine and capped 80 MB disk cache.</span></li>
+            <li><strong data-i18n="sScaleT">HD to 4K screens</strong><span data-i18n="sScaleD">Crisp layout and comfortable proportions from 1280x800 laptops to 4K monitors.</span></li>
           </ul>
         </div>
 
         <div class="spec-group">
-          <h3 data-i18n="grpSec">Security and Stability</h3>
+          <h3 data-i18n="grpSec">Privacy and Reliability</h3>
           <ul class="spec-list">
-            <li><strong data-i18n="sSandboxT">Sandboxed Electron Shell</strong><span data-i18n="sSandboxD">Isolated renderer context, single-file preloads, default-deny permissions, blocked webview tags, and disabled arbitrary loads on macOS.</span></li>
-            <li><strong data-i18n="sFilterT">Network Ad and Tracker Filter</strong><span data-i18n="sFilterD">Cancels Reddit ad and telemetry endpoints at the Electron session layer with zero external proxy.</span></li>
-            <li><strong data-i18n="sBoundsT">Error Boundaries and Crash Guards</strong><span data-i18n="sBoundsD">App and thread-pane React error boundaries plus bounded renderer reload, unresponsive recovery, and single-instance locking.</span></li>
-            <li><strong data-i18n="sLocalT">Local Session Only</strong><span data-i18n="sLocalD">Cookies stay inside persist:mrga and preferences stay in local settings.json. No analytics or maintainer backend exists.</span></li>
+            <li><strong data-i18n="sSandboxT">Isolated app window</strong><span data-i18n="sSandboxD">Runs in a restricted desktop environment with unnecessary browser permissions disabled by default.</span></li>
+            <li><strong data-i18n="sFilterT">Built-in ad and tracker blocker</strong><span data-i18n="sFilterD">Cuts Reddit ads and tracking requests automatically before they load.</span></li>
+            <li><strong data-i18n="sBoundsT">Built to stay stable</strong><span data-i18n="sBoundsD">Recovers gracefully if a single post fails to load and prevents duplicate windows from opening.</span></li>
+            <li><strong data-i18n="sLocalT">Everything stays on your device</strong><span data-i18n="sLocalD">Your login session and preferences are saved locally on your computer. No analytics or third-party servers.</span></li>
           </ul>
         </div>
       </div>
@@ -200,7 +200,7 @@
       <div class="wrap">
         <div class="section-head">
           <h2 id="downloads-heading" data-i18n="buildsTitle">Download MRGA v1.0.2</h2>
-          <p data-i18n="buildsSub">Prebuilt cross-platform installers from GitHub Releases with SHA-256 verification sums.</p>
+          <p data-i18n="buildsSub">Ready-to-run installers from GitHub Releases with SHA-256 verification sums.</p>
         </div>
 
         <div class="builds-grid">
@@ -208,11 +208,11 @@
             <p class="build-tag" data-i18n="buildMacTag">Apple Silicon and Intel</p>
             <h3>macOS</h3>
             <p class="build-file">MRGA-1.0.2-mac-*.dmg / .zip</p>
-            <p class="build-desc" data-i18n="buildMacDesc">Ad-hoc signed universal-ready separate bundles for Apple Silicon (arm64) and Intel (x64).</p>
+            <p class="build-desc" data-i18n="buildMacDesc">Separate downloads for Apple Silicon and Intel processors.</p>
             <ul class="build-points">
               <li data-i18n="bm1">Apple Silicon: DMG or ZIP archive</li>
               <li data-i18n="bm2">Intel: DMG or ZIP archive</li>
-              <li data-i18n="bm3">Passes local codesign verification</li>
+              <li data-i18n="bm3">Drag to Applications and launch</li>
             </ul>
             <div class="build-actions">
               <a class="btn btn-primary" href="https://github.com/aa-blinov/mrga/releases/download/v1.0.2/MRGA-1.0.2-mac-arm64.dmg" data-i18n="dlArmDmg">arm64 DMG</a>
@@ -228,11 +228,11 @@
             <p class="build-tag" data-i18n="buildWinTag">64-bit desktop</p>
             <h3>Windows</h3>
             <p class="build-file">MRGA-1.0.2-win-x64-*.exe</p>
-            <p class="build-desc" data-i18n="buildWinDesc">Standard NSIS desktop installer or single-file portable executable with zero setup.</p>
+            <p class="build-desc" data-i18n="buildWinDesc">Standard installer or single-file portable version with no setup required.</p>
             <ul class="build-points">
-              <li data-i18n="bw1">NSIS installer with Start Menu shortcut</li>
-              <li data-i18n="bw2">Portable executable for USB or testing</li>
-              <li data-i18n="bw3">Clean uninstall without stray background services</li>
+              <li data-i18n="bw1">Installer with Start Menu shortcut</li>
+              <li data-i18n="bw2">Portable version for USB or quick trial</li>
+              <li data-i18n="bw3">Clean removal with no background services</li>
             </ul>
             <div class="build-actions">
               <a class="btn btn-secondary" href="https://github.com/aa-blinov/mrga/releases/download/v1.0.2/MRGA-1.0.2-win-x64-setup.exe" data-i18n="dlWinSetup">Installer (.exe)</a>
@@ -246,11 +246,11 @@
             <p class="build-tag" data-i18n="buildLinuxTag">x86_64 desktop</p>
             <h3>Linux</h3>
             <p class="build-file">MRGA-1.0.2-linux-*.AppImage / .deb</p>
-            <p class="build-desc" data-i18n="buildLinuxDesc">Distribution-agnostic AppImage or Debian/Ubuntu package ready for desktop launchers.</p>
+            <p class="build-desc" data-i18n="buildLinuxDesc">Universal AppImage or .deb package for Debian and Ubuntu.</p>
             <ul class="build-points">
               <li data-i18n="bl1">AppImage runs directly after chmod +x</li>
               <li data-i18n="bl2">.deb package for Debian, Ubuntu, and Mint</li>
-              <li data-i18n="bl3">Same isolated persist:mrga session layout</li>
+              <li data-i18n="bl3">Keeps login session across updates</li>
             </ul>
             <div class="build-actions">
               <a class="btn btn-secondary" href="https://github.com/aa-blinov/mrga/releases/download/v1.0.2/MRGA-1.0.2-linux-x86_64.AppImage">AppImage</a>
@@ -288,14 +288,14 @@
         <article class="install-step">
           <span class="step-num" aria-hidden="true">01</span>
           <h3 data-i18n="step1Title">macOS (first launch)</h3>
-          <p data-i18n="step1Text">Move MRGA.app to Applications. Because the release ships unsigned without an Apple Developer ID, clear the quarantine attribute if Gatekeeper blocks it:</p>
+          <p data-i18n="step1Text">Move MRGA.app to Applications. If Gatekeeper blocks the first launch because the app is unsigned, run this command once:</p>
           <pre class="step-cmd"><code>xattr -dr com.apple.quarantine /Applications/MRGA.app</code></pre>
         </article>
 
         <article class="install-step">
           <span class="step-num" aria-hidden="true">02</span>
           <h3 data-i18n="step2Title">Windows (SmartScreen)</h3>
-          <p data-i18n="step2Text">Run the NSIS installer or portable executable. If SmartScreen shows a warning for an unsigned binary, select More info and Run anyway after checking SHA-256.</p>
+          <p data-i18n="step2Text">Run the installer or portable file. If SmartScreen shows a warning for an unsigned app, choose More info and Run anyway after checking SHA-256.</p>
         </article>
 
         <article class="install-step">
@@ -316,23 +316,23 @@
         <div class="faq-list">
           <details name="faq">
             <summary><span data-i18n="faq1Q">Do I need a Reddit API key?</span><span class="faq-plus" aria-hidden="true"></span></summary>
-            <div class="faq-body"><p data-i18n="faq1A">No. MRGA uses your normal authenticated old.reddit.com session inside an isolated persist:mrga cookie store, so no developer API registration is required.</p></div>
+            <div class="faq-body"><p data-i18n="faq1A">No. Sign in with your regular Reddit account directly inside the app; no developer registration or keys are needed.</p></div>
           </details>
           <details name="faq">
-            <summary><span data-i18n="faq2Q">Why does macOS or Windows show an unsigned warning?</span><span class="faq-plus" aria-hidden="true"></span></summary>
-            <div class="faq-body"><p data-i18n="faq2A">Current installers ship unsigned without paid Apple Developer ID or Windows EV certificates. macOS bundles are ad-hoc signed locally and every release includes SHA256SUMS.txt so you can verify integrity.</p></div>
+            <summary><span data-i18n="faq2Q">Why does the system warn about an unsigned app?</span><span class="faq-plus" aria-hidden="true"></span></summary>
+            <div class="faq-body"><p data-i18n="faq2A">Current releases ship without paid developer signing certificates. Every release includes SHA256SUMS.txt so you can verify your download.</p></div>
           </details>
           <details name="faq">
-            <summary><span data-i18n="faq3Q">Does MRGA collect telemetry or send data to any third-party server?</span><span class="faq-plus" aria-hidden="true"></span></summary>
-            <div class="faq-body"><p data-i18n="faq3A">No. There is no maintainer backend or analytics SDK. MRGA only talks to Reddit, RedGIFs when you open a RedGIFs link, and the media hosts referenced by posts you view.</p></div>
+            <summary><span data-i18n="faq3Q">Does MRGA collect data or send it to third-party servers?</span><span class="faq-plus" aria-hidden="true"></span></summary>
+            <div class="faq-body"><p data-i18n="faq3A">No. There is no tracking or separate server. MRGA connects only to Reddit and the media hosts referenced by the posts you open.</p></div>
           </details>
           <details name="faq">
             <summary><span data-i18n="faq4Q">Will updating log me out?</span><span class="faq-plus" aria-hidden="true"></span></summary>
-            <div class="faq-body"><p data-i18n="faq4A">No. Your authenticated session cookies and preferences live in the OS userData directory under mrga, preserved across app upgrades.</p></div>
+            <div class="faq-body"><p data-i18n="faq4A">No. Your login session and settings are stored locally on your computer and stay intact when you update.</p></div>
           </details>
           <details name="faq">
             <summary><span data-i18n="faq5Q">Do Reddit videos and GIFs play with sound?</span><span class="faq-plus" aria-hidden="true"></span></summary>
-            <div class="faq-body"><p data-i18n="faq5A">Yes. v.redd.it videos synchronize companion CMAF/DASH audio tracks when present, crossposts resolve embedded media, and RedGIFs v2 resolves audio streams with automatic fallback.</p></div>
+            <div class="faq-body"><p data-i18n="faq5A">Yes. Reddit videos, crossposts, and RedGIFs clips play with sound right inside the post when an audio track is available.</p></div>
           </details>
         </div>
       </div>
@@ -345,7 +345,7 @@
         </div>
         <div class="disclaimer-copy">
           <p data-i18n="disc1">MRGA is an independent MIT-licensed desktop client and is not affiliated with Reddit, Inc.</p>
-          <p data-i18n="disc2">All installers are provided as-is without warranty from GitHub Releases. Verify SHA-256 checksums before running downloaded binaries.</p>
+          <p data-i18n="disc2">All installers are provided as-is without warranty from GitHub Releases. Verify SHA-256 checksums before running downloaded files.</p>
         </div>
       </div>
     </section>
