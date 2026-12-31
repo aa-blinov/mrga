@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import {
   computeFittedBox,
   computeMediaAspectRatio,
@@ -9,6 +9,7 @@ import type {
   CommentSort,
   RedditComment,
   RedditCommentMedia,
+  RedditInboxItem,
   RedditPost,
   RedgifsResolveResult,
   ThreadResult
@@ -20,6 +21,7 @@ import { VideoPlayer } from './VideoPlayer'
 
 export interface ThreadPaneProps {
   thread: ThreadResult | null
+  inboxItem?: RedditInboxItem | null
   status: 'empty' | 'loading' | 'ready' | 'error'
   error: string | null
   commentsLoading?: boolean
@@ -28,6 +30,7 @@ export interface ThreadPaneProps {
   density?: DensityMode
   isNarrow: boolean
   focusMode: boolean
+  mediaPaused?: boolean
   onToggleFocusMode: () => void
   onOpenExternal: (url: string) => void
   onOpenModern: (url: string) => void
@@ -38,6 +41,7 @@ export interface ThreadPaneProps {
   onSavePost: (saved: boolean) => void
   onVoteComment: (comment: RedditComment, dir: 1 | 0 | -1) => void
   onSubmitComment: (parentFullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
+  onMarkInboxItemRead?: (item: RedditInboxItem) => void
   onResolveRedgifs?: (slug: string) => Promise<RedgifsResolveResult>
 }
 
@@ -56,14 +60,14 @@ function countDescendants(comment: RedditComment): number {
   return total
 }
 
-function CommentMediaItem({
+const CommentMediaItem = memo(function CommentMediaItem({
   item,
   onOpenExternal,
   onOpenLightbox
 }: {
   item: RedditCommentMedia
   onOpenExternal: (url: string) => void
-  onOpenLightbox: (url: string) => void
+  onOpenLightbox: (url: string, fallbackUrl?: string) => void
 }) {
   const imgRef = useRef<HTMLImageElement>(null)
   const [loaded, setLoaded] = useState(false)
@@ -106,7 +110,7 @@ function CommentMediaItem({
       className={`mrga-comment-media-btn${!loaded ? ' is-loading' : ''}`}
       style={btnStyle}
       aria-label={item.kind === 'gif' ? 'Open GIF fullscreen' : 'Open comment image fullscreen'}
-      onClick={() => onOpenLightbox(item.url)}
+      onClick={() => onOpenLightbox(item.fullUrl || item.url, item.url)}
     >
       <img
         ref={imgRef}
@@ -116,23 +120,24 @@ function CommentMediaItem({
         width={item.width}
         height={item.height}
         loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)}
       />
     </button>
   )
-}
+})
 
 interface CommentNodeProps {
   comment: RedditComment
   onVoteComment: (comment: RedditComment, dir: 1 | 0 | -1) => void
   onSubmitComment: (parentFullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
   onOpenExternal: (url: string) => void
-  onOpenLightbox: (url: string) => void
+  onOpenLightbox: (url: string, fallbackUrl?: string) => void
 }
 
-function CommentNode({
+const CommentNode = memo(function CommentNode({
   comment,
   onVoteComment,
   onSubmitComment,
@@ -283,7 +288,7 @@ function CommentNode({
       </div>
     </div>
   )
-}
+})
 
 type PlaybackCandidate =
   | {
@@ -326,6 +331,7 @@ function FadeStageImage({
       alt={alt}
       width={width}
       height={height}
+      decoding="async"
       className={`mrga-media-img${loaded ? ' is-loaded' : ''}`}
       referrerPolicy="no-referrer"
       onLoad={() => setLoaded(true)}
@@ -337,11 +343,13 @@ function FadeStageImage({
 function VideoMediaPlayer({
   post,
   media,
+  pausedExternally = false,
   onOpenExternal,
   onResolveRedgifs
 }: {
   post: RedditPost
   media: Extract<RedditPost['media'], { kind: 'video' }>
+  pausedExternally?: boolean
   onOpenExternal: (url: string) => void
   onResolveRedgifs: (slug: string) => Promise<RedgifsResolveResult>
 }) {
@@ -467,6 +475,7 @@ function VideoMediaPlayer({
             audioDisabled={audioDisabled}
             loop
             autoPlay
+            pausedExternally={pausedExternally}
             quality={active.quality}
             canToggleQuality={canToggleQuality}
             onToggleQuality={() => {
@@ -486,15 +495,17 @@ function VideoMediaPlayer({
   )
 }
 
-function PostMedia({
+const PostMedia = memo(function PostMedia({
   post,
+  pausedExternally = false,
   onOpenExternal,
   onOpenLightbox,
   onResolveRedgifs
 }: {
   post: RedditPost
+  pausedExternally?: boolean
   onOpenExternal: (url: string) => void
-  onOpenLightbox: (url: string) => void
+  onOpenLightbox: (url: string, fallbackUrl?: string) => void
   onResolveRedgifs: (slug: string) => Promise<RedgifsResolveResult>
 }) {
   const [slideIdx, setSlideIdx] = useState(0)
@@ -511,12 +522,13 @@ function PostMedia({
 
   if (post.media.kind === 'image') {
     const imageUrl = post.media.url
+    const fullUrl = post.media.fullUrl || imageUrl
     const stageRatio = computeMediaAspectRatio(post.media.width, post.media.height, 16 / 10)
     if (imgError) {
       return (
         <div className="mrga-link-card">
           <span>Could not load image preview.</span>
-          <button type="button" className="mrga-btn" onClick={() => onOpenExternal(imageUrl)}>
+          <button type="button" className="mrga-btn" onClick={() => onOpenExternal(fullUrl)}>
             Open image in browser
           </button>
         </div>
@@ -529,7 +541,7 @@ function PostMedia({
             type="button"
             className="mrga-media-img-btn"
             aria-label="Open image fullscreen"
-            onClick={() => onOpenLightbox(imageUrl)}
+            onClick={() => onOpenLightbox(fullUrl, imageUrl)}
           >
             <FadeStageImage
               src={imageUrl}
@@ -548,6 +560,7 @@ function PostMedia({
     const items = post.media.items
     const active = items[slideIdx] || items[0]
     if (!active) return null
+    const fullUrl = active.fullUrl || active.url
     const slideRatios = items
       .filter((it) => typeof it.width === 'number' && typeof it.height === 'number' && it.width > 0 && it.height > 0)
       .map((it) => computeMediaAspectRatio(it.width, it.height, 4 / 3))
@@ -557,7 +570,7 @@ function PostMedia({
         {imgError ? (
           <div className="mrga-link-card">
             <span>Could not load image preview.</span>
-            <button type="button" className="mrga-btn" onClick={() => onOpenExternal(active.url)}>
+            <button type="button" className="mrga-btn" onClick={() => onOpenExternal(fullUrl)}>
               Open image in browser
             </button>
           </div>
@@ -567,7 +580,7 @@ function PostMedia({
               type="button"
               className="mrga-media-img-btn"
               aria-label="Open gallery image fullscreen"
-              onClick={() => onOpenLightbox(active.url)}
+              onClick={() => onOpenLightbox(fullUrl, active.url)}
             >
               <FadeStageImage
                 src={active.url}
@@ -610,6 +623,7 @@ function PostMedia({
       <VideoMediaPlayer
         post={post}
         media={post.media}
+        pausedExternally={pausedExternally}
         onOpenExternal={onOpenExternal}
         onResolveRedgifs={onResolveRedgifs}
       />
@@ -632,10 +646,11 @@ function PostMedia({
   }
 
   return null
-}
+})
 
 export function ThreadPane({
   thread,
+  inboxItem = null,
   status,
   error,
   commentsLoading = false,
@@ -644,6 +659,7 @@ export function ThreadPane({
   density = 'compact',
   isNarrow,
   focusMode,
+  mediaPaused = false,
   onToggleFocusMode,
   onOpenExternal,
   onOpenModern,
@@ -654,27 +670,53 @@ export function ThreadPane({
   onSavePost,
   onVoteComment,
   onSubmitComment,
-  onResolveRedgifs = (slug) => window.mrga?.resolveRedgifs(slug) ?? Promise.resolve({ ok: false })
+  onMarkInboxItemRead,
+  onResolveRedgifs
 }: ThreadPaneProps) {
+  const defaultResolveRedgifs = useCallback(
+    (slug: string) => window.mrga?.resolveRedgifs(slug) ?? Promise.resolve({ ok: false }),
+    []
+  )
+  const resolveRedgifsFn = onResolveRedgifs ?? defaultResolveRedgifs
   const [commentText, setCommentText] = useState('')
   const [commentError, setCommentError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null)
+  const [lightbox, setLightbox] = useState<{ url: string; fallbackUrl?: string } | null>(null)
+  const [pmReplyText, setPmReplyText] = useState('')
+  const [pmReplyError, setPmReplyError] = useState<string | null>(null)
+  const [pmReplySent, setPmReplySent] = useState(false)
+  const [pmSubmitting, setPmSubmitting] = useState(false)
+
+  const post = thread?.post ?? null
+  const fullPermalink = post ? `https://old.reddit.com${post.permalink}` : null
 
   useEffect(() => {
-    if (!lightboxUrl) return
+    setLightbox(null)
+    setCommentText('')
+    setCommentError(null)
+  }, [post?.id])
+
+  useEffect(() => {
+    setPmReplyText('')
+    setPmReplyError(null)
+    setPmReplySent(false)
+  }, [inboxItem?.id])
+
+  useEffect(() => {
+    if (!lightbox) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
-        setLightboxUrl(null)
+        setLightbox(null)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [lightboxUrl])
+  }, [lightbox])
 
-  const post = thread?.post ?? null
-  const fullPermalink = post ? `https://old.reddit.com${post.permalink}` : null
+  const openLightbox = useCallback((url: string, fallbackUrl?: string) => {
+    setLightbox({ url, fallbackUrl })
+  }, [])
 
   const handleTopComment = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -690,11 +732,30 @@ export function ThreadPane({
     }
   }
 
+  const handlePmReply = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!inboxItem || !pmReplyText.trim()) return
+    setPmSubmitting(true)
+    setPmReplyError(null)
+    setPmReplySent(false)
+    const res = await onSubmitComment(inboxItem.fullname, pmReplyText.trim())
+    setPmSubmitting(false)
+    if (res.ok) {
+      setPmReplyText('')
+      setPmReplySent(true)
+    } else {
+      setPmReplyError(res.error || 'Could not send reply.')
+    }
+  }
+
+  const showInboxReader = status === 'empty' && Boolean(inboxItem)
+  const headerTitle = post ? `r/${post.subreddit}` : showInboxReader && inboxItem ? inboxItem.subject : 'Reader'
+
   return (
     <section className={`mrga-thread-pane density-${density}`} aria-label="Post and comments reader">
       <div className="mrga-pane-header">
         <div className="mrga-thread-header-left">
-          {isNarrow && (post || status === 'loading' || status === 'error') && (
+          {isNarrow && (post || showInboxReader || status === 'loading' || status === 'error') && (
             <button
               type="button"
               className="mrga-icon-btn"
@@ -704,7 +765,7 @@ export function ThreadPane({
               <IconArrowLeft />
             </button>
           )}
-          <span className="mrga-pane-title">{post ? `r/${post.subreddit}` : 'Reader'}</span>
+          <span className="mrga-pane-title">{headerTitle}</span>
         </div>
 
         <div className="mrga-detail-actions">
@@ -738,22 +799,24 @@ export function ThreadPane({
               >
                 <IconExternal />
               </button>
-              <button
-                type="button"
-                className="mrga-icon-btn"
-                aria-label="Close thread"
-                title="Close thread (Esc)"
-                onClick={onCloseThread}
-              >
-                <IconClose />
-              </button>
             </>
+          )}
+          {(fullPermalink || showInboxReader) && (
+            <button
+              type="button"
+              className="mrga-icon-btn"
+              aria-label="Close thread"
+              title="Close thread (Esc)"
+              onClick={onCloseThread}
+            >
+              <IconClose />
+            </button>
           )}
         </div>
       </div>
 
       <div className="mrga-thread-scroll">
-        {status === 'empty' && (
+        {status === 'empty' && !inboxItem && (
           <div className="mrga-thread-empty">
             <div className="mrga-state-card">
               <h2>Select a post to read</h2>
@@ -766,6 +829,70 @@ export function ThreadPane({
               </p>
             </div>
           </div>
+        )}
+
+        {showInboxReader && inboxItem && (
+          <article className="mrga-article">
+            <header className="mrga-article-header">
+              <div className="mrga-post-meta">
+                <span>u/{inboxItem.author}</span>
+                {inboxItem.subreddit && <span className="mrga-post-sub">r/{inboxItem.subreddit}</span>}
+                {inboxItem.createdUtc > 0 && <span>{formatRelativeTime(inboxItem.createdUtc)}</span>}
+              </div>
+
+              <h2 className="mrga-article-title">{inboxItem.subject}</h2>
+
+              {inboxItem.isNew && onMarkInboxItemRead && (
+                <div className="mrga-article-actions">
+                  <button
+                    type="button"
+                    className="mrga-btn"
+                    onClick={() => onMarkInboxItemRead(inboxItem)}
+                  >
+                    Mark read
+                  </button>
+                </div>
+              )}
+            </header>
+
+            <div className="mrga-article-body">
+              <MarkdownText text={inboxItem.body} onOpenExternal={onOpenExternal} />
+            </div>
+
+            <section className="mrga-comments-section" aria-label="Message reply">
+              <form className="mrga-reply-form mrga-top-comment-form" onSubmit={handlePmReply}>
+                <label className="sr-only" htmlFor="mrga-pm-reply">
+                  Reply to message
+                </label>
+                <textarea
+                  id="mrga-pm-reply"
+                  className="mrga-textarea"
+                  rows={4}
+                  value={pmReplyText}
+                  placeholder="Write a reply..."
+                  onChange={(event) => {
+                    setPmReplyText(event.target.value)
+                    if (pmReplySent) setPmReplySent(false)
+                  }}
+                />
+                {pmReplyError && <p className="mrga-form-error">{pmReplyError}</p>}
+                {pmReplySent && (
+                  <p className="mrga-field-help" role="status">
+                    Reply sent.
+                  </p>
+                )}
+                <div className="mrga-state-actions">
+                  <button
+                    type="submit"
+                    className="mrga-btn mrga-btn-accent"
+                    disabled={pmSubmitting || !pmReplyText.trim()}
+                  >
+                    {pmSubmitting ? 'Sending...' : 'Send reply'}
+                  </button>
+                </div>
+              </form>
+            </section>
+          </article>
         )}
 
         {status === 'loading' && (
@@ -842,9 +969,10 @@ export function ThreadPane({
 
             <PostMedia
               post={post}
+              pausedExternally={mediaPaused || Boolean(lightbox)}
               onOpenExternal={onOpenExternal}
-              onOpenLightbox={setLightboxUrl}
-              onResolveRedgifs={onResolveRedgifs}
+              onOpenLightbox={openLightbox}
+              onResolveRedgifs={resolveRedgifsFn}
             />
 
             {post.selftext && (
@@ -919,7 +1047,7 @@ export function ThreadPane({
                       onVoteComment={onVoteComment}
                       onSubmitComment={onSubmitComment}
                       onOpenExternal={onOpenExternal}
-                      onOpenLightbox={setLightboxUrl}
+                      onOpenLightbox={openLightbox}
                     />
                   ))}
                 </div>
@@ -929,29 +1057,35 @@ export function ThreadPane({
         )}
       </div>
 
-      {lightboxUrl && (
+      {lightbox && (
         <div
           className="mrga-lightbox"
           role="dialog"
           aria-modal="true"
           aria-label="Image preview"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setLightboxUrl(null)
+            if (event.target === event.currentTarget) setLightbox(null)
           }}
         >
           <button
             type="button"
             className="mrga-icon-btn mrga-lightbox-close"
             aria-label="Close image preview"
-            onClick={() => setLightboxUrl(null)}
+            onClick={() => setLightbox(null)}
           >
             <IconClose />
           </button>
           <img
-            src={lightboxUrl}
+            src={lightbox.url}
             alt={post?.title || 'Preview'}
+            decoding="async"
             className="mrga-lightbox-img"
             referrerPolicy="no-referrer"
+            onError={() => {
+              if (lightbox.fallbackUrl && lightbox.fallbackUrl !== lightbox.url) {
+                setLightbox({ url: lightbox.fallbackUrl })
+              }
+            }}
           />
         </div>
       )}

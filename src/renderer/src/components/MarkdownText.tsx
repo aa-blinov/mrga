@@ -5,9 +5,17 @@ export interface MarkdownTextProps {
   onOpenExternal: (url: string) => void
 }
 
+function resolveMarkdownHref(rawHref: string): string {
+  if (rawHref.startsWith('/') && !rawHref.startsWith('//')) {
+    return `https://old.reddit.com${rawHref}`
+  }
+  return rawHref
+}
+
 function renderInline(line: string, onOpenExternal: (url: string) => void, keyPrefix: string): ReactNode[] {
   const tokens: ReactNode[] = []
-  const re = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>)]+))/g
+  const re =
+    /(`[^`]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]]+\]\(((?:https?:\/\/|\/(?!\/))[^)\s]+)\)|(https?:\/\/[^\s<>)]+))/g
   let lastIndex = 0
   let match: RegExpExecArray | null
   let idx = 0
@@ -24,12 +32,22 @@ function renderInline(line: string, onOpenExternal: (url: string) => void, keyPr
           {token.slice(1, -1)}
         </code>
       )
-    } else if (token.startsWith('**') && token.endsWith('**')) {
-      tokens.push(<strong key={key}>{token.slice(2, -2)}</strong>)
+    } else if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
+      tokens.push(
+        <strong key={key}>
+          {renderInline(token.slice(2, -2), onOpenExternal, `${key}-b`)}
+        </strong>
+      )
+    } else if (token.startsWith('*') && token.endsWith('*') && token.length > 2) {
+      tokens.push(
+        <em key={key}>
+          {renderInline(token.slice(1, -1), onOpenExternal, `${key}-i`)}
+        </em>
+      )
     } else if (token.startsWith('[')) {
-      const labelMatch = token.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/)
+      const labelMatch = token.match(/^\[([^\]]+)\]\(((?:https?:\/\/|\/(?!\/))[^)\s]+)\)$/)
       if (labelMatch) {
-        const href = labelMatch[2]
+        const href = resolveMarkdownHref(labelMatch[2])
         tokens.push(
           <a
             key={key}

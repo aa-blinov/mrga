@@ -110,4 +110,67 @@ describe('VideoPlayer', () => {
     fireEvent.error(video)
     expect(onError).toHaveBeenCalledTimes(1)
   })
+
+  it('uses preload=metadata, pauses on pausedExternally/visibilitychange without overriding manual pause, and tears down decoder on unmount', async () => {
+    const loadMock = vi.fn()
+    Object.defineProperty(HTMLMediaElement.prototype, 'load', {
+      configurable: true,
+      value: loadMock
+    })
+
+    const { container, rerender, unmount } = render(
+      <VideoPlayer src="https://media.redgifs.com/Clip-hd.mp4" autoPlay={false} pausedExternally={false} />
+    )
+    const video = container.querySelector('video.mrga-media-video') as HTMLVideoElement
+    expect(video).toHaveAttribute('preload', 'metadata')
+
+    const playMock = vi.mocked(HTMLMediaElement.prototype.play)
+    const pauseMock = vi.mocked(HTMLMediaElement.prototype.pause)
+
+    // Start playing manually
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+    await vi.waitFor(() => expect(playMock).toHaveBeenCalledTimes(1))
+
+    // External pause (e.g. modal opened) pauses and resumes when cleared
+    rerender(
+      <VideoPlayer src="https://media.redgifs.com/Clip-hd.mp4" autoPlay={false} pausedExternally={true} />
+    )
+    expect(pauseMock).toHaveBeenCalledTimes(1)
+    expect(video.paused).toBe(true)
+
+    rerender(
+      <VideoPlayer src="https://media.redgifs.com/Clip-hd.mp4" autoPlay={false} pausedExternally={false} />
+    )
+    await vi.waitFor(() => expect(playMock).toHaveBeenCalledTimes(2))
+
+    // Document hidden pauses and resumes when visible again
+    const origHidden = Object.getOwnPropertyDescriptor(document, 'hidden')
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+    fireEvent(document, new Event('visibilitychange'))
+    expect(video.paused).toBe(true)
+
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+    fireEvent(document, new Event('visibilitychange'))
+    await vi.waitFor(() => expect(playMock).toHaveBeenCalledTimes(3))
+
+    // Manual pause is NOT overridden when pausedExternally toggles off
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    expect(video.paused).toBe(true)
+    const playCallsAfterManualPause = playMock.mock.calls.length
+
+    rerender(
+      <VideoPlayer src="https://media.redgifs.com/Clip-hd.mp4" autoPlay={false} pausedExternally={true} />
+    )
+    rerender(
+      <VideoPlayer src="https://media.redgifs.com/Clip-hd.mp4" autoPlay={false} pausedExternally={false} />
+    )
+    expect(playMock).toHaveBeenCalledTimes(playCallsAfterManualPause)
+
+    if (origHidden) Object.defineProperty(document, 'hidden', origHidden)
+
+    // Unmount explicitly releases decoder buffer
+    unmount()
+    expect(video.hasAttribute('src')).toBe(false)
+    expect(loadMock).toHaveBeenCalledTimes(1)
+  })
 })

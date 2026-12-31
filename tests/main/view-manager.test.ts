@@ -1,0 +1,163 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mockState = vi.hoisted(() => {
+  const createdViews: Array<{
+    setBackgroundColor: ReturnType<typeof vi.fn>
+    setVisible: ReturnType<typeof vi.fn>
+    setBounds: ReturnType<typeof vi.fn>
+    webContents: {
+      id: number
+      loadURL: ReturnType<typeof vi.fn>
+      reload: ReturnType<typeof vi.fn>
+      close: ReturnType<typeof vi.fn>
+      isDestroyed: ReturnType<typeof vi.fn>
+      getURL: ReturnType<typeof vi.fn>
+      setWindowOpenHandler: ReturnType<typeof vi.fn>
+      on: ReturnType<typeof vi.fn>
+      executeJavaScript: ReturnType<typeof vi.fn>
+    }
+  }> = []
+
+  const addChildView = vi.fn()
+  const removeChildView = vi.fn()
+  const onBeforeRequest = vi.fn()
+  const cookiesOn = vi.fn()
+  const cookiesRemoveListener = vi.fn()
+  const cookiesGet = vi.fn(async () => [])
+  const cookiesRemove = vi.fn(async () => undefined)
+  const sesFetch = vi.fn(async () => new Response(JSON.stringify({ data: {} }), { status: 401 }))
+
+  return {
+    createdViews,
+    addChildView,
+    removeChildView,
+    onBeforeRequest,
+    cookiesOn,
+    cookiesRemoveListener,
+    cookiesGet,
+    cookiesRemove,
+    sesFetch
+  }
+})
+
+vi.mock('electron', () => {
+  class MockWebContentsView {
+    public setBackgroundColor = vi.fn()
+    public setVisible = vi.fn()
+    public setBounds = vi.fn()
+    public webContents = {
+      id: mockState.createdViews.length + 100,
+      loadURL: vi.fn(async () => undefined),
+      reload: vi.fn(),
+      close: vi.fn(),
+      isDestroyed: vi.fn(() => false),
+      getURL: vi.fn(() => 'about:blank'),
+      setWindowOpenHandler: vi.fn(),
+      on: vi.fn(),
+      executeJavaScript: vi.fn(async () => null)
+    }
+
+    constructor() {
+      mockState.createdViews.push(this)
+    }
+  }
+
+  return {
+    BrowserWindow: class {},
+    WebContentsView: MockWebContentsView,
+    session: {
+      fromPartition: () => ({
+        getUserAgent: () => 'Mozilla/5.0 Electron/35.0.0',
+        setUserAgent: vi.fn(),
+        fetch: mockState.sesFetch,
+        webRequest: {
+          onBeforeRequest: mockState.onBeforeRequest
+        },
+        cookies: {
+          on: mockState.cookiesOn,
+          removeListener: mockState.cookiesRemoveListener,
+          get: mockState.cookiesGet,
+          remove: mockState.cookiesRemove
+        }
+      })
+    },
+    shell: {
+      openExternal: vi.fn(async () => undefined)
+    }
+  }
+})
+
+vi.mock('../../src/main/settings-persistence', async () => {
+  const { DEFAULT_SETTINGS } = await import('../../src/core/settings-store')
+  return {
+    loadPersistedSettings: () => ({ ...DEFAULT_SETTINGS }),
+    savePersistedSettings: vi.fn()
+  }
+})
+
+import { ViewManager } from '../../src/main/view-manager'
+
+function createMockWindow() {
+  return {
+    on: vi.fn(),
+    removeListener: vi.fn(),
+    isDestroyed: vi.fn(() => false),
+    getContentSize: vi.fn(() => [1280, 800]),
+    setBackgroundColor: vi.fn(),
+    contentView: {
+      addChildView: mockState.addChildView,
+      removeChildView: mockState.removeChildView
+    },
+    webContents: {
+      send: vi.fn()
+    }
+  } as unknown as Electron.BrowserWindow
+}
+
+describe('ViewManager lazy modernView and leak cleanup', () => {
+  beforeEach(() => {
+    mockState.createdViews.length = 0
+    vi.clearAllMocks()
+  })
+
+  it('does not create WebContentsView at startup and creates/destroys it on demand', () => {
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
+
+    expect(mockState.createdViews).toHaveLength(0)
+    expect(mockState.addChildView).not.toHaveBeenCalled()
+
+    vm.openModern('https://old.reddit.com/r/rust/')
+    expect(mockState.createdViews).toHaveLength(1)
+    expect(mockState.addChildView).toHaveBeenCalledTimes(1)
+    expect(mockState.createdViews[0].webContents.loadURL).toHaveBeenCalledWith(
+      'https://www.reddit.com/r/rust/'
+    )
+
+    vm.closeModern()
+    expect(mockState.removeChildView).toHaveBeenCalledTimes(1)
+    expect(mockState.createdViews[0].webContents.close).toHaveBeenCalledTimes(1)
+
+    vm.dispose()
+  })
+
+  it('cleans up resize/cookie listeners, network filter, and modernView on dispose', () => {
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
+
+    const onCalls = (win.on as unknown as ReturnType<typeof vi.fn>).mock.calls
+    expect(win.on).toHaveBeenCalledWith('resize', expect.any(Function))
+    const resizeHandler = onCalls.find((c) => c[0] === 'resize')?.[1]
+    expect(mockState.cookiesOn).toHaveBeenCalledWith('changed', expect.any(Function))
+
+    vm.openModern('https://www.reddit.com/notifications')
+    expect(mockState.createdViews).toHaveLength(1)
+
+    vm.dispose()
+    expect(win.removeListener).toHaveBeenCalledWith('resize', resizeHandler)
+    expect(mockState.cookiesRemoveListener).toHaveBeenCalledWith('changed', expect.any(Function))
+    expect(mockState.onBeforeRequest).toHaveBeenCalledWith(null)
+    expect(mockState.removeChildView).toHaveBeenCalledTimes(1)
+    expect(mockState.createdViews[0].webContents.close).toHaveBeenCalledTimes(1)
+  })
+})

@@ -74,7 +74,7 @@ export function App() {
   const [modal, setModal] = useState<ActiveModal>('none')
   const [editingCustomFeedPath, setEditingCustomFeedPath] = useState<string | null>(null)
   const [subBusy, setSubBusy] = useState(false)
-  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth)
+  const [isNarrow, setIsNarrow] = useState(() => window.innerWidth < NARROW_BREAKPOINT)
   const [dragging, setDragging] = useState(false)
 
   // Structured Feed state
@@ -92,6 +92,7 @@ export function App() {
   // Structured Thread state
   const [activePermalink, setActivePermalink] = useState<string | null>(null)
   const [activeThread, setActiveThread] = useState<ThreadResult | null>(null)
+  const [activeInboxItem, setActiveInboxItem] = useState<RedditInboxItem | null>(null)
   const [threadStatus, setThreadStatus] = useState<'empty' | 'loading' | 'ready' | 'error'>('empty')
   const [threadError, setThreadError] = useState<string | null>(null)
   const [commentsLoading, setCommentsLoading] = useState(false)
@@ -109,6 +110,12 @@ export function App() {
   selectedIdRef.current = selectedPostId
   const activePermalinkRef = useRef(activePermalink)
   activePermalinkRef.current = activePermalink
+  const activeThreadRef = useRef(activeThread)
+  activeThreadRef.current = activeThread
+  const activeInboxItemRef = useRef(activeInboxItem)
+  activeInboxItemRef.current = activeInboxItem
+  const afterRef = useRef(after)
+  afterRef.current = after
   const feedReqIdRef = useRef(0)
   const threadReqIdRef = useRef(0)
 
@@ -213,6 +220,7 @@ export function App() {
   const openPost = useCallback(
     (post: RedditPost) => {
       setSelectedPostId(post.id)
+      setActiveInboxItem(null)
       window.mrga?.openThread(post.permalink, post.title)
       void loadThread(post.permalink, commentSort)
     },
@@ -223,6 +231,7 @@ export function App() {
     threadReqIdRef.current += 1
     setActivePermalink(null)
     setActiveThread(null)
+    setActiveInboxItem(null)
     setThreadStatus('empty')
     setThreadError(null)
     setCommentsLoading(false)
@@ -253,7 +262,7 @@ export function App() {
       } else if (cmd === 'escape') {
         if (modalRef.current !== 'none') setModal('none')
         else if (stateRef.current.modernOverlayUrl) bridge.closeModern()
-        else if (activePermalinkRef.current) closeThread()
+        else if (activePermalinkRef.current || activeInboxItemRef.current) closeThread()
       }
     })
     return () => {
@@ -285,7 +294,10 @@ export function App() {
   }, [modal])
 
   useEffect(() => {
-    const onResize = () => setWindowWidth(window.innerWidth)
+    const onResize = () => {
+      const nextNarrow = window.innerWidth < NARROW_BREAKPOINT
+      setIsNarrow((prev) => (prev === nextNarrow ? prev : nextNarrow))
+    }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
@@ -432,7 +444,7 @@ export function App() {
       if (event.key === 'Escape') {
         if (modalRef.current !== 'none') setModal('none')
         else if (stateRef.current.modernOverlayUrl) window.mrga?.closeModern()
-        else if (activePermalinkRef.current) closeThread()
+        else if (activePermalinkRef.current || activeInboxItemRef.current) closeThread()
         return
       }
 
@@ -496,7 +508,8 @@ export function App() {
     }
   }, [dragging, updateSettings])
 
-  const handleSelectSection = (section: NavSection) => {
+  const handleSelectSection = useCallback((section: NavSection) => {
+    if (section !== 'inbox') setActiveInboxItem(null)
     setState((prev) => ({
       ...prev,
       activeSection: section,
@@ -506,10 +519,11 @@ export function App() {
       modernOverlayUrl: null
     }))
     window.mrga?.navigateSection(section)
-  }
+  }, [])
 
-  const handleSelectSubreddit = (subreddit: string) => {
+  const handleSelectSubreddit = useCallback((subreddit: string) => {
     setModal('none')
+    setActiveInboxItem(null)
     setState((prev) => ({
       ...prev,
       activeSection: null,
@@ -519,10 +533,11 @@ export function App() {
       modernOverlayUrl: null
     }))
     window.mrga?.navigateSubreddit(subreddit)
-  }
+  }, [])
 
-  const handleSelectCustomFeed = (feed: RedditCustomFeed) => {
+  const handleSelectCustomFeed = useCallback((feed: RedditCustomFeed) => {
     setModal('none')
+    setActiveInboxItem(null)
     setState((prev) => ({
       ...prev,
       activeSection: null,
@@ -532,10 +547,11 @@ export function App() {
       modernOverlayUrl: null
     }))
     window.mrga?.navigateCustomFeed(feed)
-  }
+  }, [])
 
-  const handleSearch = (query: string) => {
+  const handleSearch = useCallback((query: string) => {
     setModal('none')
+    setActiveInboxItem(null)
     setState((prev) => ({
       ...prev,
       activeSection: null,
@@ -545,9 +561,8 @@ export function App() {
       modernOverlayUrl: null
     }))
     window.mrga?.navigateQuery(query)
-  }
+  }, [])
 
-  const isNarrow = windowWidth < NARROW_BREAKPOINT
   const isInbox = state.activeSection === 'inbox' && !state.activeSubreddit && !state.activeQuery
   const showSortBar =
     !isInbox &&
@@ -651,6 +666,7 @@ export function App() {
           ? prev.filter((m) => m.id !== item.id)
           : prev.map((m) => (m.id === item.id ? { ...m, isNew: false } : m))
       )
+      setActiveInboxItem((prev) => (prev && prev.id === item.id ? { ...prev, isNew: false } : prev))
       setState((prev) => ({
         ...prev,
         account: {
@@ -663,11 +679,19 @@ export function App() {
     [inboxFilter]
   )
 
+  const handleMarkInboxItemReadVoid = useCallback(
+    (item: RedditInboxItem) => {
+      void handleMarkInboxItemRead(item)
+    },
+    [handleMarkInboxItemRead]
+  )
+
   const handleMarkAllInboxRead = useCallback(async () => {
     const unreadFullnames = inboxItems.filter((m) => m.isNew).map((m) => m.fullname)
     setInboxItems((prev) =>
       inboxFilter === 'unread' ? [] : prev.map((m) => (m.isNew ? { ...m, isNew: false } : m))
     )
+    setActiveInboxItem((prev) => (prev ? { ...prev, isNew: false } : prev))
     setState((prev) => ({
       ...prev,
       account: { ...prev.account, unreadCount: 0 }
@@ -675,17 +699,134 @@ export function App() {
     await window.mrga?.markAllInboxRead(unreadFullnames)
   }, [inboxFilter, inboxItems])
 
+  const handleMarkAllInboxReadVoid = useCallback(() => {
+    void handleMarkAllInboxRead()
+  }, [handleMarkAllInboxRead])
+
+  const handleResolveRedgifs = useCallback(
+    (slug: string) => window.mrga?.resolveRedgifs(slug) ?? Promise.resolve({ ok: false }),
+    []
+  )
+
+  const handleOpenExternal = useCallback((url: string) => {
+    window.mrga?.openExternal(url)
+  }, [])
+
+  const handleOpenModern = useCallback((url: string) => {
+    window.mrga?.openModern(url)
+  }, [])
+
+  const handleOpenNotifications = useCallback(() => {
+    window.mrga?.openModern('https://www.reddit.com/notifications')
+  }, [])
+
+  const handleToggleFocusMode = useCallback(() => {
+    window.mrga?.toggleFocusMode()
+  }, [])
+
+  const handleChangeSort = useCallback((sort: FeedSort) => {
+    setState((prev) => ({ ...prev, feedSort: sort }))
+    window.mrga?.setSort(sort)
+  }, [])
+
+  const handleLoadMore = useCallback(() => {
+    void loadFeed({ after: afterRef.current })
+  }, [loadFeed])
+
+  const handleRetryFeed = useCallback(() => {
+    setFeedNonce((n) => n + 1)
+  }, [])
+
+  const handleOpenInboxContext = useCallback(
+    (item: RedditInboxItem) => {
+      if (item.isNew) void handleMarkInboxItemRead(item)
+      if (item.contextUrl) {
+        setActiveInboxItem(null)
+        window.mrga?.openThread(item.contextUrl, item.subject)
+        void loadThread(item.contextUrl, commentSort)
+      } else {
+        threadReqIdRef.current += 1
+        setActivePermalink(null)
+        setActiveThread(null)
+        setThreadStatus('empty')
+        setThreadError(null)
+        setCommentsLoading(false)
+        setCommentsError(null)
+        setActiveInboxItem(item)
+      }
+    },
+    [commentSort, handleMarkInboxItemRead, loadThread]
+  )
+
+  const handleManageActiveCustomFeed = useMemo(() => {
+    if (!state.activeCustomFeed) return undefined
+    const path = state.activeCustomFeed.path
+    return () => {
+      setEditingCustomFeedPath(path)
+      setModal('custom-feed')
+    }
+  }, [state.activeCustomFeed])
+
+  const handleToggleSubscriptionVoid = useCallback(
+    (sub: string, subscribe: boolean) => {
+      void handleToggleSubscription(sub, subscribe)
+    },
+    [handleToggleSubscription]
+  )
+
+  const handleRetryComments = useCallback(() => {
+    if (activePermalinkRef.current) {
+      void loadThread(activePermalinkRef.current, commentSort, { commentsOnly: true })
+    }
+  }, [commentSort, loadThread])
+
+  const handleRetryThread = useCallback(() => {
+    if (activePermalinkRef.current) {
+      void loadThread(activePermalinkRef.current, commentSort)
+    }
+  }, [commentSort, loadThread])
+
+  const handleChangeCommentSort = useCallback(
+    (sort: CommentSort) => {
+      setCommentSort(sort)
+      if (activePermalinkRef.current) {
+        void loadThread(activePermalinkRef.current, sort, { commentsOnly: true })
+      }
+    },
+    [loadThread]
+  )
+
+  const handleVoteActivePost = useCallback(
+    (dir: 1 | 0 | -1) => {
+      if (activeThreadRef.current) {
+        void handleVotePost(activeThreadRef.current.post, dir)
+      }
+    },
+    [handleVotePost]
+  )
+
+  const handleSaveActivePost = useCallback(
+    (saved: boolean) => {
+      if (activeThreadRef.current) {
+        void handleSavePost(activeThreadRef.current.post, saved)
+      }
+    },
+    [handleSavePost]
+  )
+
   const feedPercent = useMemo(() => {
     const clamped = Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, state.settings.splitRatio))
     return `${(clamped * 100).toFixed(2)}%`
   }, [state.settings.splitRatio])
 
+  const hasDetailOpen = Boolean(activePermalink || activeInboxItem)
+  const mediaPaused = modal !== 'none' || Boolean(state.modernOverlayUrl)
   const showNativeSplit = !state.authRequired && !state.modernOverlayUrl
   const showFeedPane =
     showNativeSplit &&
-    !(isNarrow && activePermalink) &&
-    !(state.focusMode && activePermalink)
-  const showThreadPane = showNativeSplit && (!isNarrow || Boolean(activePermalink))
+    !(isNarrow && hasDetailOpen) &&
+    !(state.focusMode && Boolean(activePermalink))
+  const showThreadPane = showNativeSplit && (!isNarrow || hasDetailOpen)
   const showSplitter = showFeedPane && showThreadPane && !isNarrow
 
   return (
@@ -766,44 +907,26 @@ export function App() {
                     loadingMore={loadingMore}
                     error={feedError}
                     activePostId={activeThread?.post.id ?? null}
+                    activeInboxId={activeInboxItem?.id ?? null}
                     selectedPostId={selectedPostId}
                     hasMore={Boolean(after)}
-                    onChangeSort={(sort: FeedSort) => {
-                      setState((prev) => ({ ...prev, feedSort: sort }))
-                      window.mrga?.setSort(sort)
-                    }}
+                    onChangeSort={handleChangeSort}
                     onSelectPost={openPost}
                     onSelectSubreddit={handleSelectSubreddit}
                     onVote={handleVotePost}
-                    onLoadMore={() => void loadFeed({ after })}
-                    onRetry={() => setFeedNonce((n) => n + 1)}
-                    onOpenInboxContext={(item) => {
-                      if (item.isNew) void handleMarkInboxItemRead(item)
-                      if (!item.contextUrl) return
-                      window.mrga?.openThread(item.contextUrl, item.subject)
-                      void loadThread(item.contextUrl, commentSort)
-                    }}
+                    onLoadMore={handleLoadMore}
+                    onRetry={handleRetryFeed}
+                    onOpenInboxContext={handleOpenInboxContext}
+                    onOpenNotifications={handleOpenNotifications}
+                    onOpenExternal={handleOpenExternal}
                     inboxFilter={inboxFilter}
                     inboxUnreadCount={state.account.unreadCount}
                     onChangeInboxFilter={setInboxFilter}
-                    onMarkInboxItemRead={(item) => {
-                      void handleMarkInboxItemRead(item)
-                    }}
-                    onMarkAllInboxRead={() => {
-                      void handleMarkAllInboxRead()
-                    }}
-                    onManageCustomFeed={
-                      state.activeCustomFeed
-                        ? () => {
-                            setEditingCustomFeedPath(state.activeCustomFeed!.path)
-                            setModal('custom-feed')
-                          }
-                        : undefined
-                    }
+                    onMarkInboxItemRead={handleMarkInboxItemReadVoid}
+                    onMarkAllInboxRead={handleMarkAllInboxReadVoid}
+                    onManageCustomFeed={handleManageActiveCustomFeed}
                     subscriptionState={activeSubscriptionState}
-                    onToggleSubscription={(sub, subscribe) => {
-                      void handleToggleSubscription(sub, subscribe)
-                    }}
+                    onToggleSubscription={handleToggleSubscriptionVoid}
                   />
                 </div>
               )}
@@ -843,42 +966,28 @@ export function App() {
                 <div className="mrga-split-thread">
                   <ThreadPane
                     thread={activeThread}
+                    inboxItem={activeInboxItem}
                     status={threadStatus}
                     error={threadError}
                     commentsLoading={commentsLoading}
                     commentsError={commentsError}
-                    onRetryComments={() => {
-                      if (activePermalink) {
-                        void loadThread(activePermalink, commentSort, { commentsOnly: true })
-                      }
-                    }}
+                    onRetryComments={handleRetryComments}
                     density={state.settings.density}
                     isNarrow={isNarrow}
                     focusMode={state.focusMode}
-                    onToggleFocusMode={() => window.mrga?.toggleFocusMode()}
-                    onOpenExternal={(url) => window.mrga?.openExternal(url)}
-                    onOpenModern={(url) => window.mrga?.openModern(url)}
+                    mediaPaused={mediaPaused}
+                    onToggleFocusMode={handleToggleFocusMode}
+                    onOpenExternal={handleOpenExternal}
+                    onOpenModern={handleOpenModern}
                     onCloseThread={closeThread}
-                    onRetry={() => {
-                      if (activePermalink) void loadThread(activePermalink, commentSort)
-                    }}
-                    onChangeCommentSort={(sort) => {
-                      setCommentSort(sort)
-                      if (activePermalink) {
-                        void loadThread(activePermalink, sort, { commentsOnly: true })
-                      }
-                    }}
-                    onVotePost={(dir) => {
-                      if (activeThread) void handleVotePost(activeThread.post, dir)
-                    }}
-                    onSavePost={(saved) => {
-                      if (activeThread) void handleSavePost(activeThread.post, saved)
-                    }}
+                    onRetry={handleRetryThread}
+                    onChangeCommentSort={handleChangeCommentSort}
+                    onVotePost={handleVoteActivePost}
+                    onSavePost={handleSaveActivePost}
                     onVoteComment={handleVoteComment}
                     onSubmitComment={handleSubmitComment}
-                    onResolveRedgifs={(slug) =>
-                      window.mrga?.resolveRedgifs(slug) ?? Promise.resolve({ ok: false })
-                    }
+                    onMarkInboxItemRead={handleMarkInboxItemReadVoid}
+                    onResolveRedgifs={handleResolveRedgifs}
                   />
                 </div>
               )}

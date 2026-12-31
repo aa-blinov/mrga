@@ -4,8 +4,11 @@ export type InboxFilter = 'all' | 'unread'
 
 export type RedditMedia =
   | { kind: 'none' }
-  | { kind: 'image'; url: string; width?: number; height?: number }
-  | { kind: 'gallery'; items: Array<{ url: string; caption?: string; width?: number; height?: number }> }
+  | { kind: 'image'; url: string; fullUrl?: string; width?: number; height?: number }
+  | {
+      kind: 'gallery'
+      items: Array<{ url: string; fullUrl?: string; caption?: string; width?: number; height?: number }>
+    }
   | {
       kind: 'video'
       url: string
@@ -54,6 +57,7 @@ export interface RedditCommentMedia {
   id: string
   kind: 'image' | 'gif'
   url: string
+  fullUrl?: string
   width?: number
   height?: number
 }

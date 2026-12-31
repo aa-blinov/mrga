@@ -174,4 +174,83 @@ describe('RedgifsResolver', () => {
     const r3 = new RedgifsResolver('Mozilla/5.0', fetch403, { retryDelayMs: 0, timeoutMs: 0 })
     expect(await r3.resolve('blocked')).toEqual({ ok: false })
   })
+
+  it('caps prefetch concurrency at 2, evicts oldest cache entries, and cleans up on dispose', async () => {
+    const pendingResolvers: Array<(res: Response) => void> = []
+    let gifCalls = 0
+    const fetchMock = vi.fn<typeof fetch>(async (url) => {
+      if (String(url) === 'https://api.redgifs.com/v2/auth/temporary') {
+        return jsonResponse({ token: 'tok-cap' })
+      }
+      gifCalls += 1
+      return new Promise<Response>((resolve) => {
+        pendingResolvers.push(resolve)
+      })
+    })
+
+    const resolver = new RedgifsResolver('Mozilla/5.0', fetchMock, {
+      retryDelayMs: 0,
+      timeoutMs: 0
+    })
+
+    resolver.prefetch('slug1')
+    resolver.prefetch('slug2')
+    resolver.prefetch('slug3')
+    resolver.prefetch('slug4')
+
+    await vi.waitFor(() => {
+      expect(pendingResolvers).toHaveLength(2)
+    })
+    expect(gifCalls).toBe(2)
+
+    // Dispose stops further processing and resolves cleanly
+    resolver.dispose()
+    for (const done of pendingResolvers) {
+      done(
+        jsonResponse({
+          gif: { hasAudio: true, urls: { hd: 'https://media.redgifs.com/x.mp4' } }
+        })
+      )
+    }
+
+    // After dispose, resolve returns { ok: false } without network calls
+    const beforeDisposeCalls = fetchMock.mock.calls.length
+    expect(await resolver.resolve('slug1')).toEqual({ ok: false })
+    expect(fetchMock.mock.calls.length).toBe(beforeDisposeCalls)
+  })
+
+  it('evicts oldest entry instead of wiping entire cache when exceeding MAX_CACHE_ENTRIES', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (url) => {
+      const urlStr = String(url)
+      if (urlStr === 'https://api.redgifs.com/v2/auth/temporary') {
+        return jsonResponse({ token: 'tok-lru' })
+      }
+      const id = urlStr.split('/').pop()!
+      return jsonResponse({
+        gif: {
+          hasAudio: false,
+          urls: { sd: `https://media.redgifs.com/${id}.mp4` }
+        }
+      })
+    })
+
+    const resolver = new RedgifsResolver('Mozilla/5.0', fetchMock, {
+      retryDelayMs: 0,
+      timeoutMs: 0
+    })
+
+    // Fill 129 entries (MAX_CACHE_ENTRIES = 128)
+    for (let i = 0; i < 129; i += 1) {
+      await resolver.resolve(`clip${i}`)
+    }
+    const callsAfterFill = fetchMock.mock.calls.length
+
+    // Most recent entry (clip128) should still be cached (no full cache wipe!)
+    await resolver.resolve('clip128')
+    expect(fetchMock.mock.calls.length).toBe(callsAfterFill)
+
+    // Oldest entry (clip0) should have been evicted and refetched
+    await resolver.resolve('clip0')
+    expect(fetchMock.mock.calls.length).toBe(callsAfterFill + 1)
+  })
 })

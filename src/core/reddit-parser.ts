@@ -48,6 +48,42 @@ function normalizeExternalUrl(raw: string): string | null {
   return cleaned
 }
 
+function pickSizedResolution(
+  candidates: unknown[],
+  minWidth: number,
+  maxWidth: number
+): { url: string; width: number; height?: number } | null {
+  let best: { url: string; width: number; height?: number } | null = null
+  for (const item of candidates) {
+    if (!isRecord(item)) continue
+    const rawUrl =
+      typeof item.url === 'string'
+        ? item.url
+        : typeof item.u === 'string'
+          ? item.u
+          : null
+    const width =
+      typeof item.width === 'number'
+        ? item.width
+        : typeof item.x === 'number'
+          ? item.x
+          : 0
+    const height =
+      typeof item.height === 'number' && item.height > 0
+        ? item.height
+        : typeof item.y === 'number' && item.y > 0
+          ? item.y
+          : undefined
+    if (!rawUrl || width < minWidth || width > maxWidth) continue
+    const normalized = normalizeExternalUrl(rawUrl)
+    if (!normalized) continue
+    if (!best || width > best.width) {
+      best = { url: normalized, width, height }
+    }
+  }
+  return best
+}
+
 function pickPreviewThumbnail(data: Record<string, unknown>): string | null {
   const preview = isRecord(data.preview) ? data.preview : null
   const images = preview && Array.isArray(preview.images) ? preview.images : []
@@ -95,7 +131,13 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
   const galleryData = isRecord(data.gallery_data) ? data.gallery_data : null
   const mediaMetadata = isRecord(data.media_metadata) ? data.media_metadata : null
   if (galleryData && mediaMetadata && Array.isArray(galleryData.items)) {
-    const items: Array<{ url: string; caption?: string; width?: number; height?: number }> = []
+    const items: Array<{
+      url: string
+      fullUrl?: string
+      caption?: string
+      width?: number
+      height?: number
+    }> = []
     for (const entry of galleryData.items) {
       if (!isRecord(entry) || typeof entry.media_id !== 'string') continue
       const meta = mediaMetadata[entry.media_id]
@@ -104,10 +146,15 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
       if (!rawUrl) continue
       const normalized = normalizeExternalUrl(rawUrl)
       if (!normalized) continue
+      const isAnimated = typeof meta.s.gif === 'string' || /\.gif(?:$|\?)/i.test(normalized)
+      const pList = !isAnimated && Array.isArray(meta.p) ? meta.p : []
+      const sized = pList.length > 0 ? pickSizedResolution(pList, 640, 1080) : null
+      const useSized = sized && sized.url !== normalized
       const width = typeof meta.s.x === 'number' && meta.s.x > 0 ? meta.s.x : undefined
       const height = typeof meta.s.y === 'number' && meta.s.y > 0 ? meta.s.y : undefined
       items.push({
-        url: normalized,
+        url: useSized ? sized.url : normalized,
+        ...(useSized ? { fullUrl: normalized } : {}),
         caption: typeof entry.caption === 'string' ? entry.caption : undefined,
         ...(width !== undefined ? { width } : {}),
         ...(height !== undefined ? { height } : {})
@@ -130,6 +177,10 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
   const firstPreviewImage = isRecord(previewImages[0]) ? previewImages[0] : null
   const previewSource =
     firstPreviewImage && isRecord(firstPreviewImage.source) ? firstPreviewImage.source : null
+  const previewResolutions =
+    firstPreviewImage && Array.isArray(firstPreviewImage.resolutions)
+      ? firstPreviewImage.resolutions
+      : []
   const previewVariants =
     firstPreviewImage && isRecord(firstPreviewImage.variants) ? firstPreviewImage.variants : null
   const mp4VariantSource =
@@ -159,10 +210,14 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
     (oembed && typeof oembed.thumbnail_url === 'string'
       ? normalizeExternalUrl(oembed.thumbnail_url)
       : null) ?? undefined
+  const posterSized =
+    previewResolutions.length > 0 ? pickSizedResolution(previewResolutions, 480, 960) : null
   const posterUrl =
+    posterSized?.url ??
     (previewSource && typeof previewSource.url === 'string'
       ? normalizeExternalUrl(previewSource.url)
-      : null) ?? oembedThumbUrl
+      : null) ??
+    oembedThumbUrl
 
   const redditVideo = secureMedia && isRecord(secureMedia.reddit_video) ? secureMedia.reddit_video : null
   const pickPositive = (...vals: unknown[]): number | undefined => {
@@ -241,15 +296,30 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
   ) {
     const width = previewSource && typeof previewSource.width === 'number' ? previewSource.width : undefined
     const height = previewSource && typeof previewSource.height === 'number' ? previewSource.height : undefined
+    const isAnimatedGif = /\.gif(?:$|\?)/i.test(normalizedImageUrl)
+    const sized =
+      !isAnimatedGif && previewResolutions.length > 0
+        ? pickSizedResolution(previewResolutions, 640, 1080)
+        : null
+    if (sized && sized.url !== normalizedImageUrl) {
+      return { kind: 'image', url: sized.url, fullUrl: normalizedImageUrl, width, height }
+    }
     return { kind: 'image', url: normalizedImageUrl, width, height }
   }
 
   if (!isSelf && previewSource && typeof previewSource.url === 'string') {
     const normalizedPreview = normalizeExternalUrl(previewSource.url)
     if (normalizedPreview) {
+      const isAnimatedGif = /\.gif(?:$|\?)/i.test(normalizedPreview)
+      const sized =
+        !isAnimatedGif && previewResolutions.length > 0
+          ? pickSizedResolution(previewResolutions, 640, 1080)
+          : null
+      const useSized = sized && sized.url !== normalizedPreview
       return {
         kind: 'image',
-        url: normalizedPreview,
+        url: useSized ? sized.url : normalizedPreview,
+        ...(useSized ? { fullUrl: normalizedPreview } : {}),
         width: typeof previewSource.width === 'number' ? previewSource.width : undefined,
         height: typeof previewSource.height === 'number' ? previewSource.height : undefined
       }
@@ -342,10 +412,15 @@ function parseCommentMedia(
         /\.gif(?:$|\?)/i.test(url) ||
         key.toLowerCase().startsWith('giphy|')
 
+      const pList = !isGif && Array.isArray(entry.p) ? entry.p : []
+      const sized = pList.length > 0 ? pickSizedResolution(pList, 320, 640) : null
+      const useSized = sized && sized.url !== url
+
       const item: RedditCommentMedia = {
         id: key,
         kind: isGif ? 'gif' : 'image',
-        url
+        url: useSized ? sized.url : url,
+        ...(useSized ? { fullUrl: url } : {})
       }
       if (source && typeof source.x === 'number') item.width = source.x
       if (source && typeof source.y === 'number') item.height = source.y

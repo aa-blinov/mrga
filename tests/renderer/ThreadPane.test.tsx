@@ -432,4 +432,55 @@ describe('ThreadPane', () => {
     fireEvent.load(cmImg)
     expect(cmImg).toHaveClass('is-loaded')
   })
+
+  it('renders private inbox message reader with Markdown body, Mark read, and reply form', async () => {
+    const user = userEvent.setup()
+    const onSubmitComment = vi.fn(async () => ({ ok: true }))
+    const onMarkInboxItemRead = vi.fn()
+    const onCloseThread = vi.fn()
+    const onOpenExternal = vi.fn()
+    const pm = {
+      id: 'pm1',
+      fullname: 't4_pm1',
+      subject: 'Hello from alice',
+      author: 'alice',
+      body: 'Thanks for the feedback. See [rules](/r/rust/about/rules).',
+      subreddit: 'rust',
+      contextUrl: null,
+      createdUtc: Math.floor(Date.now() / 1000) - 600,
+      isNew: true,
+      wasComment: false
+    }
+
+    render(
+      <ThreadPane
+        {...baseProps}
+        thread={null}
+        status="empty"
+        inboxItem={pm}
+        onMarkInboxItemRead={onMarkInboxItemRead}
+        onSubmitComment={onSubmitComment}
+        onCloseThread={onCloseThread}
+        onOpenExternal={onOpenExternal}
+      />
+    )
+
+    expect(screen.getByRole('heading', { name: 'Hello from alice' })).toBeInTheDocument()
+    expect(screen.getByText('u/alice')).toBeInTheDocument()
+    expect(screen.getByText('r/rust')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('link', { name: 'rules' }))
+    expect(onOpenExternal).toHaveBeenCalledWith('https://old.reddit.com/r/rust/about/rules')
+
+    await user.click(screen.getByRole('button', { name: 'Mark read' }))
+    expect(onMarkInboxItemRead).toHaveBeenCalledWith(pm)
+
+    await user.type(screen.getByLabelText('Reply to message'), 'Thanks!')
+    await user.click(screen.getByRole('button', { name: 'Send reply' }))
+    expect(onSubmitComment).toHaveBeenCalledWith('t4_pm1', 'Thanks!')
+    expect(await screen.findByText(/reply sent/i)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Close thread' }))
+    expect(onCloseThread).toHaveBeenCalledTimes(1)
+  })
 })

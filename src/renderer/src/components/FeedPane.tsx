@@ -1,7 +1,10 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useState, type ReactNode } from 'react'
 import { formatCompactScore, formatRelativeTime, isExternalDomain } from '@core/reddit-parser'
 import type { FeedSort, InboxFilter, RedditInboxItem, RedditPost } from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
+import { MarkdownText } from './MarkdownText'
+
+const noopExternal = () => undefined
 
 export interface FeedPaneProps {
   sourceTitle: string
@@ -15,6 +18,7 @@ export interface FeedPaneProps {
   loadingMore: boolean
   error: string | null
   activePostId: string | null
+  activeInboxId?: string | null
   selectedPostId: string | null
   hasMore: boolean
   onChangeSort: (sort: FeedSort) => void
@@ -24,6 +28,8 @@ export interface FeedPaneProps {
   onLoadMore: () => void
   onRetry: () => void
   onOpenInboxContext: (item: RedditInboxItem) => void
+  onOpenNotifications?: () => void
+  onOpenExternal?: (url: string) => void
   inboxFilter?: InboxFilter
   inboxUnreadCount?: number
   onChangeInboxFilter?: (filter: InboxFilter) => void
@@ -71,6 +77,7 @@ function FeedThumbnail({
         width={60}
         height={60}
         loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         className="mrga-post-thumb"
         onError={() => setFailed(true)}
@@ -78,6 +85,123 @@ function FeedThumbnail({
     </button>
   )
 }
+
+const FeedPostRow = memo(function FeedPostRow({
+  post,
+  density,
+  isActive,
+  isSelected,
+  onSelectPost,
+  onSelectSubreddit,
+  onVote
+}: {
+  post: RedditPost
+  density: DensityMode
+  isActive: boolean
+  isSelected: boolean
+  onSelectPost: (post: RedditPost) => void
+  onSelectSubreddit: (subreddit: string) => void
+  onVote: (post: RedditPost, dir: 1 | 0 | -1) => void
+}) {
+  const rowClass = `mrga-post-row${isActive ? ' is-active' : ''}${isSelected ? ' is-kb-selected' : ''}`
+  return (
+    <li className={rowClass} data-post-id={post.id}>
+      <div className="mrga-vote-col">
+        <button
+          type="button"
+          className={`mrga-vote-btn${post.likes === true ? ' is-up' : ''}`}
+          aria-label={`Upvote ${post.title}`}
+          aria-pressed={post.likes === true}
+          onClick={() => onVote(post, post.likes === true ? 0 : 1)}
+        >
+          <svg width="10" height="8" viewBox="0 0 10 8" aria-hidden="true">
+            <path d="M5 0.5 9.5 7.5H0.5Z" fill="currentColor" />
+          </svg>
+        </button>
+        <span
+          className={`mrga-vote-score${
+            post.likes === true ? ' is-up' : post.likes === false ? ' is-down' : ''
+          }`}
+        >
+          {formatCompactScore(post.score)}
+        </span>
+        <button
+          type="button"
+          className={`mrga-vote-btn${post.likes === false ? ' is-down' : ''}`}
+          aria-label={`Downvote ${post.title}`}
+          aria-pressed={post.likes === false}
+          onClick={() => onVote(post, post.likes === false ? 0 : -1)}
+        >
+          <svg width="10" height="8" viewBox="0 0 10 8" aria-hidden="true">
+            <path d="M5 7.5 0.5 0.5H9.5Z" fill="currentColor" />
+          </svg>
+        </button>
+      </div>
+
+      <div className="mrga-post-main">
+        <button
+          type="button"
+          className="mrga-post-title-btn"
+          onClick={() => onSelectPost(post)}
+        >
+          {post.title}
+        </button>
+
+        <div className="mrga-post-meta">
+          {(() => {
+            const metaParts: ReactNode[] = []
+            if (post.subreddit) {
+              metaParts.push(
+                <button
+                  key="sub"
+                  type="button"
+                  className="mrga-post-sub-btn"
+                  onClick={() => onSelectSubreddit(post.subreddit)}
+                >
+                  r/{post.subreddit}
+                </button>
+              )
+            }
+            if (density === 'cozy' && post.author) {
+              metaParts.push(<span key="author">u/{post.author}</span>)
+            }
+            if (post.createdUtc > 0) {
+              metaParts.push(
+                <span key="age">{formatRelativeTime(post.createdUtc)}</span>
+              )
+            }
+            if (post.domain && isExternalDomain(post.domain)) {
+              metaParts.push(<span key="domain">{post.domain}</span>)
+            }
+            metaParts.push(
+              <span key="comments">{post.numComments} comments</span>
+            )
+            return metaParts.map((part, idx) => (
+              <Fragment key={idx}>
+                {idx > 0 && (
+                  <span className="mrga-meta-sep" aria-hidden="true">
+                    ·
+                  </span>
+                )}
+                {part}
+              </Fragment>
+            ))
+          })()}
+          {post.flairText && <span className="mrga-flair">{post.flairText}</span>}
+          {post.over18 && <span className="mrga-nsfw-tag">NSFW</span>}
+        </div>
+      </div>
+
+      {post.thumbnailUrl && (
+        <FeedThumbnail
+          src={post.thumbnailUrl}
+          title={post.title}
+          onClick={() => onSelectPost(post)}
+        />
+      )}
+    </li>
+  )
+})
 
 export function FeedPane({
   sourceTitle,
@@ -91,6 +215,7 @@ export function FeedPane({
   loadingMore,
   error,
   activePostId,
+  activeInboxId = null,
   selectedPostId,
   hasMore,
   onChangeSort,
@@ -100,6 +225,8 @@ export function FeedPane({
   onLoadMore,
   onRetry,
   onOpenInboxContext,
+  onOpenNotifications,
+  onOpenExternal,
   inboxFilter = 'all',
   inboxUnreadCount = 0,
   onChangeInboxFilter,
@@ -111,12 +238,18 @@ export function FeedPane({
 }: FeedPaneProps) {
   const isEmpty = isInbox ? inboxItems.length === 0 : items.length === 0
   const hasUnread = inboxUnreadCount > 0 || inboxItems.some((m) => m.isNew)
+  const handleExternal = onOpenExternal ?? noopExternal
 
   return (
     <section className={`mrga-feed-pane density-${density}`} aria-label={`${sourceTitle} feed`}>
       <div className="mrga-pane-header">
         <div className="mrga-pane-header-title-group">
           <h2 className="mrga-pane-title">{sourceTitle}</h2>
+          {isInbox && onOpenNotifications && (
+            <button type="button" className="mrga-btn mrga-btn-sm" onClick={onOpenNotifications}>
+              Notifications
+            </button>
+          )}
           {isInbox && hasUnread && onMarkAllInboxRead && (
             <button type="button" className="mrga-btn mrga-btn-sm" onClick={onMarkAllInboxRead}>
               Mark all read
@@ -196,16 +329,22 @@ export function FeedPane({
           </div>
         ) : isInbox ? (
           <ul className="mrga-inbox-list">
-            {inboxItems.map((msg) => (
-              <li key={msg.id} className={`mrga-inbox-row${msg.isNew ? ' is-unread' : ''}`}>
-                <div className="mrga-inbox-meta">
-                  <span className="mrga-post-sub">{msg.subject}</span>
-                  <span>u/{msg.author}</span>
-                  {msg.subreddit && <span>r/{msg.subreddit}</span>}
-                  <span>{formatRelativeTime(msg.createdUtc)}</span>
-                </div>
-                <p className="mrga-inbox-body">{msg.body}</p>
-                {(msg.contextUrl || (msg.isNew && onMarkInboxItemRead)) && (
+            {inboxItems.map((msg) => {
+              const isActive = activeInboxId === msg.id
+              return (
+                <li
+                  key={msg.id}
+                  className={`mrga-inbox-row${msg.isNew ? ' is-unread' : ''}${isActive ? ' is-active' : ''}`}
+                >
+                  <div className="mrga-inbox-meta">
+                    <span className="mrga-post-sub">{msg.subject}</span>
+                    <span>u/{msg.author}</span>
+                    {msg.subreddit && <span>r/{msg.subreddit}</span>}
+                    <span>{formatRelativeTime(msg.createdUtc)}</span>
+                  </div>
+                  <div className="mrga-inbox-body">
+                    <MarkdownText text={msg.body} onOpenExternal={handleExternal} />
+                  </div>
                   <div className="mrga-inbox-actions" style={{ gap: 8 }}>
                     {msg.isNew && onMarkInboxItemRead && (
                       <button
@@ -216,124 +355,32 @@ export function FeedPane({
                         Mark read
                       </button>
                     )}
-                    {msg.contextUrl && (
-                      <button
-                        type="button"
-                        className="mrga-btn"
-                        onClick={() => onOpenInboxContext(msg)}
-                      >
-                        Open thread
-                      </button>
-                    )}
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <ul className="mrga-post-list">
-            {items.map((post) => {
-              const isActive = activePostId === post.id
-              const isSelected = selectedPostId === post.id
-              const rowClass = `mrga-post-row${isActive ? ' is-active' : ''}${isSelected ? ' is-kb-selected' : ''}`
-              return (
-                <li key={post.id} className={rowClass} data-post-id={post.id}>
-                  <div className="mrga-vote-col">
                     <button
                       type="button"
-                      className={`mrga-vote-btn${post.likes === true ? ' is-up' : ''}`}
-                      aria-label={`Upvote ${post.title}`}
-                      aria-pressed={post.likes === true}
-                      onClick={() => onVote(post, post.likes === true ? 0 : 1)}
+                      className="mrga-btn"
+                      onClick={() => onOpenInboxContext(msg)}
                     >
-                      <svg width="10" height="8" viewBox="0 0 10 8" aria-hidden="true">
-                        <path d="M5 0.5 9.5 7.5H0.5Z" fill="currentColor" />
-                      </svg>
-                    </button>
-                    <span
-                      className={`mrga-vote-score${
-                        post.likes === true ? ' is-up' : post.likes === false ? ' is-down' : ''
-                      }`}
-                    >
-                      {formatCompactScore(post.score)}
-                    </span>
-                    <button
-                      type="button"
-                      className={`mrga-vote-btn${post.likes === false ? ' is-down' : ''}`}
-                      aria-label={`Downvote ${post.title}`}
-                      aria-pressed={post.likes === false}
-                      onClick={() => onVote(post, post.likes === false ? 0 : -1)}
-                    >
-                      <svg width="10" height="8" viewBox="0 0 10 8" aria-hidden="true">
-                        <path d="M5 7.5 0.5 0.5H9.5Z" fill="currentColor" />
-                      </svg>
+                      {msg.contextUrl ? 'Open thread' : 'Read'}
                     </button>
                   </div>
-
-                  <div className="mrga-post-main">
-                    <button
-                      type="button"
-                      className="mrga-post-title-btn"
-                      onClick={() => onSelectPost(post)}
-                    >
-                      {post.title}
-                    </button>
-
-                    <div className="mrga-post-meta">
-                      {(() => {
-                        const metaParts: ReactNode[] = []
-                        if (post.subreddit) {
-                          metaParts.push(
-                            <button
-                              key="sub"
-                              type="button"
-                              className="mrga-post-sub-btn"
-                              onClick={() => onSelectSubreddit(post.subreddit)}
-                            >
-                              r/{post.subreddit}
-                            </button>
-                          )
-                        }
-                        if (density === 'cozy' && post.author) {
-                          metaParts.push(<span key="author">u/{post.author}</span>)
-                        }
-                        if (post.createdUtc > 0) {
-                          metaParts.push(
-                            <span key="age">{formatRelativeTime(post.createdUtc)}</span>
-                          )
-                        }
-                        if (post.domain && isExternalDomain(post.domain)) {
-                          metaParts.push(<span key="domain">{post.domain}</span>)
-                        }
-                        metaParts.push(
-                          <span key="comments">{post.numComments} comments</span>
-                        )
-                        return metaParts.map((part, idx) => (
-                          <Fragment key={idx}>
-                            {idx > 0 && (
-                              <span className="mrga-meta-sep" aria-hidden="true">
-                                ·
-                              </span>
-                            )}
-                            {part}
-                          </Fragment>
-                        ))
-                      })()}
-                      {post.flairText && <span className="mrga-flair">{post.flairText}</span>}
-                      {post.over18 && <span className="mrga-nsfw-tag">NSFW</span>}
-                    </div>
-                  </div>
-
-                  {post.thumbnailUrl && (
-                    <FeedThumbnail
-                      src={post.thumbnailUrl}
-                      title={post.title}
-                      onClick={() => onSelectPost(post)}
-                    />
-                  )}
                 </li>
               )
             })}
+          </ul>
+        ) : (
+          <ul className="mrga-post-list">
+            {items.map((post) => (
+              <FeedPostRow
+                key={post.id}
+                post={post}
+                density={density}
+                isActive={activePostId === post.id}
+                isSelected={selectedPostId === post.id}
+                onSelectPost={onSelectPost}
+                onSelectSubreddit={onSelectSubreddit}
+                onVote={onVote}
+              />
+            ))}
           </ul>
         )}
 

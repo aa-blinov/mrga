@@ -229,4 +229,51 @@ describe('FeedPane', () => {
     await user.click(screen.getAllByRole('button', { name: 'Open thread' })[0])
     expect(onOpenInboxContext).toHaveBeenCalledWith(unreadMsg)
   })
+
+  it('renders Notifications button, Markdown body with relative links, and Read button for private messages', async () => {
+    const user = userEvent.setup()
+    const onOpenNotifications = vi.fn()
+    const onOpenExternal = vi.fn()
+    const onOpenInboxContext = vi.fn()
+    const pm = {
+      id: 'pm1',
+      fullname: 't4_pm1',
+      subject: 'Welcome message',
+      author: 'AutoModerator',
+      body: '*Bot note.* Please [contact mods](/message/compose/?to=/r/rust).',
+      subreddit: 'rust',
+      contextUrl: null,
+      createdUtc: Math.floor(Date.now() / 1000) - 300,
+      isNew: false,
+      wasComment: false
+    }
+
+    const { container } = render(
+      <FeedPane
+        {...baseProps}
+        sourceTitle="Inbox"
+        isInbox={true}
+        items={[]}
+        inboxItems={[pm]}
+        activeInboxId="pm1"
+        onOpenNotifications={onOpenNotifications}
+        onOpenExternal={onOpenExternal}
+        onOpenInboxContext={onOpenInboxContext}
+      />
+    )
+
+    expect(container.querySelector('.mrga-inbox-row.is-active')).not.toBeNull()
+    expect(container.querySelector('em')).toHaveTextContent('Bot note.')
+
+    await user.click(screen.getByRole('button', { name: 'Notifications' }))
+    expect(onOpenNotifications).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('link', { name: 'contact mods' }))
+    expect(onOpenExternal).toHaveBeenCalledWith(
+      'https://old.reddit.com/message/compose/?to=/r/rust'
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Read' }))
+    expect(onOpenInboxContext).toHaveBeenCalledWith(pm)
+  })
 })

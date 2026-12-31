@@ -6,8 +6,8 @@ const GIF_API_PREFIX = 'https://api.redgifs.com/v2/gifs/'
 const POSITIVE_TTL_MS = 6 * 60 * 60 * 1000
 const NEGATIVE_TTL_MS = 3 * 1000
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000
-const MAX_CACHE_ENTRIES = 256
-const MAX_PREFETCH_PENDING = 6
+const MAX_CACHE_ENTRIES = 128
+const MAX_PREFETCH_PENDING = 2
 
 interface CacheEntry {
   result: RedgifsResolveResult
@@ -31,6 +31,7 @@ export class RedgifsResolver {
   private readonly cache = new Map<string, CacheEntry>()
   private readonly inFlight = new Map<string, Promise<RedgifsResolveResult>>()
   private prefetchPending = 0
+  private disposed = false
 
   constructor(
     userAgent: string,
@@ -104,29 +105,46 @@ export class RedgifsResolver {
   }
 
   private setCache(slug: string, result: RedgifsResolveResult): void {
+    if (this.disposed) return
+    const now = Date.now()
     if (!result.ok) {
       const existing = this.cache.get(slug)
-      if (existing?.result.ok && Date.now() < existing.expiresAtMs) return
+      if (existing?.result.ok && now < existing.expiresAtMs) return
     }
+    this.cache.delete(slug)
     if (this.cache.size >= MAX_CACHE_ENTRIES) {
-      this.cache.clear()
+      for (const [key, entry] of this.cache) {
+        if (now >= entry.expiresAtMs) {
+          this.cache.delete(key)
+        }
+      }
+    }
+    while (this.cache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = this.cache.keys().next().value
+      if (oldestKey === undefined) break
+      this.cache.delete(oldestKey)
     }
     this.cache.set(slug, {
       result,
-      expiresAtMs: Date.now() + (result.ok ? POSITIVE_TTL_MS : NEGATIVE_TTL_MS)
+      expiresAtMs: now + (result.ok ? POSITIVE_TTL_MS : NEGATIVE_TTL_MS)
     })
   }
 
   private async fetchGif(slug: string): Promise<RedgifsResolveResult> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (this.disposed) return { ok: false }
       let token = await this.getOrFetchToken(false)
+      if (this.disposed) return { ok: false }
       if (token) {
         try {
           let res = await this.fetchWithTimeout(`${GIF_API_PREFIX}${encodeURIComponent(slug)}`, token)
+          if (this.disposed) return { ok: false }
           if (res.status === 401) {
             token = await this.getOrFetchToken(true)
+            if (this.disposed) return { ok: false }
             if (token) {
               res = await this.fetchWithTimeout(`${GIF_API_PREFIX}${encodeURIComponent(slug)}`, token)
+              if (this.disposed) return { ok: false }
             }
           }
           if (res.ok) {
@@ -151,7 +169,7 @@ export class RedgifsResolver {
         }
       }
 
-      if (attempt === 0 && this.retryDelayMs > 0) {
+      if (attempt === 0 && !this.disposed && this.retryDelayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs))
       }
     }
@@ -160,6 +178,7 @@ export class RedgifsResolver {
   }
 
   public async resolve(rawSlug: string): Promise<RedgifsResolveResult> {
+    if (this.disposed) return { ok: false }
     const slug = rawSlug.trim().toLowerCase()
     if (!slug) return { ok: false }
 
@@ -171,7 +190,9 @@ export class RedgifsResolver {
 
     const promise = this.fetchGif(slug)
       .then((result) => {
-        this.setCache(slug, result)
+        if (!this.disposed) {
+          this.setCache(slug, result)
+        }
         return result
       })
       .finally(() => {
@@ -183,6 +204,7 @@ export class RedgifsResolver {
   }
 
   public prefetch(rawSlug: string): void {
+    if (this.disposed) return
     const slug = rawSlug.trim().toLowerCase()
     if (!slug) return
     if (this.getFreshCache(slug)) return
@@ -193,5 +215,15 @@ export class RedgifsResolver {
     void this.resolve(slug).finally(() => {
       this.prefetchPending = Math.max(0, this.prefetchPending - 1)
     })
+  }
+
+  public dispose(): void {
+    this.disposed = true
+    this.tempToken = null
+    this.tempTokenFetchedAtMs = 0
+    this.tokenPromise = null
+    this.cache.clear()
+    this.inFlight.clear()
+    this.prefetchPending = 0
   }
 }

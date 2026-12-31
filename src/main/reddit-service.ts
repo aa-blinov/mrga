@@ -373,14 +373,18 @@ export class RedditService {
     const uh = await this.ensureModhash()
     if (!uh) return { ok: false }
     const body = new URLSearchParams({ id: fullname, dir: String(dir), uh })
-    const res = await this.ses.fetch('https://old.reddit.com/api/vote', {
-      method: 'POST',
-      headers: {
-        ...this.jsonHeaders(),
-        'Content-Type': 'application/x-www-form-urlencoded'
+    const res = await this.fetchWithTimeout(
+      'https://old.reddit.com/api/vote',
+      {
+        method: 'POST',
+        headers: {
+          ...this.jsonHeaders(),
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: body.toString()
       },
-      body: body.toString()
-    })
+      8000
+    )
     return { ok: res.ok }
   }
 
@@ -389,14 +393,18 @@ export class RedditService {
     if (!uh) return { ok: false }
     const endpoint = saved ? 'save' : 'unsave'
     const body = new URLSearchParams({ id: fullname, uh })
-    const res = await this.ses.fetch(`https://old.reddit.com/api/${endpoint}`, {
-      method: 'POST',
-      headers: {
-        ...this.jsonHeaders(),
-        'Content-Type': 'application/x-www-form-urlencoded'
+    const res = await this.fetchWithTimeout(
+      `https://old.reddit.com/api/${endpoint}`,
+      {
+        method: 'POST',
+        headers: {
+          ...this.jsonHeaders(),
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: body.toString()
       },
-      body: body.toString()
-    })
+      8000
+    )
     return { ok: res.ok }
   }
 
@@ -412,14 +420,18 @@ export class RedditService {
       uh,
       api_type: 'json'
     })
-    const res = await this.ses.fetch('https://old.reddit.com/api/comment', {
-      method: 'POST',
-      headers: {
-        ...this.jsonHeaders(),
-        'Content-Type': 'application/x-www-form-urlencoded'
+    const res = await this.fetchWithTimeout(
+      'https://old.reddit.com/api/comment',
+      {
+        method: 'POST',
+        headers: {
+          ...this.jsonHeaders(),
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: body.toString()
       },
-      body: body.toString()
-    })
+      8000
+    )
     if (!res.ok) return { ok: false, error: `HTTP ${res.status} submitting comment.` }
     const json = (await res.json()) as {
       json?: { errors?: Array<[string, string, string]> }
@@ -456,15 +468,19 @@ export class RedditService {
     const body = new URLSearchParams({ model, uh })
 
     try {
-      const res = await this.ses.fetch(`https://old.reddit.com/api/multi${apiPath}`, {
-        method: 'PUT',
-        headers: {
-          ...this.jsonHeaders(),
-          'X-Modhash': uh,
-          'Content-Type': 'application/x-www-form-urlencoded'
+      const res = await this.fetchWithTimeout(
+        `https://old.reddit.com/api/multi${apiPath}`,
+        {
+          method: 'PUT',
+          headers: {
+            ...this.jsonHeaders(),
+            'X-Modhash': uh,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
         },
-        body: body.toString()
-      })
+        8000
+      )
       if (!res.ok) return { ok: false, error: `Reddit returned HTTP ${res.status}.` }
       const parsed = parseCustomFeeds([await res.json()])[0]
       const feed: RedditCustomFeed = parsed ?? {
@@ -500,15 +516,19 @@ export class RedditService {
     const body = new URLSearchParams({ model, uh })
 
     try {
-      const res = await this.ses.fetch(`https://old.reddit.com/api/multi${cleanPath}`, {
-        method: 'PUT',
-        headers: {
-          ...this.jsonHeaders(),
-          'X-Modhash': uh,
-          'Content-Type': 'application/x-www-form-urlencoded'
+      const res = await this.fetchWithTimeout(
+        `https://old.reddit.com/api/multi${cleanPath}`,
+        {
+          method: 'PUT',
+          headers: {
+            ...this.jsonHeaders(),
+            'X-Modhash': uh,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
         },
-        body: body.toString()
-      })
+        8000
+      )
       if (!res.ok) return { ok: false, error: `Reddit returned HTTP ${res.status}.` }
       const parsed = parseCustomFeeds([await res.json()])[0]
       const feed: RedditCustomFeed = parsed ?? {
@@ -540,7 +560,7 @@ export class RedditService {
     })
 
     try {
-      const res = await this.ses.fetch(
+      const res = await this.fetchWithTimeout(
         `https://old.reddit.com/api/multi${cleanPath}/r/${encodeURIComponent(cleanSub)}`,
         {
           method: 'PUT',
@@ -550,7 +570,8 @@ export class RedditService {
             'Content-Type': 'application/x-www-form-urlencoded'
           },
           body: body.toString()
-        }
+        },
+        8000
       )
       if (res.ok) return { ok: true }
       if ((res.status === 403 || res.status === 405) && existingFeed) {
@@ -578,7 +599,7 @@ export class RedditService {
     const cleanPath = this.normalizeMultiApiPath(path)
 
     try {
-      const res = await this.ses.fetch(
+      const res = await this.fetchWithTimeout(
         `https://old.reddit.com/api/multi${cleanPath}/r/${encodeURIComponent(cleanSub)}`,
         {
           method: 'DELETE',
@@ -586,7 +607,8 @@ export class RedditService {
             ...this.jsonHeaders(),
             'X-Modhash': uh
           }
-        }
+        },
+        8000
       )
       if (res.ok) return { ok: true }
       if ((res.status === 403 || res.status === 405) && existingFeed) {
@@ -608,13 +630,17 @@ export class RedditService {
     const cleanPath = this.normalizeMultiApiPath(path)
 
     try {
-      const res = await this.ses.fetch(`https://old.reddit.com/api/multi${cleanPath}`, {
-        method: 'DELETE',
-        headers: {
-          ...this.jsonHeaders(),
-          'X-Modhash': uh
-        }
-      })
+      const res = await this.fetchWithTimeout(
+        `https://old.reddit.com/api/multi${cleanPath}`,
+        {
+          method: 'DELETE',
+          headers: {
+            ...this.jsonHeaders(),
+            'X-Modhash': uh
+          }
+        },
+        8000
+      )
       if (!res.ok) return { ok: false, error: `Reddit returned HTTP ${res.status}.` }
       return { ok: true }
     } catch {
@@ -639,15 +665,19 @@ export class RedditService {
     })
 
     try {
-      const res = await this.ses.fetch('https://old.reddit.com/api/subscribe', {
-        method: 'POST',
-        headers: {
-          ...this.jsonHeaders(),
-          'X-Modhash': uh,
-          'Content-Type': 'application/x-www-form-urlencoded'
+      const res = await this.fetchWithTimeout(
+        'https://old.reddit.com/api/subscribe',
+        {
+          method: 'POST',
+          headers: {
+            ...this.jsonHeaders(),
+            'X-Modhash': uh,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
         },
-        body: body.toString()
-      })
+        8000
+      )
       if (!res.ok) return { ok: false, error: `Reddit returned HTTP ${res.status}.` }
       return { ok: true }
     } catch {
@@ -659,9 +689,10 @@ export class RedditService {
     const q = query.trim().replace(/^\/?r\//i, '')
     if (!q) return []
     try {
-      const res = await this.ses.fetch(
+      const res = await this.fetchWithTimeout(
         `https://old.reddit.com/api/subreddit_autocomplete_v2.json?query=${encodeURIComponent(q)}&include_over_18=true&include_profiles=false&limit=8`,
-        { headers: this.jsonHeaders() }
+        { headers: this.jsonHeaders() },
+        8000
       )
       if (!res.ok) return []
       return parseSubredditSearch(await res.json())
@@ -681,15 +712,19 @@ export class RedditService {
       uh
     })
     try {
-      const res = await this.ses.fetch('https://old.reddit.com/api/read_message', {
-        method: 'POST',
-        headers: {
-          ...this.jsonHeaders(),
-          'X-Modhash': uh,
-          'Content-Type': 'application/x-www-form-urlencoded'
+      const res = await this.fetchWithTimeout(
+        'https://old.reddit.com/api/read_message',
+        {
+          method: 'POST',
+          headers: {
+            ...this.jsonHeaders(),
+            'X-Modhash': uh,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
         },
-        body: body.toString()
-      })
+        8000
+      )
       return { ok: res.ok }
     } catch {
       return { ok: false }
@@ -702,15 +737,19 @@ export class RedditService {
 
     const body = new URLSearchParams({ uh })
     try {
-      const res = await this.ses.fetch('https://old.reddit.com/api/read_all_messages', {
-        method: 'POST',
-        headers: {
-          ...this.jsonHeaders(),
-          'X-Modhash': uh,
-          'Content-Type': 'application/x-www-form-urlencoded'
+      const res = await this.fetchWithTimeout(
+        'https://old.reddit.com/api/read_all_messages',
+        {
+          method: 'POST',
+          headers: {
+            ...this.jsonHeaders(),
+            'X-Modhash': uh,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
         },
-        body: body.toString()
-      })
+        8000
+      )
       const ok = res.ok || res.status === 202
       if (knownFullnames && knownFullnames.length > 0) {
         const direct = await this.markMessagesRead(knownFullnames)

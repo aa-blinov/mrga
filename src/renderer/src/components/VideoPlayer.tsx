@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import {
   IconExitFullscreen,
   IconFullscreen,
@@ -15,6 +15,7 @@ export interface VideoPlayerProps {
   audioDisabled?: boolean
   loop?: boolean
   autoPlay?: boolean
+  pausedExternally?: boolean
   quality?: 'HD' | 'SD'
   canToggleQuality?: boolean
   onToggleQuality?: () => void
@@ -36,13 +37,14 @@ export function formatVideoTime(seconds: number): string {
   return `${mins}:${paddedSecs}`
 }
 
-export function VideoPlayer({
+export const VideoPlayer = memo(function VideoPlayer({
   src,
   poster,
   initialMuted = false,
   audioDisabled = false,
   loop = true,
   autoPlay = true,
+  pausedExternally = false,
   quality,
   canToggleQuality = false,
   onToggleQuality,
@@ -53,6 +55,12 @@ export function VideoPlayer({
   const hideTimerRef = useRef<number | null>(null)
   const pendingSeekRef = useRef<number | null>(null)
   const prevSrcRef = useRef(src)
+  const autoPausedRef = useRef(false)
+  const lastTimeUpdateRef = useRef(-1)
+  const [docHidden, setDocHidden] = useState(() =>
+    typeof document !== 'undefined' ? document.hidden : false
+  )
+  const [inView, setInView] = useState(true)
 
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -105,6 +113,7 @@ export function VideoPlayer({
 
   useEffect(() => {
     setMediaReady(false)
+    lastTimeUpdateRef.current = -1
     if (prevSrcRef.current !== src) {
       if (videoRef.current && Number.isFinite(videoRef.current.currentTime) && videoRef.current.currentTime > 0) {
         pendingSeekRef.current = videoRef.current.currentTime
@@ -112,6 +121,53 @@ export function VideoPlayer({
       prevSrcRef.current = src
     }
   }, [src])
+
+  useEffect(() => {
+    const onVisibilityChange = () => setDocHidden(document.hidden)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [])
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0]
+        if (entry) setInView(entry.isIntersecting)
+      },
+      { threshold: 0.15 }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  const shouldSuspend = pausedExternally || docHidden || !inView
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+    if (shouldSuspend) {
+      if (!video.paused) {
+        autoPausedRef.current = true
+        video.pause()
+      }
+    } else if (autoPausedRef.current) {
+      autoPausedRef.current = false
+      video.play()?.catch?.(() => undefined)
+    }
+  }, [shouldSuspend])
+
+  useEffect(() => {
+    const video = videoRef.current
+    return () => {
+      if (video) {
+        video.pause()
+        video.removeAttribute('src')
+        video.load()
+      }
+    }
+  }, [])
 
   useEffect(() => {
     const video = videoRef.current
@@ -132,6 +188,7 @@ export function VideoPlayer({
   const togglePlay = useCallback(() => {
     const video = videoRef.current
     if (!video) return
+    autoPausedRef.current = false
     if (video.paused || !playing) {
       video.play()?.catch?.(() => undefined)
     } else {
@@ -248,7 +305,8 @@ export function VideoPlayer({
         src={src}
         poster={poster}
         loop={loop}
-        autoPlay={autoPlay}
+        autoPlay={autoPlay && !shouldSuspend}
+        preload="metadata"
         playsInline
         muted={audioDisabled ? true : muted}
         className={`mrga-media-video${mediaReady ? ' is-loaded' : ''}`}
@@ -267,21 +325,32 @@ export function VideoPlayer({
             if (!video.duration || targetTime < video.duration) {
               video.currentTime = targetTime
               setCurrentTime(targetTime)
+              lastTimeUpdateRef.current = targetTime
             }
           }
-          if (autoPlay && pendingSeekRef.current === null) {
+          if (autoPlay && !shouldSuspend && pendingSeekRef.current === null) {
             video.muted = audioDisabled ? true : muted
             video.playbackRate = playbackRate
           }
         }}
         onTimeUpdate={(event) => {
           const video = event.currentTarget
-          setCurrentTime(video.currentTime)
-          if (Number.isFinite(video.duration) && video.duration > 0) {
-            setDuration(video.duration)
+          const hasDuration = Number.isFinite(video.duration) && video.duration > 0
+          const nearEnd = hasDuration && video.duration - video.currentTime < 0.25
+          if (
+            lastTimeUpdateRef.current < 0 ||
+            Math.abs(video.currentTime - lastTimeUpdateRef.current) >= 0.25 ||
+            nearEnd
+          ) {
+            lastTimeUpdateRef.current = video.currentTime
+            setCurrentTime(video.currentTime)
+          }
+          if (hasDuration) {
+            setDuration((prev) => (prev === video.duration ? prev : video.duration))
           }
           if (video.buffered && video.buffered.length > 0) {
-            setBufferedEnd(video.buffered.end(video.buffered.length - 1))
+            const nextBuf = video.buffered.end(video.buffered.length - 1)
+            setBufferedEnd((prev) => (Math.abs(prev - nextBuf) >= 0.5 ? nextBuf : prev))
           }
         }}
         onProgress={(event) => {
@@ -418,4 +487,4 @@ export function VideoPlayer({
       </div>
     </div>
   )
-}
+})

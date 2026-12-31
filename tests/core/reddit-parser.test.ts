@@ -1012,4 +1012,265 @@ describe('reddit-parser', () => {
       expect(computeFittedBox(200, 150, 340, 280)).toEqual({ width: 200, height: 150 })
     })
   })
+
+  describe('resolution-aware media parsing', () => {
+    it('picks 1080px preview for high-res single images and keeps original in fullUrl', () => {
+      const raw = {
+        data: {
+          after: null,
+          children: [
+            {
+              kind: 't3',
+              data: {
+                id: 'hr1',
+                name: 't3_hr1',
+                title: 'High res photo',
+                author: 'a',
+                subreddit: 'pics',
+                permalink: '/r/pics/comments/hr1/photo/',
+                url: 'https://i.redd.it/huge.jpg',
+                preview: {
+                  images: [
+                    {
+                      source: { url: 'https://preview.redd.it/huge.jpg?s=src', width: 4000, height: 3000 },
+                      resolutions: [
+                        { url: 'https://preview.redd.it/320.jpg?s=1', width: 320, height: 240 },
+                        { url: 'https://preview.redd.it/640.jpg?s=1', width: 640, height: 480 },
+                        { url: 'https://preview.redd.it/960.jpg?s=1&amp;x=2', width: 960, height: 720 },
+                        { url: 'https://preview.redd.it/1080.jpg?s=1&amp;x=3', width: 1080, height: 810 },
+                        { url: 'https://preview.redd.it/2048.jpg?s=1', width: 2048, height: 1536 }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              kind: 't3',
+              data: {
+                id: 'sm1',
+                name: 't3_sm1',
+                title: 'Small photo',
+                author: 'b',
+                subreddit: 'pics',
+                permalink: '/r/pics/comments/sm1/photo/',
+                url: 'https://i.redd.it/small.jpg',
+                preview: {
+                  images: [
+                    {
+                      source: { url: 'https://preview.redd.it/small.jpg', width: 500, height: 400 },
+                      resolutions: [{ url: 'https://preview.redd.it/320.jpg', width: 320, height: 256 }]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              kind: 't3',
+              data: {
+                id: 'gif1',
+                name: 't3_gif1',
+                title: 'Animated GIF',
+                author: 'c',
+                subreddit: 'gifs',
+                permalink: '/r/gifs/comments/gif1/gif/',
+                url: 'https://i.redd.it/anim.gif',
+                preview: {
+                  images: [
+                    {
+                      source: { url: 'https://preview.redd.it/anim.gif', width: 1200, height: 800 },
+                      resolutions: [{ url: 'https://preview.redd.it/anim960.jpg', width: 960, height: 640 }]
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+
+      const res = parseFeedListing(raw, 'r/pics')
+      expect(res.items[0].media).toEqual({
+        kind: 'image',
+        url: 'https://preview.redd.it/1080.jpg?s=1&x=3',
+        fullUrl: 'https://i.redd.it/huge.jpg',
+        width: 4000,
+        height: 3000
+      })
+      expect(res.items[1].media).toEqual({
+        kind: 'image',
+        url: 'https://i.redd.it/small.jpg',
+        width: 500,
+        height: 400
+      })
+      expect(res.items[2].media).toEqual({
+        kind: 'image',
+        url: 'https://i.redd.it/anim.gif',
+        width: 1200,
+        height: 800
+      })
+    })
+
+    it('picks <= 1080px preview for gallery slides and <= 960px poster for videos', () => {
+      const raw = {
+        data: {
+          after: null,
+          children: [
+            {
+              kind: 't3',
+              data: {
+                id: 'gal_hr',
+                name: 't3_gal_hr',
+                title: 'Gallery hi-res',
+                author: 'a',
+                subreddit: 'design',
+                permalink: '/r/design/comments/gal_hr/g/',
+                url: 'https://www.reddit.com/gallery/gal_hr',
+                gallery_data: {
+                  items: [{ media_id: 'm1', caption: 'Static' }, { media_id: 'm2', caption: 'Gif' }]
+                },
+                media_metadata: {
+                  m1: {
+                    s: { u: 'https://preview.redd.it/orig.jpg', x: 4000, y: 3000 },
+                    p: [
+                      { u: 'https://preview.redd.it/640.jpg', x: 640, y: 480 },
+                      { u: 'https://preview.redd.it/960.jpg?a=1&amp;b=2', x: 960, y: 720 },
+                      { u: 'https://preview.redd.it/1600.jpg', x: 1600, y: 1200 }
+                    ]
+                  },
+                  m2: {
+                    s: { gif: 'https://i.redd.it/anim.gif', x: 1200, y: 900 },
+                    p: [{ u: 'https://preview.redd.it/anim640.jpg', x: 640, y: 480 }]
+                  }
+                }
+              }
+            },
+            {
+              kind: 't3',
+              data: {
+                id: 'vid_poster',
+                name: 't3_vid_poster',
+                title: 'Video poster',
+                author: 'b',
+                subreddit: 'videos',
+                permalink: '/r/videos/comments/vid_poster/v/',
+                url: 'https://v.redd.it/vp',
+                secure_media: {
+                  reddit_video: {
+                    fallback_url: 'https://v.redd.it/vp/DASH_720.mp4',
+                    width: 1920,
+                    height: 1080
+                  }
+                },
+                preview: {
+                  images: [
+                    {
+                      source: { url: 'https://preview.redd.it/poster-4k.jpg', width: 3840, height: 2160 },
+                      resolutions: [
+                        { url: 'https://preview.redd.it/poster-320.jpg', width: 320, height: 180 },
+                        { url: 'https://preview.redd.it/poster-640.jpg', width: 640, height: 360 },
+                        { url: 'https://preview.redd.it/poster-960.jpg', width: 960, height: 540 },
+                        { url: 'https://preview.redd.it/poster-1080.jpg', width: 1080, height: 607 }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+
+      const res = parseFeedListing(raw, 'r/design')
+      expect(res.items[0].media).toEqual({
+        kind: 'gallery',
+        items: [
+          {
+            url: 'https://preview.redd.it/960.jpg?a=1&b=2',
+            fullUrl: 'https://preview.redd.it/orig.jpg',
+            caption: 'Static',
+            width: 4000,
+            height: 3000
+          },
+          {
+            url: 'https://i.redd.it/anim.gif',
+            caption: 'Gif',
+            width: 1200,
+            height: 900
+          }
+        ]
+      })
+      expect(res.items[1].media).toEqual({
+        kind: 'video',
+        url: 'https://v.redd.it/vp/DASH_720.mp4',
+        posterUrl: 'https://preview.redd.it/poster-960.jpg',
+        width: 1920,
+        height: 1080
+      })
+    })
+
+    it('picks <= 640px preview for static comment images and keeps fullUrl', () => {
+      const threadRaw = [
+        {
+          data: {
+            children: [
+              {
+                kind: 't3',
+                data: {
+                  id: 'p1',
+                  name: 't3_p1',
+                  title: 'Post',
+                  author: 'op',
+                  subreddit: 'test',
+                  permalink: '/r/test/comments/p1/post/',
+                  url: 'https://old.reddit.com/r/test/comments/p1/post/',
+                  is_self: true
+                }
+              }
+            ]
+          }
+        },
+        {
+          data: {
+            children: [
+              {
+                kind: 't1',
+                data: {
+                  id: 'c1',
+                  name: 't1_c1',
+                  author: 'alice',
+                  body: '![img](img1)',
+                  score: 5,
+                  depth: 0,
+                  media_metadata: {
+                    img1: {
+                      e: 'Image',
+                      s: { u: 'https://preview.redd.it/full-comment.jpg', x: 2400, y: 1800 },
+                      p: [
+                        { u: 'https://preview.redd.it/comment-320.jpg', x: 320, y: 240 },
+                        { u: 'https://preview.redd.it/comment-640.jpg', x: 640, y: 480 },
+                        { u: 'https://preview.redd.it/comment-1080.jpg', x: 1080, y: 810 }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+
+      const parsed = parseThreadResponse(threadRaw, 'confidence')
+      expect(parsed.comments[0].media).toEqual([
+        {
+          id: 'img1',
+          kind: 'image',
+          url: 'https://preview.redd.it/comment-640.jpg',
+          fullUrl: 'https://preview.redd.it/full-comment.jpg',
+          width: 2400,
+          height: 1800
+        }
+      ])
+    })
+  })
 })

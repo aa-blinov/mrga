@@ -39,11 +39,12 @@ type SignInStage = 'idle' | 'bootstrapping' | 'login'
 
 export class ViewManager {
   private readonly win: BrowserWindow
-  private readonly modernView: WebContentsView
+  private modernView: WebContentsView | null = null
   private readonly partitionSession = session.fromPartition('persist:mrga')
   private readonly cleanUA: string
   private readonly redditService: RedditService
   private readonly redgifsResolver: RedgifsResolver
+  private readonly onWindowResize = () => this.updateBounds()
 
   private settings: MrgaSettings
   private account: AccountSnapshot = {
@@ -88,21 +89,10 @@ export class ViewManager {
     this.redditService = new RedditService(this.partitionSession, this.cleanUA)
     this.redgifsResolver = new RedgifsResolver(this.cleanUA)
 
-    this.modernView = new WebContentsView({
-      webPreferences: {
-        session: this.partitionSession,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true
-      }
-    })
-    this.modernView.setBackgroundColor(this.themeBg())
-    this.win.contentView.addChildView(this.modernView)
-
     this.installNetworkFilter()
-    this.bindViewEvents()
+    this.bindCookieListener()
 
-    this.win.on('resize', () => this.updateBounds())
+    this.win.on('resize', this.onWindowResize)
     this.updateBounds()
   }
 
@@ -112,8 +102,11 @@ export class ViewManager {
 
   private installNetworkFilter(): void {
     this.partitionSession.webRequest.onBeforeRequest((details, callback) => {
-      const modernId = this.modernView.webContents.id
-      if (this.signInStage !== 'idle' && details.webContentsId === modernId) {
+      const modernId =
+        this.modernView && !this.modernView.webContents.isDestroyed()
+          ? this.modernView.webContents.id
+          : null
+      if (this.signInStage !== 'idle' && modernId !== null && details.webContentsId === modernId) {
         callback({ cancel: false })
         return
       }
@@ -125,8 +118,57 @@ export class ViewManager {
     })
   }
 
-  private bindViewEvents(): void {
-    this.modernView.webContents.setWindowOpenHandler(({ url }) => {
+  private bindCookieListener(): void {
+    this.cookieListener = (_event, cookie, _cause, removed) => {
+      if (removed || this.signInStage !== 'login') return
+      if (cookie.name === 'reddit_session' || cookie.name === 'token_v2') {
+        this.scheduleSignInCheck(500)
+      }
+    }
+    this.partitionSession.cookies.on('changed', this.cookieListener)
+  }
+
+  private ensureModernView(): WebContentsView {
+    if (this.modernView && !this.modernView.webContents.isDestroyed()) {
+      return this.modernView
+    }
+    const view = new WebContentsView({
+      webPreferences: {
+        session: this.partitionSession,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true
+      }
+    })
+    view.setBackgroundColor(this.themeBg())
+    this.win.contentView.addChildView(view)
+    this.bindModernViewEvents(view)
+    this.modernView = view
+    return view
+  }
+
+  private destroyModernView(): void {
+    const view = this.modernView
+    if (!view) return
+    this.modernView = null
+    try {
+      if (!this.win.isDestroyed()) {
+        this.win.contentView.removeChildView(view)
+      }
+    } catch {
+      // Ignore if already detached during teardown
+    }
+    try {
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.close()
+      }
+    } catch {
+      // Ignore if already closed
+    }
+  }
+
+  private bindModernViewEvents(view: WebContentsView): void {
+    view.webContents.setWindowOpenHandler(({ url }) => {
       if (isOAuthPopupUrl(url)) {
         return {
           action: 'allow',
@@ -152,21 +194,13 @@ export class ViewManager {
       return { action: 'allow' }
     })
 
-    this.modernView.webContents.on('did-finish-load', () => {
+    view.webContents.on('did-finish-load', () => {
       this.scheduleSignInCheck(300)
     })
 
-    this.modernView.webContents.on('did-navigate-in-page', () => {
+    view.webContents.on('did-navigate-in-page', () => {
       this.scheduleSignInCheck(300)
     })
-
-    this.cookieListener = (_event, cookie, _cause, removed) => {
-      if (removed || this.signInStage !== 'login') return
-      if (cookie.name === 'reddit_session' || cookie.name === 'token_v2') {
-        this.scheduleSignInCheck(500)
-      }
-    }
-    this.partitionSession.cookies.on('changed', this.cookieListener)
   }
 
   public start(): void {
@@ -288,14 +322,16 @@ export class ViewManager {
 
     this.isNarrow = bounds.isNarrow
 
-    this.modernView.setVisible(bounds.modern.visible)
-    if (bounds.modern.visible) {
-      this.modernView.setBounds({
-        x: bounds.modern.x,
-        y: bounds.modern.y,
-        width: bounds.modern.width,
-        height: bounds.modern.height
-      })
+    if (this.modernView && !this.modernView.webContents.isDestroyed()) {
+      this.modernView.setVisible(bounds.modern.visible)
+      if (bounds.modern.visible) {
+        this.modernView.setBounds({
+          x: bounds.modern.x,
+          y: bounds.modern.y,
+          width: bounds.modern.width,
+          height: bounds.modern.height
+        })
+      }
     }
   }
 
@@ -524,6 +560,7 @@ export class ViewManager {
   public navigateSection(section: NavSection): void {
     this.signInStage = 'idle'
     this.modernOverlayUrl = null
+    this.destroyModernView()
     this.activeSection = section
     this.activeSubreddit = null
     this.activeCustomFeed = null
@@ -536,6 +573,7 @@ export class ViewManager {
   public navigateSubreddit(subreddit: string): void {
     this.signInStage = 'idle'
     this.modernOverlayUrl = null
+    this.destroyModernView()
     this.activeSection = null
     this.activeCustomFeed = null
     this.activeQuery = null
@@ -555,6 +593,7 @@ export class ViewManager {
   public navigateCustomFeed(feed: RedditCustomFeed): void {
     this.signInStage = 'idle'
     this.modernOverlayUrl = null
+    this.destroyModernView()
     this.activeSection = null
     this.activeSubreddit = null
     this.activeQuery = null
@@ -568,6 +607,7 @@ export class ViewManager {
   public navigateQuery(query: string): void {
     this.signInStage = 'idle'
     this.modernOverlayUrl = null
+    this.destroyModernView()
     this.activeSection = null
     this.activeSubreddit = null
     this.activeCustomFeed = null
@@ -585,6 +625,7 @@ export class ViewManager {
   public openThread(url: string, title: string): void {
     this.signInStage = 'idle'
     this.modernOverlayUrl = null
+    this.destroyModernView()
     const targetUrl = toOldRedditUrl(url) ?? url
     this.thread = {
       url: targetUrl,
@@ -617,16 +658,21 @@ export class ViewManager {
     const raw = url || this.thread.url || this.feedUrl
     const modernUrl = toModernRedditUrl(raw)
     this.modernOverlayUrl = modernUrl
+    if (!this.isDestroyed && !this.win.isDestroyed()) {
+      const view = this.ensureModernView()
+      this.updateBounds()
+      this.emitState()
+      view.webContents.loadURL(modernUrl).catch(() => undefined)
+      return
+    }
     this.updateBounds()
     this.emitState()
-    if (!this.isDestroyed && !this.win.isDestroyed()) {
-      this.modernView.webContents.loadURL(modernUrl).catch(() => undefined)
-    }
   }
 
   public closeModern(): void {
     this.signInStage = 'idle'
     this.modernOverlayUrl = null
+    this.destroyModernView()
     this.updateBounds()
     this.emitState()
   }
@@ -642,13 +688,14 @@ export class ViewManager {
 
   private async checkSignInCompleted(): Promise<void> {
     if (this.signInStage !== 'login' || this.isDestroyed || this.win.isDestroyed()) return
-    if (this.modernView.webContents.isDestroyed()) return
+    const view = this.modernView
+    if (!view || view.webContents.isDestroyed()) return
 
-    const currentUrl = this.modernView.webContents.getURL()
+    const currentUrl = view.webContents.getURL()
     if (!isSignInCompleteUrl(currentUrl)) return
 
     try {
-      const username = await this.modernView.webContents.executeJavaScript(
+      const username = await view.webContents.executeJavaScript(
         `fetch('/api/me.json', { credentials: 'include' }).then(r => r.ok ? r.json() : null).then(d => (d && d.data && typeof d.data.name === 'string' && d.data.name) ? d.data.name : null).catch(() => null)`
       )
       if (this.signInStage !== 'login' || this.isDestroyed || this.win.isDestroyed()) return
@@ -656,6 +703,7 @@ export class ViewManager {
         this.signInStage = 'idle'
         this.modernOverlayUrl = null
         this.authRequired = false
+        this.destroyModernView()
         this.updateBounds()
         this.emitState()
         void this.syncAccount()
@@ -702,8 +750,9 @@ export class ViewManager {
 
     if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) return
 
+    const view = this.ensureModernView()
     try {
-      await this.modernView.webContents.loadURL('https://www.reddit.com/')
+      await view.webContents.loadURL('https://www.reddit.com/')
     } catch {
       // Continue polling below
     }
@@ -712,8 +761,9 @@ export class ViewManager {
       if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) return
       await new Promise((resolve) => setTimeout(resolve, 250))
       if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) return
+      if (view.webContents.isDestroyed()) return
       try {
-        const ready = await this.modernView.webContents.executeJavaScript(
+        const ready = await view.webContents.executeJavaScript(
           `Boolean(document.querySelector("shreddit-post, a[href*='/login'], #login-button"))`
         )
         if (ready) break
@@ -726,15 +776,16 @@ export class ViewManager {
 
     this.signInStage = 'login'
     try {
-      await this.modernView.webContents.loadURL('https://www.reddit.com/login/')
+      await view.webContents.loadURL('https://www.reddit.com/login/')
     } catch {
       // Reveal view even if partial redirect throws
     }
 
     for (let i = 0; i < 17; i++) {
       if (this.signInStage !== 'login' || this.isDestroyed || this.win.isDestroyed()) return
+      if (view.webContents.isDestroyed()) return
       try {
-        const hasInput = await this.modernView.webContents.executeJavaScript(`(() => {
+        const hasInput = await view.webContents.executeJavaScript(`(() => {
           const walk = (root) => {
             for (const el of root.querySelectorAll('*')) {
               if (el.tagName === 'INPUT') return true;
@@ -759,7 +810,7 @@ export class ViewManager {
   }
 
   public refreshFeed(): void {
-    if (this.modernOverlayUrl) {
+    if (this.modernOverlayUrl && this.modernView && !this.modernView.webContents.isDestroyed()) {
       this.modernView.webContents.reload()
       return
     }
@@ -773,7 +824,9 @@ export class ViewManager {
 
     const bg = this.themeBg()
     this.win.setBackgroundColor(bg)
-    this.modernView.setBackgroundColor(bg)
+    if (this.modernView && !this.modernView.webContents.isDestroyed()) {
+      this.modernView.setBackgroundColor(bg)
+    }
 
     if (
       typeof partial.sidebarCollapsed === 'boolean' &&
@@ -811,15 +864,19 @@ export class ViewManager {
   }
 
   public dispose(): void {
+    this.isDestroyed = true
     this.stopSidebarAnimation()
     if (this.signInCheckTimer) {
       clearTimeout(this.signInCheckTimer)
       this.signInCheckTimer = null
     }
+    this.win.removeListener('resize', this.onWindowResize)
     if (this.cookieListener) {
       this.partitionSession.cookies.removeListener('changed', this.cookieListener)
       this.cookieListener = null
     }
-    this.isDestroyed = true
+    this.partitionSession.webRequest.onBeforeRequest(null)
+    this.redgifsResolver.dispose()
+    this.destroyModernView()
   }
 }
