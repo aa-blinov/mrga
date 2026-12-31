@@ -78,6 +78,9 @@ export function toOldRedditUrl(rawUrl: string): string | null {
 
   url.protocol = 'https:'
   url.hostname = 'old.reddit.com'
+  if (url.pathname === '/') {
+    url.pathname = '/best/'
+  }
   return url.toString()
 }
 
@@ -176,7 +179,8 @@ export function buildSubredditUrl(
   const base = `https://${host}`
   const trimmed = input.trim()
   if (!trimmed) {
-    return sort ? `${base}/${sort}/` : `${base}/`
+    if (sort) return `${base}/${sort}/`
+    return host === 'old.reddit.com' ? `${base}/best/` : `${base}/`
   }
 
   if (/\s/.test(trimmed)) {
@@ -204,7 +208,7 @@ export function buildSectionUrl(
   const userSlug = username?.trim() || 'me'
   switch (section) {
     case 'home':
-      return `${base}/`
+      return host === 'old.reddit.com' ? `${base}/best/` : `${base}/`
     case 'popular':
       return `${base}/r/popular/`
     case 'all':

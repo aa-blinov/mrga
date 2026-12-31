@@ -74,7 +74,8 @@ describe('url-router', () => {
       expect(toOldRedditUrl('https://new.reddit.com/r/science/')).toBe(
         'https://old.reddit.com/r/science/'
       )
-      expect(toOldRedditUrl('https://sh.reddit.com/')).toBe('https://old.reddit.com/')
+      expect(toOldRedditUrl('https://sh.reddit.com/')).toBe('https://old.reddit.com/best/')
+      expect(toOldRedditUrl('https://www.reddit.com/')).toBe('https://old.reddit.com/best/')
     })
 
     it('returns null when already on old.reddit.com', () => {
@@ -122,13 +123,14 @@ describe('url-router', () => {
     })
 
     it('returns home URL for empty input', () => {
-      expect(buildSubredditUrl('   ')).toBe('https://old.reddit.com/')
+      expect(buildSubredditUrl('   ')).toBe('https://old.reddit.com/best/')
+      expect(buildSubredditUrl('   ', undefined, 'www.reddit.com')).toBe('https://www.reddit.com/')
     })
   })
 
   describe('buildSectionUrl', () => {
     it('builds global sections cleanly', () => {
-      expect(buildSectionUrl('home')).toBe('https://old.reddit.com/')
+      expect(buildSectionUrl('home')).toBe('https://old.reddit.com/best/')
       expect(buildSectionUrl('popular')).toBe('https://old.reddit.com/r/popular/')
       expect(buildSectionUrl('all')).toBe('https://old.reddit.com/r/all/')
       expect(buildSectionUrl('inbox')).toBe('https://old.reddit.com/message/inbox/')

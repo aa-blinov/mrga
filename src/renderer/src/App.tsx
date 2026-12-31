@@ -23,7 +23,7 @@ const INITIAL_STATE: ShellStateSnapshot = {
   activeSection: 'home',
   activeSubreddit: null,
   feedSort: 'hot',
-  feedUrl: 'https://old.reddit.com/',
+  feedUrl: 'https://old.reddit.com/best/',
   thread: { url: null, title: '', status: 'empty', errorMessage: null },
   focusMode: false,
   modernOverlayUrl: null,

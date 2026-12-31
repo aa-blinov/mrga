@@ -45,7 +45,7 @@ export class ViewManager {
   private activeSection: NavSection | null = 'home'
   private activeSubreddit: string | null = null
   private feedSort: FeedSort = 'hot'
-  private feedUrl = 'https://old.reddit.com/'
+  private feedUrl = 'https://old.reddit.com/best/'
   private thread: ActiveThreadState = {
     url: null,
     title: '',
@@ -64,12 +64,15 @@ export class ViewManager {
   private signInCheckTimer: ReturnType<typeof setTimeout> | null = null
   private cookieListener: ((event: Electron.Event, cookie: Electron.Cookie, cause: string, removed: boolean) => void) | null = null
 
+  private readonly cleanUA: string
+  private accountSynced = false
+
   constructor(win: BrowserWindow) {
     this.win = win
     this.settings = loadPersistedSettings()
 
-    const cleanUA = sanitizeUserAgent(this.partitionSession.getUserAgent())
-    this.partitionSession.setUserAgent(cleanUA)
+    this.cleanUA = sanitizeUserAgent(this.partitionSession.getUserAgent())
+    this.partitionSession.setUserAgent(this.cleanUA)
 
     const redditPreload = join(__dirname, '../preload/reddit-preload.js')
     const basePrefs = {
@@ -235,6 +238,9 @@ export class ViewManager {
     this.feedView.webContents.on('did-finish-load', () => {
       this.accountLoading = false
       this.emitState()
+      if (!this.authRequired && !this.accountSynced) {
+        void this.syncAccountFromApi()
+      }
     })
 
     this.modernView.webContents.on('did-finish-load', () => {
@@ -540,6 +546,50 @@ export class ViewManager {
     }, delayMs)
   }
 
+  private async syncAccountFromApi(): Promise<void> {
+    if (this.isDestroyed || this.win.isDestroyed()) return
+    try {
+      const meRes = await this.partitionSession.fetch('https://old.reddit.com/api/me.json', {
+        headers: { 'User-Agent': this.cleanUA, Accept: 'application/json' }
+      })
+      if (!meRes.ok) return
+      const meData = (await meRes.json()) as { data?: { name?: string; inbox_count?: number } }
+      const username = meData?.data?.name
+      if (typeof username !== 'string' || !username) return
+
+      const subsRes = await this.partitionSession.fetch(
+        'https://old.reddit.com/subreddits/mine/subscriber.json?limit=100',
+        { headers: { 'User-Agent': this.cleanUA, Accept: 'application/json' } }
+      )
+      const subsSet = new Set<string>(this.account.subreddits)
+      if (subsRes.ok) {
+        const subsData = (await subsRes.json()) as {
+          data?: { children?: Array<{ data?: { display_name?: string } }> }
+        }
+        for (const child of subsData?.data?.children ?? []) {
+          const name = child?.data?.display_name?.trim().toLowerCase()
+          if (name) subsSet.add(name)
+        }
+      }
+
+      if (this.isDestroyed || this.win.isDestroyed()) return
+      this.accountSynced = true
+      this.account = {
+        loggedIn: true,
+        username,
+        unreadCount:
+          typeof meData?.data?.inbox_count === 'number' && meData.data.inbox_count > 0
+            ? meData.data.inbox_count
+            : this.account.unreadCount,
+        subreddits: Array.from(subsSet).sort((a, b) => a.localeCompare(b))
+      }
+      this.accountLoading = false
+      this.emitState()
+    } catch {
+      // Keep DOM-scraped snapshot on transient network errors
+    }
+  }
+
   private async checkSignInCompleted(): Promise<void> {
     if (this.signInStage !== 'login' || this.isDestroyed || this.win.isDestroyed()) return
     if (this.modernView.webContents.isDestroyed()) return
@@ -555,10 +605,11 @@ export class ViewManager {
       if (typeof username === 'string' && username.length > 0) {
         this.signInStage = 'idle'
         this.authRequired = false
+        this.accountSynced = false
         this.account = { ...this.account, loggedIn: true, username }
         this.accountLoading = true
         this.modernOverlayUrl = null
-        this.feedUrl = 'https://old.reddit.com/'
+        this.feedUrl = 'https://old.reddit.com/best/'
         this.updateBounds()
         this.emitState()
         this.safeLoadUrl(this.feedView, this.feedUrl)
