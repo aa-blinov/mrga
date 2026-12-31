@@ -4,7 +4,9 @@ import {
   buildSubredditUrl,
   classifyUrl,
   isAuthRedirectUrl,
+  isLoggedOutRedirectUrl,
   isOAuthPopupUrl,
+  isSignInCompleteUrl,
   sanitizeUserAgent,
   toModernRedditUrl,
   toOldRedditUrl
@@ -211,6 +213,47 @@ describe('url-router', () => {
       expect(isOAuthPopupUrl('https://old.reddit.com/r/rust/comments/1/test/')).toBe(false)
       expect(isOAuthPopupUrl('javascript:alert(1)')).toBe(false)
       expect(isOAuthPopupUrl('not-a-url')).toBe(false)
+    })
+  })
+
+  describe('isSignInCompleteUrl', () => {
+    it('returns true for settled Reddit feed URLs', () => {
+      expect(isSignInCompleteUrl('https://www.reddit.com/')).toBe(true)
+      expect(isSignInCompleteUrl('https://www.reddit.com/r/programming/')).toBe(true)
+    })
+
+    it('returns false for auth, onboarding, verification, challenge, svc, and external URLs', () => {
+      expect(isSignInCompleteUrl('https://www.reddit.com/login/')).toBe(false)
+      expect(isSignInCompleteUrl('https://www.reddit.com/register/')).toBe(false)
+      expect(isSignInCompleteUrl('https://www.reddit.com/account/sso')).toBe(false)
+      expect(isSignInCompleteUrl('https://www.reddit.com/sso/callback')).toBe(false)
+      expect(isSignInCompleteUrl('https://www.reddit.com/auth/google')).toBe(false)
+      expect(isSignInCompleteUrl('https://www.reddit.com/oauth/authorize')).toBe(false)
+      expect(isSignInCompleteUrl('https://www.reddit.com/verification/')).toBe(false)
+      expect(isSignInCompleteUrl('https://www.reddit.com/onboarding/topics')).toBe(false)
+      expect(isSignInCompleteUrl('https://www.reddit.com/svc/shreddit/login')).toBe(false)
+      expect(
+        isSignInCompleteUrl('https://www.reddit.com/?js_challenge=1&jsc_token=abc')
+      ).toBe(false)
+      expect(isSignInCompleteUrl('https://accounts.google.com/')).toBe(false)
+    })
+  })
+
+  describe('isLoggedOutRedirectUrl', () => {
+    it('returns true for lor2 and login redirects on old.reddit.com', () => {
+      expect(
+        isLoggedOutRedirectUrl(
+          'https://old.reddit.com/login/?reason=lor2&dest=https%3A%2F%2Fold.reddit.com%2F'
+        )
+      ).toBe(true)
+      expect(isLoggedOutRedirectUrl('https://old.reddit.com/login/')).toBe(true)
+    })
+
+    it('returns false for SSO handoff redirects and normal feeds', () => {
+      expect(isLoggedOutRedirectUrl('https://old.reddit.com/account/sso')).toBe(false)
+      expect(isLoggedOutRedirectUrl('https://old.reddit.com/sso/callback')).toBe(false)
+      expect(isLoggedOutRedirectUrl('https://old.reddit.com/r/programming/')).toBe(false)
+      expect(isLoggedOutRedirectUrl('https://www.reddit.com/')).toBe(false)
     })
   })
 })

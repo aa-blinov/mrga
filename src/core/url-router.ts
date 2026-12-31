@@ -123,6 +123,39 @@ const OAUTH_POPUP_HOSTS = new Set([
   'appleid.cdn-apple.com'
 ])
 
+const SIGN_IN_INTERMEDIATE_PREFIXES = [
+  '/login',
+  '/register',
+  '/account',
+  '/sso',
+  '/auth',
+  '/oauth',
+  '/verification',
+  '/onboarding',
+  '/svc/'
+]
+
+export function isSignInCompleteUrl(rawUrl: string): boolean {
+  const url = safeParseUrl(rawUrl)
+  if (!url) return false
+  const host = url.hostname.toLowerCase()
+  if (!REDDIT_PAGE_HOSTS.has(host)) return false
+  if (url.searchParams.get('js_challenge') === '1') return false
+  const path = url.pathname.toLowerCase()
+  if (SIGN_IN_INTERMEDIATE_PREFIXES.some((prefix) => path.startsWith(prefix))) return false
+  return classifyUrl(rawUrl) === 'feed'
+}
+
+export function isLoggedOutRedirectUrl(rawUrl: string): boolean {
+  const url = safeParseUrl(rawUrl)
+  if (!url) return false
+  const host = url.hostname.toLowerCase()
+  if (!REDDIT_PAGE_HOSTS.has(host)) return false
+  const path = url.pathname.toLowerCase()
+  if (path.startsWith('/account/sso') || path.startsWith('/sso')) return false
+  return url.searchParams.get('reason') === 'lor2' || path.startsWith('/login')
+}
+
 export function isOAuthPopupUrl(rawUrl: string): boolean {
   if (rawUrl === 'about:blank') return true
   const url = safeParseUrl(rawUrl)

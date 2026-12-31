@@ -13,8 +13,9 @@ import {
   buildSectionUrl,
   buildSubredditUrl,
   classifyUrl,
-  isAuthRedirectUrl,
+  isLoggedOutRedirectUrl,
   isOAuthPopupUrl,
+  isSignInCompleteUrl,
   sanitizeUserAgent,
   toModernRedditUrl,
   toOldRedditUrl,
@@ -60,6 +61,8 @@ export class ViewManager {
   private isDestroyed = false
   private animatedSidebarWidth: number | null = null
   private sidebarAnimTimer: ReturnType<typeof setInterval> | null = null
+  private signInCheckTimer: ReturnType<typeof setTimeout> | null = null
+  private cookieListener: ((event: Electron.Event, cookie: Electron.Cookie, cause: string, removed: boolean) => void) | null = null
 
   constructor(win: BrowserWindow) {
     this.win = win
@@ -205,14 +208,14 @@ export class ViewManager {
     wireExternalPopups(this.modernView)
 
     this.feedView.webContents.on('will-redirect', (event, url) => {
-      if (isAuthRedirectUrl(url)) {
+      if (isLoggedOutRedirectUrl(url)) {
         event.preventDefault()
         this.activateAuthGate()
       }
     })
 
     this.feedView.webContents.on('did-navigate', (_event, url) => {
-      if (isAuthRedirectUrl(url)) {
+      if (isLoggedOutRedirectUrl(url)) {
         this.activateAuthGate()
         return
       }
@@ -234,23 +237,21 @@ export class ViewManager {
       this.emitState()
     })
 
-    this.modernView.webContents.on('did-navigate', (_event, url) => {
-      if (this.signInStage !== 'login') return
-      if (
-        classifyUrl(url) === 'feed' &&
-        !isAuthRedirectUrl(url) &&
-        !url.includes('js_challenge=1')
-      ) {
-        this.signInStage = 'idle'
-        this.authRequired = false
-        this.modernOverlayUrl = null
-        this.feedUrl = 'https://old.reddit.com/'
-        this.accountLoading = true
-        this.updateBounds()
-        this.emitState()
-        this.safeLoadUrl(this.feedView, this.feedUrl)
-      }
+    this.modernView.webContents.on('did-finish-load', () => {
+      this.scheduleSignInCheck(300)
     })
+
+    this.modernView.webContents.on('did-navigate-in-page', () => {
+      this.scheduleSignInCheck(300)
+    })
+
+    this.cookieListener = (_event, cookie, _cause, removed) => {
+      if (removed || this.signInStage !== 'login') return
+      if (cookie.name === 'reddit_session' || cookie.name === 'token_v2') {
+        this.scheduleSignInCheck(500)
+      }
+    }
+    this.partitionSession.cookies.on('changed', this.cookieListener)
 
     this.threadView.webContents.on('did-start-loading', () => {
       if (!this.thread.url) return
@@ -262,7 +263,7 @@ export class ViewManager {
     this.threadView.webContents.on('dom-ready', () => {
       if (!this.thread.url) return
       const currentUrl = this.threadView.webContents.getURL()
-      if (isAuthRedirectUrl(currentUrl)) {
+      if (isLoggedOutRedirectUrl(currentUrl)) {
         this.activateAuthGate()
         return
       }
@@ -530,19 +531,71 @@ export class ViewManager {
     void this.openSignInFlow()
   }
 
+  private scheduleSignInCheck(delayMs: number): void {
+    if (this.signInStage !== 'login' || this.isDestroyed || this.win.isDestroyed()) return
+    if (this.signInCheckTimer) clearTimeout(this.signInCheckTimer)
+    this.signInCheckTimer = setTimeout(() => {
+      this.signInCheckTimer = null
+      void this.checkSignInCompleted()
+    }, delayMs)
+  }
+
+  private async checkSignInCompleted(): Promise<void> {
+    if (this.signInStage !== 'login' || this.isDestroyed || this.win.isDestroyed()) return
+    if (this.modernView.webContents.isDestroyed()) return
+
+    const currentUrl = this.modernView.webContents.getURL()
+    if (!isSignInCompleteUrl(currentUrl)) return
+
+    try {
+      const username = await this.modernView.webContents.executeJavaScript(
+        `fetch('/api/me.json', { credentials: 'include' }).then(r => r.ok ? r.json() : null).then(d => (d && d.data && typeof d.data.name === 'string' && d.data.name) ? d.data.name : null).catch(() => null)`
+      )
+      if (this.signInStage !== 'login' || this.isDestroyed || this.win.isDestroyed()) return
+      if (typeof username === 'string' && username.length > 0) {
+        this.signInStage = 'idle'
+        this.authRequired = false
+        this.account = { ...this.account, loggedIn: true, username }
+        this.accountLoading = true
+        this.modernOverlayUrl = null
+        this.feedUrl = 'https://old.reddit.com/'
+        this.updateBounds()
+        this.emitState()
+        this.safeLoadUrl(this.feedView, this.feedUrl)
+      }
+    } catch {
+      // Page may be navigating; ignore and wait for next check
+    }
+  }
+
+  private async clearStaleRedditCookies(): Promise<void> {
+    try {
+      const sessionCookies = await this.partitionSession.cookies.get({
+        domain: 'reddit.com',
+        name: 'reddit_session'
+      })
+      if (sessionCookies.length > 0) return
+
+      const redditCookies = await this.partitionSession.cookies.get({ domain: 'reddit.com' })
+      for (const cookie of redditCookies) {
+        const domain = cookie.domain?.startsWith('.') ? cookie.domain.slice(1) : cookie.domain
+        if (!domain) continue
+        const protocol = cookie.secure ? 'https:' : 'http:'
+        const url = `${protocol}//${domain}${cookie.path || '/'}`
+        await this.partitionSession.cookies.remove(url, cookie.name).catch(() => undefined)
+      }
+    } catch {
+      // Proceed even if selective cookie cleanup fails partially
+    }
+  }
+
   private async openSignInFlow(): Promise<void> {
     this.signInStage = 'bootstrapping'
     this.modernOverlayUrl = null
     this.updateBounds()
     this.emitState()
 
-    try {
-      await this.partitionSession.clearStorageData({
-        storages: ['cookies', 'localstorage', 'serviceworkers', 'cachestorage']
-      })
-    } catch {
-      // Proceed even if storage clear fails partially
-    }
+    await this.clearStaleRedditCookies()
 
     if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) return
 
@@ -667,6 +720,14 @@ export class ViewManager {
 
   public dispose(): void {
     this.stopSidebarAnimation()
+    if (this.signInCheckTimer) {
+      clearTimeout(this.signInCheckTimer)
+      this.signInCheckTimer = null
+    }
+    if (this.cookieListener) {
+      this.partitionSession.cookies.removeListener('changed', this.cookieListener)
+      this.cookieListener = null
+    }
     this.isDestroyed = true
   }
 }
