@@ -266,6 +266,12 @@ select {
   flex: 0 0 auto;
 }
 
+.mrga-pane-refresh-btn {
+  width: calc(24px * var(--ui-scale));
+  height: calc(24px * var(--ui-scale));
+  flex: 0 0 auto;
+}
+
 .mrga-nav-heading-row {
   display: flex;
   align-items: center;
@@ -578,6 +584,14 @@ select {
 
 .mrga-sidebar-note p {
   margin: 0;
+}
+
+.mrga-sidebar-status {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--text-secondary);
+  font-size: calc(12px * var(--ui-scale));
+  line-height: 1.4;
 }
 
 .mrga-sidebar-footer {

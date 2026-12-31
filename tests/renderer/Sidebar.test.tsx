@@ -69,9 +69,12 @@ describe('Sidebar', () => {
     expect(onSignIn).toHaveBeenCalledTimes(1)
   })
 
-  it('shows loading state while reading subscriptions', () => {
-    render(<Sidebar {...baseProps} accountLoading={true} />)
-    expect(screen.getByText(/loading subscriptions/i)).toBeInTheDocument()
+  it('shows borderless loading state while reading subscriptions', () => {
+    const { container } = render(<Sidebar {...baseProps} accountLoading={true} />)
+    const status = screen.getByText(/loading subscriptions/i)
+    expect(status).toBeInTheDocument()
+    expect(status).toHaveClass('mrga-sidebar-status')
+    expect(container.querySelector('.mrga-sidebar-note')).toBeNull()
   })
 
   it('wraps navigation groups in .mrga-sidebar-scroll with footer as a sibling', () => {

@@ -315,4 +315,79 @@ describe('FeedPane', () => {
     await user.click(btn)
     expect(onGoBack).toHaveBeenCalledTimes(1)
   })
+
+  it('renders Refresh feed button in the feed header with spinning loading state', async () => {
+    const user = userEvent.setup()
+    const onRefresh = vi.fn()
+    const { rerender } = render(<FeedPane {...baseProps} onRefresh={onRefresh} />)
+    const refreshBtn = screen.getByRole('button', { name: 'Refresh feed' })
+    expect(refreshBtn).toHaveAttribute('aria-busy', 'false')
+    expect(refreshBtn.querySelector('svg')).not.toHaveClass('is-spinning')
+    await user.click(refreshBtn)
+    expect(onRefresh).toHaveBeenCalledTimes(1)
+
+    rerender(<FeedPane {...baseProps} loading={true} onRefresh={onRefresh} />)
+    expect(screen.getByRole('button', { name: 'Refresh feed' })).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByRole('button', { name: 'Refresh feed' }).querySelector('svg')).toHaveClass(
+      'is-spinning'
+    )
+  })
+
+  it('triggers onLoadMore automatically via IntersectionObserver when scrolling near bottom', () => {
+    let observerCallback: ((entries: IntersectionObserverEntry[]) => void) | null = null
+    const observe = vi.fn()
+    const disconnect = vi.fn()
+    const origIO = globalThis.IntersectionObserver
+
+    globalThis.IntersectionObserver = class {
+      constructor(cb: IntersectionObserverCallback) {
+        observerCallback = (entries) => cb(entries, this as unknown as IntersectionObserver)
+      }
+      observe = observe
+      unobserve = vi.fn()
+      disconnect = disconnect
+      takeRecords = () => []
+      root = null
+      rootMargin = ''
+      thresholds = []
+    } as unknown as typeof IntersectionObserver
+
+    try {
+      const onLoadMore = vi.fn()
+      const { rerender } = render(
+        <FeedPane {...baseProps} hasMore={true} loadingMore={false} onLoadMore={onLoadMore} />
+      )
+      expect(observe).toHaveBeenCalledTimes(1)
+      const fire = observerCallback as ((entries: IntersectionObserverEntry[]) => void) | null
+      fire?.([{ isIntersecting: true } as IntersectionObserverEntry])
+      fire?.([{ isIntersecting: true } as IntersectionObserverEntry])
+      expect(onLoadMore).toHaveBeenCalledTimes(1)
+
+      rerender(
+        <FeedPane {...baseProps} hasMore={true} loadingMore={true} onLoadMore={onLoadMore} />
+      )
+      expect(disconnect).toHaveBeenCalled()
+    } finally {
+      globalThis.IntersectionObserver = origIO
+    }
+  })
+
+  it('triggers onLoadMore via scroll fallback when scrolled near the bottom', () => {
+    const onLoadMore = vi.fn()
+    const { container } = render(
+      <FeedPane {...baseProps} hasMore={true} loadingMore={false} onLoadMore={onLoadMore} />
+    )
+    const scrollEl = container.querySelector('.mrga-feed-scroll') as HTMLDivElement
+    expect(scrollEl).not.toBeNull()
+
+    Object.defineProperty(scrollEl, 'scrollHeight', { value: 1200, configurable: true })
+    Object.defineProperty(scrollEl, 'clientHeight', { value: 600, configurable: true })
+    Object.defineProperty(scrollEl, 'scrollTop', { value: 250, configurable: true })
+
+    fireEvent.scroll(scrollEl)
+    expect(onLoadMore).toHaveBeenCalledTimes(1)
+
+    fireEvent.scroll(scrollEl)
+    expect(onLoadMore).toHaveBeenCalledTimes(1)
+  })
 })

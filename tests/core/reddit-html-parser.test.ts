@@ -131,4 +131,31 @@ describe('reddit-html-parser', () => {
       createdUtc: Math.floor(Date.parse('2026-11-28T06:20:24+00:00') / 1000)
     })
   })
+
+  it('extracts next cursor when href precedes rel on old.reddit.com pagination links', () => {
+    const html = `
+      <div id="siteTable">
+        <div
+          class="thing id-t3_hot1 link"
+          data-fullname="t3_hot1"
+          data-subreddit="news"
+          data-author="alice"
+          data-domain="example.com"
+          data-permalink="/r/news/comments/hot1/item/"
+          data-url="https://example.com/item"
+          data-score="10"
+          data-comments-count="2"
+          data-timestamp="1700000000000"
+        >
+          <p class="title"><a class="title" href="https://example.com/item">Hot item</a></p>
+        </div>
+      </div>
+      <span class="nextprev">
+        <a href="https://old.reddit.com/hot/?count=25&amp;after=t3_next42" rel="nofollow next">next &rsaquo;</a>
+      </span>
+    `
+
+    const result = parseOldRedditHtmlFeed(html, 'Home')
+    expect(result.after).toBe('t3_next42')
+  })
 })

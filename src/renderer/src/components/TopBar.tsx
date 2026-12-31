@@ -2,11 +2,9 @@ import type { UpdateCheckResult } from '@core/reddit-types'
 import {
   IconClose,
   IconKeyboard,
-  IconRefresh,
   IconSearch,
   IconSettings,
   IconSidebar,
-  IconSquarePen,
   IconVolume,
   IconVolumeOff
 } from './Icons'
@@ -16,18 +14,14 @@ export interface TopBarProps {
   modernOpen: boolean
   settingsOpen?: boolean
   shortcutsOpen?: boolean
-  newPostOpen?: boolean
   videoMuted?: boolean
-  refreshing?: boolean
   updateInfo?: UpdateCheckResult | null
   onDismissUpdate?: () => void
   onOpenUpdate?: (url: string) => void
-  onOpenNewPost?: () => void
   onToggleVideoMuted?: () => void
   onToggleSidebar: () => void
   onOpenQuickSwitcher: () => void
   onToggleModern: () => void
-  onRefreshFeed: () => void
   onOpenShortcuts: () => void
   onOpenSettings: () => void
 }
@@ -37,18 +31,14 @@ export function TopBar({
   modernOpen,
   settingsOpen = false,
   shortcutsOpen = false,
-  newPostOpen = false,
   videoMuted = false,
-  refreshing = false,
   updateInfo = null,
   onDismissUpdate,
   onOpenUpdate,
-  onOpenNewPost,
   onToggleVideoMuted,
   onToggleSidebar,
   onOpenQuickSwitcher,
   onToggleModern,
-  onRefreshFeed,
   onOpenShortcuts,
   onOpenSettings
 }: TopBarProps) {
@@ -134,30 +124,6 @@ export function TopBar({
             {videoMuted ? <IconVolumeOff /> : <IconVolume />}
           </button>
         )}
-
-        {onOpenNewPost && (
-          <button
-            type="button"
-            className="mrga-icon-btn"
-            aria-label="New post"
-            aria-pressed={newPostOpen}
-            data-tooltip={newPostOpen ? 'Close new post' : 'New post'}
-            onClick={onOpenNewPost}
-          >
-            <IconSquarePen />
-          </button>
-        )}
-
-        <button
-          type="button"
-          className="mrga-icon-btn"
-          aria-label="Refresh feed"
-          aria-busy={refreshing}
-          data-tooltip="Refresh feed (Cmd/Ctrl+R)"
-          onClick={onRefreshFeed}
-        >
-          <IconRefresh className={refreshing ? 'is-spinning' : undefined} />
-        </button>
 
         <button
           type="button"

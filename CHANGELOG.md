@@ -4,6 +4,24 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.6] - 2027-01-01
+
+### Added
+
+- Infinite scroll in `FeedPane` and `UserProfilePane` using `IntersectionObserver` plus a passive scroll-threshold fallback so additional pages append automatically while scrolling.
+
+### Changed
+
+- Moved the `Refresh feed` button from `TopBar` into the feed header next to the active feed title (and user profile header), with a spinning loading indicator.
+- Temporarily hid the `New post` buttons from `TopBar` and `FeedPane` (`SubmitPostModal` stays in the codebase).
+- Replaced the dark bordered box around sidebar subscription loading/empty messages with plain borderless status text (`.mrga-sidebar-status`).
+
+### Fixed
+
+- Feed refresh (`Refresh feed` button and `Cmd/Ctrl+R`) now reloads only the active feed or profile instead of triggering `syncAccount()`, preventing the sidebar subreddit list from flashing into a loading state.
+- `ViewManager.syncAccount()` no longer sets `accountLoading = true` when already signed in, so background account refreshes keep loaded subreddits visible.
+- Made `extractNextAfter` in `src/core/reddit-html-parser.ts` attribute-order-independent so pagination cursors work when `href` precedes `rel="nofollow next"` on live `old.reddit.com` HTML feeds.
+
 ## [1.1.5] - 2027-01-01
 
 ### Fixed

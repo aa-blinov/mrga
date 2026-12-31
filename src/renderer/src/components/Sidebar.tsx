@@ -214,17 +214,15 @@ export function Sidebar({
                 )}
               </div>
               {accountLoading ? (
-                <div className="mrga-sidebar-note" role="status">
-                  <p>Loading subscriptions from Reddit...</p>
-                </div>
+                <p className="mrga-sidebar-status" role="status">
+                  Loading subscriptions from Reddit...
+                </p>
               ) : unpinnedSubreddits.length === 0 ? (
-                <div className="mrga-sidebar-note">
-                  <p>
-                    {favorites.length > 0
-                      ? 'All subscribed subreddits are pinned in Favorites.'
-                      : 'No subscribed subreddits found yet. Refresh the feed or use Cmd+K to jump.'}
-                  </p>
-                </div>
+                <p className="mrga-sidebar-status">
+                  {favorites.length > 0
+                    ? 'All subscribed subreddits are pinned in Favorites.'
+                    : 'No subscribed subreddits found yet. Refresh the feed or use Cmd+K to jump.'}
+                </p>
               ) : (
                 unpinnedSubreddits.map((sub) => {
                   const isActive = activeSubreddit === sub && !activeCustomFeedPath

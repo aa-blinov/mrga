@@ -13,7 +13,7 @@ import {
   resolveBackTarget,
   type FeedLocation
 } from '@core/feed-history'
-import { mergeFeedPosts, mergeLoadedMoreComments } from '@core/reddit-parser'
+import { MAX_FEED_POSTS, mergeFeedPosts, mergeLoadedMoreComments } from '@core/reddit-parser'
 import type {
   CommentSort,
   FeedSort,
@@ -209,6 +209,8 @@ export function App() {
   activeThreadRef.current = activeThread
   const activeInboxItemRef = useRef(activeInboxItem)
   activeInboxItemRef.current = activeInboxItem
+  const postsRef = useRef(posts)
+  postsRef.current = posts
   const afterRef = useRef(after)
   afterRef.current = after
   const feedHistoryRef = useRef(feedHistory)
@@ -274,16 +276,24 @@ export function App() {
           return
         }
         setFeedTitle(res.sourceTitle)
-        setAfter(res.after)
         if (res.inboxItems) {
           setInboxItems(isAppend ? (prev) => [...prev, ...res.inboxItems!] : res.inboxItems)
           setPosts([])
+          setAfter(res.inboxItems.length > 0 ? res.after : null)
         } else {
           setInboxItems([])
-          setPosts((prev) => {
-            if (!isAppend) return res.items
-            return mergeFeedPosts(prev, res.items)
-          })
+          if (!isAppend) {
+            setPosts(res.items)
+            setAfter(res.items.length < MAX_FEED_POSTS ? res.after : null)
+          } else {
+            const prev = postsRef.current
+            const next = mergeFeedPosts(prev, res.items)
+            const prevIds = new Set(prev.map((p) => p.id))
+            const gainedNew = res.items.some((item) => !prevIds.has(item.id))
+            const reachedCap = next.length >= MAX_FEED_POSTS
+            setPosts(next)
+            setAfter(reachedCap || !gainedNew ? null : res.after)
+          }
         }
         setFeedError(null)
       } catch (err) {
@@ -776,7 +786,6 @@ export function App() {
       setProfileNonce((n) => n + 1)
     } else {
       setFeedNonce((n) => n + 1)
-      window.mrga?.refreshFeed()
     }
   }, [])
 
@@ -1395,19 +1404,12 @@ export function App() {
         modernOpen={Boolean(state.modernOverlayUrl)}
         settingsOpen={modal === 'settings'}
         shortcutsOpen={modal === 'shortcuts'}
-        newPostOpen={modal === 'submit-post'}
         videoMuted={state.settings.videoMuted}
-        refreshing={feedLoading || profileLoading}
         updateInfo={updateDismissed ? null : state.updateInfo}
         onDismissUpdate={() => setUpdateDismissed(true)}
         onOpenUpdate={handleOpenExternal}
         onToggleVideoMuted={() =>
           updateSettings({ videoMuted: !state.settings.videoMuted })
-        }
-        onOpenNewPost={
-          state.account.loggedIn
-            ? () => setModal((m) => (m === 'submit-post' ? 'none' : 'submit-post'))
-            : undefined
         }
         onToggleSidebar={() => updateSettings({ sidebarCollapsed: !state.settings.sidebarCollapsed })}
         onOpenQuickSwitcher={() => setModal('switcher')}
@@ -1419,7 +1421,6 @@ export function App() {
             )
           }
         }}
-        onRefreshFeed={triggerRefresh}
         onOpenShortcuts={() => setModal((m) => (m === 'shortcuts' ? 'none' : 'shortcuts'))}
         onOpenSettings={() => setModal((m) => (m === 'settings' ? 'none' : 'settings'))}
       />
@@ -1484,6 +1485,7 @@ export function App() {
                       onOpenLink={handleOpenLink}
                       onLoadMore={handleLoadMoreProfile}
                       onRetry={() => setProfileNonce((n) => n + 1)}
+                      onRefresh={triggerRefresh}
                     />
                   ) : (
                     <FeedPane
@@ -1500,13 +1502,13 @@ export function App() {
                       blurNsfw={state.settings.blurNsfw}
                       blurSpoilers={state.settings.blurSpoilers}
                       readPostIds={readPostIdsSet}
-                      loading={state.accountLoading || feedLoading}
+                      loading={feedLoading || (state.accountLoading && posts.length === 0 && inboxItems.length === 0)}
                       loadingMore={loadingMore}
                       error={feedError}
                       activePostId={activePostId}
                       activeInboxId={activeInboxItem?.id ?? null}
                       selectedPostId={selectedPostId}
-                      hasMore={Boolean(after)}
+                      hasMore={Boolean(after) && (isInbox || posts.length < MAX_FEED_POSTS)}
                       onChangeSort={handleChangeSort}
                       onChangeTimeRange={handleChangeTimeRange}
                       onSelectFlair={state.activeSubreddit ? handleSelectFlair : undefined}
@@ -1529,11 +1531,7 @@ export function App() {
                       onOpenSubredditInfo={
                         state.activeSubreddit ? () => setModal('subreddit-info') : undefined
                       }
-                      onOpenNewPost={
-                        state.activeSubreddit && state.account.loggedIn
-                          ? () => setModal('submit-post')
-                          : undefined
-                      }
+                      onRefresh={triggerRefresh}
                       subscriptionState={activeSubscriptionState}
                       onToggleSubscription={handleToggleSubscriptionVoid}
                       backLabel={backTarget?.label ?? null}

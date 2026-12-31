@@ -246,8 +246,10 @@ export class ViewManager {
 
   private async syncAccount(): Promise<void> {
     if (this.isDestroyed || this.win.isDestroyed()) return
-    this.accountLoading = true
-    this.emitState()
+    if (!this.account.loggedIn) {
+      this.accountLoading = true
+      this.emitState()
+    }
 
     try {
       const result = await this.redditService.fetchAccount()

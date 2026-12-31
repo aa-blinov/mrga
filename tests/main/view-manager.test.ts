@@ -258,4 +258,53 @@ describe('ViewManager lazy modernView and leak cleanup', () => {
     expect(mockState.createdViews).toHaveLength(0)
     vm.dispose()
   })
+
+  it('does not set accountLoading or clear subreddits when refreshFeed runs while logged in', async () => {
+    mockState.sesFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/api/me.json')) {
+        return new Response(JSON.stringify({ data: { name: 'alice', modhash: 'uh1' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        })
+      }
+      if (url.includes('/subreddits/mine/subscriber.json')) {
+        return new Response(
+          JSON.stringify({
+            data: { children: [{ data: { display_name: 'rust' } }] }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      return new Response(JSON.stringify({ data: { children: [] } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    })
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
+
+    vm.start()
+    await vi.waitFor(() => {
+      expect(vm.getState().account.loggedIn).toBe(true)
+      expect(vm.getState().account.subreddits).toEqual(['rust'])
+      expect(vm.getState().accountLoading).toBe(false)
+    })
+
+    const sendMock = vi.mocked(win.webContents.send)
+    sendMock.mockClear()
+    vm.refreshFeed()
+
+    expect(vm.getState().accountLoading).toBe(false)
+    expect(vm.getState().account.subreddits).toEqual(['rust'])
+    for (const call of sendMock.mock.calls) {
+      const snapshot = call[1] as { accountLoading?: boolean; account?: { subreddits?: string[] } }
+      expect(snapshot.accountLoading).toBe(false)
+      expect(snapshot.account?.subreddits).toEqual(['rust'])
+    }
+
+    await vi.waitFor(() => {
+      expect(sendMock).toHaveBeenCalled()
+    })
+    vm.dispose()
+  })
 })

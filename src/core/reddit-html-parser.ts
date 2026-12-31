@@ -27,11 +27,20 @@ function stripTags(html: string): string {
 }
 
 function extractNextAfter(html: string): string | null {
-  const nextMatch = html.match(/<a[^>]*rel="[^"]*next[^"]*"[^>]*href="([^"]+)"/i)
-  if (!nextMatch) return null
-  const href = decodeEntities(nextMatch[1])
-  const afterMatch = href.match(/[?&]after=([^&#]+)/)
-  return afterMatch ? decodeURIComponent(afterMatch[1]) : null
+  const anchorRe = /<a\b([^>]*)>/gi
+  let match: RegExpExecArray | null
+  while ((match = anchorRe.exec(html)) !== null) {
+    const attrs = match[1]
+    const rel = getAttr(attrs, 'rel')
+    if (!rel || !/\bnext\b/i.test(rel)) continue
+    const href = getAttr(attrs, 'href')
+    if (!href) continue
+    const afterMatch = href.match(/[?&]after=([^&#]+)/)
+    if (afterMatch) {
+      return decodeURIComponent(afterMatch[1])
+    }
+  }
+  return null
 }
 
 function resolveHtmlMedia(url: string, domain: string, isSelf: boolean): RedditMedia {

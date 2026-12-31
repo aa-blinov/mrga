@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { formatCompactScore, formatRelativeTime, isExternalDomain } from '@core/reddit-parser'
 import type {
   FeedSort,
@@ -8,7 +8,7 @@ import type {
   RedditPost
 } from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
-import { IconArrowLeft, IconClose, IconEyeOff, IconInfo, IconSquarePen } from './Icons'
+import { IconArrowLeft, IconClose, IconEyeOff, IconInfo, IconRefresh, IconSquarePen } from './Icons'
 import { MarkdownText } from './MarkdownText'
 
 const noopExternal = () => undefined
@@ -55,6 +55,7 @@ export interface FeedPaneProps {
   onManageCustomFeed?: () => void
   onOpenSubredditInfo?: () => void
   onOpenNewPost?: () => void
+  onRefresh?: () => void
   subscriptionState?: { subreddit: string; subscribed: boolean; busy?: boolean } | null
   onToggleSubscription?: (subreddit: string, subscribe: boolean) => void
   backLabel?: string | null
@@ -329,15 +330,67 @@ export function FeedPane({
   onManageCustomFeed,
   onOpenSubredditInfo,
   onOpenNewPost,
+  onRefresh,
   subscriptionState = null,
   onToggleSubscription,
   backLabel = null,
   onGoBack
 }: FeedPaneProps) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const loadMoreRef = useRef<HTMLDivElement>(null)
+  const autoLoadLockRef = useRef(false)
   const isEmpty = isInbox ? inboxItems.length === 0 : items.length === 0
   const hasUnread = inboxUnreadCount > 0 || inboxItems.some((m) => m.isNew)
   const handleExternal = onOpenExternal ?? noopExternal
   const showTimeRange = !isInbox && onChangeTimeRange && (sort === 'top' || isSearch)
+
+  useEffect(() => {
+    if (!loadingMore) {
+      autoLoadLockRef.current = false
+    }
+  }, [loadingMore, items.length, inboxItems.length])
+
+  useEffect(() => {
+    if (!hasMore || loading || loadingMore || error || isEmpty) return
+    const scrollEl = scrollRef.current
+    const sentinel = loadMoreRef.current
+
+    const triggerIfNearBottom = () => {
+      if (autoLoadLockRef.current) return
+      const container = scrollRef.current
+      if (!container) return
+      const remaining = container.scrollHeight - container.scrollTop - container.clientHeight
+      if (remaining <= 420) {
+        autoLoadLockRef.current = true
+        onLoadMore()
+      }
+    }
+
+    let observer: IntersectionObserver | null = null
+    if (sentinel && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting) && !autoLoadLockRef.current) {
+            autoLoadLockRef.current = true
+            onLoadMore()
+          }
+        },
+        { root: scrollEl, rootMargin: '0px 0px 420px 0px' }
+      )
+      observer.observe(sentinel)
+    }
+
+    if (scrollEl) {
+      scrollEl.addEventListener('scroll', triggerIfNearBottom, { passive: true })
+    }
+
+    return () => {
+      observer?.disconnect()
+      if (scrollEl) {
+        scrollEl.removeEventListener('scroll', triggerIfNearBottom)
+      }
+    }
+  }, [hasMore, loading, loadingMore, error, isEmpty, onLoadMore, items.length, inboxItems.length])
 
   return (
     <section className={`mrga-feed-pane density-${density}`} aria-label={`${sourceTitle} feed`}>
@@ -356,6 +409,19 @@ export function FeedPane({
             </button>
           )}
           <h2 className="mrga-pane-title">{sourceTitle}</h2>
+          {onRefresh && (
+            <button
+              type="button"
+              className="mrga-icon-btn mrga-pane-refresh-btn"
+              aria-label="Refresh feed"
+              aria-busy={loading}
+              data-tooltip="Refresh feed (Cmd/Ctrl+R)"
+              data-tooltip-align="left"
+              onClick={onRefresh}
+            >
+              <IconRefresh width={14} height={14} className={loading ? 'is-spinning' : undefined} />
+            </button>
+          )}
           {isInbox && onOpenNotifications && (
             <button type="button" className="mrga-btn mrga-btn-sm" onClick={onOpenNotifications}>
               Notifications
@@ -475,7 +541,7 @@ export function FeedPane({
         </div>
       )}
 
-      <div className="mrga-feed-scroll">
+      <div className="mrga-feed-scroll" ref={scrollRef}>
         {loading ? (
           <div className="mrga-inline-state" role="status">
             <p>Loading posts from old.reddit.com...</p>
@@ -565,7 +631,7 @@ export function FeedPane({
         )}
 
         {hasMore && !loading && !error && !isEmpty && (
-          <div className="mrga-load-more">
+          <div className="mrga-load-more" ref={loadMoreRef}>
             <button
               type="button"
               className="mrga-btn"

@@ -1,7 +1,8 @@
+import { useEffect, useRef } from 'react'
 import { formatCompactScore, formatRelativeTime } from '@core/reddit-parser'
 import type { RedditPost, UserProfileResult, UserProfileTab } from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
-import { IconArrowLeft } from './Icons'
+import { IconArrowLeft, IconRefresh } from './Icons'
 import { MarkdownText } from './MarkdownText'
 
 export interface UserProfilePaneProps {
@@ -22,6 +23,7 @@ export interface UserProfilePaneProps {
   onOpenLink: (url: string) => void
   onLoadMore: () => void
   onRetry: () => void
+  onRefresh?: () => void
 }
 
 const PROFILE_TABS: Array<{ id: UserProfileTab; label: string }> = [
@@ -47,9 +49,62 @@ export function UserProfilePane({
   onOpenThreadByPermalink,
   onOpenLink,
   onLoadMore,
-  onRetry
+  onRetry,
+  onRefresh
 }: UserProfilePaneProps) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const loadMoreRef = useRef<HTMLDivElement>(null)
+  const autoLoadLockRef = useRef(false)
   const items = profile?.items ?? []
+  const hasMore = Boolean(profile?.after)
+
+  useEffect(() => {
+    if (!loadingMore) {
+      autoLoadLockRef.current = false
+    }
+  }, [loadingMore, items.length])
+
+  useEffect(() => {
+    if (!hasMore || loading || loadingMore || error || items.length === 0) return
+    const scrollEl = scrollRef.current
+    const sentinel = loadMoreRef.current
+
+    const triggerIfNearBottom = () => {
+      if (autoLoadLockRef.current) return
+      const container = scrollRef.current
+      if (!container) return
+      const remaining = container.scrollHeight - container.scrollTop - container.clientHeight
+      if (remaining <= 420) {
+        autoLoadLockRef.current = true
+        onLoadMore()
+      }
+    }
+
+    let observer: IntersectionObserver | null = null
+    if (sentinel && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting) && !autoLoadLockRef.current) {
+            autoLoadLockRef.current = true
+            onLoadMore()
+          }
+        },
+        { root: scrollEl, rootMargin: '0px 0px 420px 0px' }
+      )
+      observer.observe(sentinel)
+    }
+
+    if (scrollEl) {
+      scrollEl.addEventListener('scroll', triggerIfNearBottom, { passive: true })
+    }
+
+    return () => {
+      observer?.disconnect()
+      if (scrollEl) {
+        scrollEl.removeEventListener('scroll', triggerIfNearBottom)
+      }
+    }
+  }, [hasMore, loading, loadingMore, error, items.length, onLoadMore])
 
   return (
     <section className={`mrga-feed-pane density-${density}`} aria-label={`u/${username} profile`}>
@@ -66,6 +121,18 @@ export function UserProfilePane({
             </button>
           )}
           <h2 className="mrga-pane-title">u/{profile?.username || username}</h2>
+          {onRefresh && (
+            <button
+              type="button"
+              className="mrga-icon-btn mrga-pane-refresh-btn"
+              aria-label="Refresh feed"
+              aria-busy={loading}
+              data-tooltip="Refresh feed (Cmd/Ctrl+R)"
+              onClick={onRefresh}
+            >
+              <IconRefresh width={14} height={14} className={loading ? 'is-spinning' : undefined} />
+            </button>
+          )}
         </div>
 
         <div className="mrga-sort-tabs" role="group" aria-label="Profile tab">
@@ -105,7 +172,7 @@ export function UserProfilePane({
         </div>
       )}
 
-      <div className="mrga-feed-scroll">
+      <div className="mrga-feed-scroll" ref={scrollRef}>
         {loading ? (
           <div className="mrga-inline-state" role="status">
             <p>Loading profile u/{username}...</p>
@@ -200,7 +267,7 @@ export function UserProfilePane({
         )}
 
         {profile?.after && !loading && !error && (
-          <div className="mrga-load-more">
+          <div className="mrga-load-more" ref={loadMoreRef}>
             <button
               type="button"
               className="mrga-btn"
