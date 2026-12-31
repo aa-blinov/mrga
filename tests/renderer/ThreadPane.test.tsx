@@ -244,11 +244,26 @@ describe('ThreadPane', () => {
       expect(el).toHaveAttribute('src', 'https://media.redgifs.com/Clip-hd.mp4')
       return el!
     })
-    expect(hdVideo).toHaveAttribute('controls')
+    expect(hdVideo).not.toHaveAttribute('controls')
     expect(hdVideo).toHaveAttribute('loop')
+    expect(screen.getByRole('slider', { name: 'Seek video' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Fullscreen' })).toBeInTheDocument()
 
-    // HD fails -> SD
-    fireEvent.error(hdVideo)
+    const qualityBtn = screen.getByRole('button', { name: 'Switch quality' })
+    expect(qualityBtn).toHaveTextContent('HD')
+    fireEvent.click(qualityBtn)
+    expect(container.querySelector('video.mrga-media-video')).toHaveAttribute(
+      'src',
+      'https://media.redgifs.com/Clip-sd.mp4'
+    )
+    expect(screen.getByRole('button', { name: 'Switch quality' })).toHaveTextContent('SD')
+
+    // Switch back to HD then cascade HD -> SD -> Reddit MP4 -> Reddit GIF on error
+    fireEvent.click(screen.getByRole('button', { name: 'Switch quality' }))
+    const hdAgain = container.querySelector('video.mrga-media-video')!
+    expect(hdAgain).toHaveAttribute('src', 'https://media.redgifs.com/Clip-hd.mp4')
+
+    fireEvent.error(hdAgain)
     const sdVideo = container.querySelector('video.mrga-media-video')!
     expect(sdVideo).toHaveAttribute('src', 'https://media.redgifs.com/Clip-sd.mp4')
 

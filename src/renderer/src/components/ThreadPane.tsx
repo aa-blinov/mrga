@@ -11,6 +11,7 @@ import type {
 import type { DensityMode } from '@core/settings-store'
 import { IconArrowLeft, IconBookmark, IconClose, IconExpand, IconExternal, IconGlobe } from './Icons'
 import { MarkdownText } from './MarkdownText'
+import { VideoPlayer } from './VideoPlayer'
 
 export interface ThreadPaneProps {
   thread: ThreadResult | null
@@ -255,7 +256,13 @@ function CommentNode({
 }
 
 type PlaybackCandidate =
-  | { kind: 'video'; url: string; muted: boolean; source: 'redgifs' | 'reddit' }
+  | {
+      kind: 'video'
+      url: string
+      muted: boolean
+      source: 'redgifs' | 'reddit'
+      quality?: 'HD' | 'SD'
+    }
   | { kind: 'gif'; url: string; source: 'reddit' }
 
 function VideoMediaPlayer({
@@ -305,10 +312,15 @@ function VideoMediaPlayer({
 
   const candidates: PlaybackCandidate[] = []
   const seenUrls = new Set<string>()
-  const pushVideo = (url: string | undefined, muted: boolean, source: 'redgifs' | 'reddit') => {
+  const pushVideo = (
+    url: string | undefined,
+    muted: boolean,
+    source: 'redgifs' | 'reddit',
+    quality?: 'HD' | 'SD'
+  ) => {
     if (!url || seenUrls.has(url)) return
     seenUrls.add(url)
-    candidates.push({ kind: 'video', url, muted, source })
+    candidates.push({ kind: 'video', url, muted, source, quality })
   }
   const pushGif = (url: string | undefined) => {
     if (!url || seenUrls.has(url)) return
@@ -319,8 +331,8 @@ function VideoMediaPlayer({
   if (media.redgifsSlug) {
     if (resolved?.ok) {
       const muted = resolved.hasAudio === false
-      pushVideo(resolved.hdUrl, muted, 'redgifs')
-      pushVideo(resolved.sdUrl, muted, 'redgifs')
+      pushVideo(resolved.hdUrl, muted, 'redgifs', 'HD')
+      pushVideo(resolved.sdUrl, muted, 'redgifs', 'SD')
     }
     pushVideo(media.fallbackUrl, true, 'reddit')
     pushGif(media.fallbackGifUrl)
@@ -335,6 +347,16 @@ function VideoMediaPlayer({
 
   const posterUrl = resolved?.posterUrl || media.posterUrl
   const active = candidates[candidateIdx]
+  const hdIdx = candidates.findIndex((c) => c.kind === 'video' && c.source === 'redgifs' && c.quality === 'HD')
+  const sdIdx = candidates.findIndex((c) => c.kind === 'video' && c.source === 'redgifs' && c.quality === 'SD')
+  const canToggleQuality =
+    Boolean(active && active.kind === 'video' && active.source === 'redgifs' && hdIdx >= 0 && sdIdx >= 0)
+  const audioDisabled = Boolean(
+    active &&
+      active.kind === 'video' &&
+      ((active.source === 'reddit' && media.redgifsSlug) ||
+        (active.source === 'redgifs' && resolved?.ok && resolved.hasAudio === false))
+  )
 
   if (resolving) {
     return (
@@ -369,16 +391,19 @@ function VideoMediaPlayer({
   return (
     <div className="mrga-media-frame">
       {active.kind === 'video' ? (
-        <video
-          key={active.url}
+        <VideoPlayer
           src={active.url}
           poster={posterUrl}
-          controls
-          autoPlay
+          initialMuted={active.muted}
+          audioDisabled={audioDisabled}
           loop
-          playsInline
-          muted={active.muted}
-          className="mrga-media-video"
+          autoPlay
+          quality={active.quality}
+          canToggleQuality={canToggleQuality}
+          onToggleQuality={() => {
+            if (active.quality === 'HD' && sdIdx >= 0) setCandidateIdx(sdIdx)
+            else if (active.quality === 'SD' && hdIdx >= 0) setCandidateIdx(hdIdx)
+          }}
           onError={advanceCandidate}
         />
       ) : (

@@ -250,3 +250,62 @@ export function IconTrash(props: IconProps) {
     </svg>
   )
 }
+
+export function IconPlay(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polygon points="4.5 3 13 8 4.5 13 4.5 3" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function IconPause(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="4" y="3" width="2.8" height="10" rx="0.8" fill="currentColor" stroke="none" />
+      <rect x="9.2" y="3" width="2.8" height="10" rx="0.8" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function IconVolume(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polygon points="3 6.2 5.8 6.2 9.2 3.2 9.2 12.8 5.8 9.8 3 9.8 3 6.2" fill="currentColor" stroke="none" />
+      <path d="M11.3 5.5a3.5 3.5 0 0 1 0 5" />
+      <path d="M13 3.8a6 6 0 0 1 0 8.4" />
+    </svg>
+  )
+}
+
+export function IconVolumeOff(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polygon points="3 6.2 5.8 6.2 9.2 3.2 9.2 12.8 5.8 9.8 3 9.8 3 6.2" fill="currentColor" stroke="none" />
+      <line x1="11.2" y1="6" x2="14.2" y2="10" />
+      <line x1="14.2" y1="6" x2="11.2" y2="10" />
+    </svg>
+  )
+}
+
+export function IconFullscreen(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="2.5 6 2.5 2.5 6 2.5" />
+      <polyline points="10 2.5 13.5 2.5 13.5 6" />
+      <polyline points="13.5 10 13.5 13.5 10 13.5" />
+      <polyline points="6 13.5 2.5 13.5 2.5 10" />
+    </svg>
+  )
+}
+
+export function IconExitFullscreen(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="6 2.5 6 6 2.5 6" />
+      <polyline points="13.5 6 10 6 10 2.5" />
+      <polyline points="10 13.5 10 10 13.5 10" />
+      <polyline points="2.5 10 6 10 6 13.5" />
+    </svg>
+  )
+}
