@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest'
+import {
+  buildSectionUrl,
+  buildSubredditUrl,
+  classifyUrl,
+  toModernRedditUrl,
+  toOldRedditUrl
+} from '@core/url-router'
+
+describe('url-router', () => {
+  describe('classifyUrl', () => {
+    it('classifies listing feeds on old and www reddit', () => {
+      expect(classifyUrl('https://old.reddit.com/')).toBe('feed')
+      expect(classifyUrl('https://www.reddit.com/r/programming/hot/')).toBe('feed')
+      expect(classifyUrl('https://reddit.com/r/all/')).toBe('feed')
+      expect(classifyUrl('https://old.reddit.com/r/popular/new')).toBe('feed')
+    })
+
+    it('classifies comment threads', () => {
+      expect(
+        classifyUrl('https://www.reddit.com/r/programming/comments/abc123/some_title/')
+      ).toBe('thread')
+      expect(
+        classifyUrl('https://old.reddit.com/comments/abc123')
+      ).toBe('thread')
+    })
+
+    it('classifies auth, oauth, and account routes as auth', () => {
+      expect(classifyUrl('https://www.reddit.com/login/')).toBe('auth')
+      expect(classifyUrl('https://www.reddit.com/register/')).toBe('auth')
+      expect(classifyUrl('https://www.reddit.com/account/sso')).toBe('auth')
+      expect(classifyUrl('https://old.reddit.com/prefs/')).toBe('auth')
+      expect(classifyUrl('https://www.reddit.com/api/v1/authorize')).toBe('auth')
+    })
+
+    it('classifies chat, gallery, and modern-only routes as modern-only', () => {
+      expect(classifyUrl('https://www.reddit.com/chat')).toBe('modern-only')
+      expect(classifyUrl('https://chat.reddit.com/room/123')).toBe('modern-only')
+      expect(classifyUrl('https://www.reddit.com/gallery/xyz789')).toBe('modern-only')
+      expect(classifyUrl('https://www.reddit.com/settings/privacy')).toBe('modern-only')
+      expect(classifyUrl('https://www.reddit.com/notifications')).toBe('modern-only')
+    })
+
+    it('classifies direct Reddit media hosts as media', () => {
+      expect(classifyUrl('https://i.redd.it/abc123.jpg')).toBe('media')
+      expect(classifyUrl('https://v.redd.it/abc123/DASH_720.mp4')).toBe('media')
+      expect(classifyUrl('https://preview.redd.it/img.png?width=640')).toBe('media')
+      expect(classifyUrl('https://www.reddit.com/media?url=https%3A%2F%2Fi.redd.it%2Fx.png')).toBe(
+        'media'
+      )
+    })
+
+    it('classifies non-reddit or invalid URLs as external', () => {
+      expect(classifyUrl('https://arstechnica.com/article')).toBe('external')
+      expect(classifyUrl('https://example.com/reddit.com')).toBe('external')
+      expect(classifyUrl('not-a-url')).toBe('external')
+      expect(classifyUrl('javascript:alert(1)')).toBe('external')
+    })
+  })
+
+  describe('toOldRedditUrl', () => {
+    it('rewrites www/new/sh reddit feed and thread URLs to old.reddit.com', () => {
+      expect(toOldRedditUrl('https://www.reddit.com/r/design/top/?t=week')).toBe(
+        'https://old.reddit.com/r/design/top/?t=week'
+      )
+      expect(toOldRedditUrl('https://reddit.com/r/rust/comments/123/hello/#top')).toBe(
+        'https://old.reddit.com/r/rust/comments/123/hello/#top'
+      )
+      expect(toOldRedditUrl('https://new.reddit.com/r/science/')).toBe(
+        'https://old.reddit.com/r/science/'
+      )
+      expect(toOldRedditUrl('https://sh.reddit.com/')).toBe('https://old.reddit.com/')
+    })
+
+    it('returns null when already on old.reddit.com', () => {
+      expect(toOldRedditUrl('https://old.reddit.com/r/programming/')).toBeNull()
+    })
+
+    it('returns null for auth, modern-only, media, and external URLs', () => {
+      expect(toOldRedditUrl('https://www.reddit.com/login/')).toBeNull()
+      expect(toOldRedditUrl('https://www.reddit.com/chat')).toBeNull()
+      expect(toOldRedditUrl('https://www.reddit.com/gallery/abc')).toBeNull()
+      expect(toOldRedditUrl('https://i.redd.it/pic.jpg')).toBeNull()
+      expect(toOldRedditUrl('https://github.com/')).toBeNull()
+    })
+  })
+
+  describe('toModernRedditUrl', () => {
+    it('rewrites old.reddit.com URLs to www.reddit.com', () => {
+      expect(toModernRedditUrl('https://old.reddit.com/r/programming/comments/abc/title/')).toBe(
+        'https://www.reddit.com/r/programming/comments/abc/title/'
+      )
+    })
+
+    it('leaves non-old reddit URLs unchanged', () => {
+      expect(toModernRedditUrl('https://www.reddit.com/chat')).toBe('https://www.reddit.com/chat')
+      expect(toModernRedditUrl('https://example.com/test')).toBe('https://example.com/test')
+    })
+  })
+
+  describe('buildSubredditUrl', () => {
+    it('normalizes bare name, r/ prefix, and slashes', () => {
+      expect(buildSubredditUrl('programming')).toBe('https://old.reddit.com/r/programming/')
+      expect(buildSubredditUrl('r/Design')).toBe('https://old.reddit.com/r/design/')
+      expect(buildSubredditUrl('/r/hardware/')).toBe('https://old.reddit.com/r/hardware/')
+    })
+
+    it('applies optional sort segment', () => {
+      expect(buildSubredditUrl('r/rust', 'new')).toBe('https://old.reddit.com/r/rust/new/')
+      expect(buildSubredditUrl('science', 'top')).toBe('https://old.reddit.com/r/science/top/')
+    })
+
+    it('falls back to Reddit search for multi-word queries', () => {
+      expect(buildSubredditUrl('sqlite wal mode')).toBe(
+        'https://old.reddit.com/search/?q=sqlite%20wal%20mode'
+      )
+    })
+
+    it('returns home URL for empty input', () => {
+      expect(buildSubredditUrl('   ')).toBe('https://old.reddit.com/')
+    })
+  })
+
+  describe('buildSectionUrl', () => {
+    it('builds global sections cleanly', () => {
+      expect(buildSectionUrl('home')).toBe('https://old.reddit.com/')
+      expect(buildSectionUrl('popular')).toBe('https://old.reddit.com/r/popular/')
+      expect(buildSectionUrl('all')).toBe('https://old.reddit.com/r/all/')
+      expect(buildSectionUrl('inbox')).toBe('https://old.reddit.com/message/inbox/')
+    })
+
+    it('builds user-scoped sections using username when available', () => {
+      expect(buildSectionUrl('saved', 'alice')).toBe('https://old.reddit.com/user/alice/saved/')
+      expect(buildSectionUrl('upvoted', 'alice')).toBe('https://old.reddit.com/user/alice/upvoted/')
+      expect(buildSectionUrl('history', 'alice')).toBe('https://old.reddit.com/user/alice/overview/')
+    })
+
+    it('falls back to login or /user/me when username is missing', () => {
+      expect(buildSectionUrl('saved', null)).toBe('https://old.reddit.com/user/me/saved/')
+      expect(buildSectionUrl('upvoted')).toBe('https://old.reddit.com/user/me/upvoted/')
+      expect(buildSectionUrl('history')).toBe('https://old.reddit.com/user/me/overview/')
+    })
+  })
+})
