@@ -253,8 +253,20 @@ export class ViewManager {
       const result = await this.redditService.fetchAccount()
       if (this.isDestroyed || this.win.isDestroyed()) return
 
-      this.account = result.account
-      this.authRequired = result.authRequired || !result.account.loggedIn
+      if (result.transientError) {
+        // Keep existing session state on transient 429/network errors instead of bouncing to sign-in.
+        if (this.account.loggedIn) {
+          this.authRequired = false
+        } else {
+          const sessionCookies = await this.partitionSession.cookies
+            .get({ domain: 'reddit.com', name: 'reddit_session' })
+            .catch(() => [])
+          this.authRequired = sessionCookies.length === 0
+        }
+      } else {
+        this.account = result.account
+        this.authRequired = result.authRequired || !result.account.loggedIn
+      }
     } catch (err) {
       if (process.env.MRGA_DEBUG_FETCH === '1') {
         console.error('[mrga-syncAccount] error:', err)
@@ -943,6 +955,7 @@ export class ViewManager {
         this.signInStage = 'idle'
         this.modernOverlayUrl = null
         this.authRequired = false
+        this.account = { ...this.account, loggedIn: true, username }
         this.destroyModernView()
         this.updateBounds()
         this.emitState()
@@ -986,6 +999,17 @@ export class ViewManager {
     this.updateBounds()
     this.emitState()
 
+    const existing = await this.redditService.fetchAccount()
+    if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) return
+    if (existing.account.loggedIn) {
+      this.signInStage = 'idle'
+      this.account = existing.account
+      this.authRequired = false
+      this.updateBounds()
+      this.emitState()
+      return
+    }
+
     await this.clearStaleRedditCookies()
 
     if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) return
@@ -1013,6 +1037,26 @@ export class ViewManager {
     }
 
     if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) return
+
+    try {
+      const existingUsername = await view.webContents.executeJavaScript(
+        `fetch('/api/me.json?raw_json=1', { credentials: 'include' }).then(r => r.ok ? r.json() : null).then(d => (d && d.data && typeof d.data.name === 'string' && d.data.name) ? d.data.name : null).catch(() => null)`
+      )
+      if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) return
+      if (typeof existingUsername === 'string' && existingUsername.length > 0) {
+        this.signInStage = 'idle'
+        this.modernOverlayUrl = null
+        this.authRequired = false
+        this.account = { ...this.account, loggedIn: true, username: existingUsername }
+        this.destroyModernView()
+        this.updateBounds()
+        this.emitState()
+        void this.syncAccount()
+        return
+      }
+    } catch {
+      // Proceed to login page if bootstrap check fails
+    }
 
     this.signInStage = 'login'
     try {

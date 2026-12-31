@@ -25,7 +25,7 @@ const mockState = vi.hoisted(() => {
   const cookiesRemoveListener = vi.fn()
   const cookiesGet = vi.fn(async () => [])
   const cookiesRemove = vi.fn(async () => undefined)
-  const sesFetch = vi.fn(async () => new Response(JSON.stringify({ data: {} }), { status: 401 }))
+  const sesFetch = vi.fn(async (_url: string) => new Response(JSON.stringify({ data: {} }), { status: 401 }))
 
   return {
     createdViews,
@@ -63,6 +63,9 @@ vi.mock('electron', () => {
   }
 
   return {
+    app: {
+      getVersion: () => '1.1.0'
+    },
     BrowserWindow: class {},
     WebContentsView: MockWebContentsView,
     session: {
@@ -86,6 +89,10 @@ vi.mock('electron', () => {
     }
   }
 })
+
+vi.mock('../../src/main/update-checker', () => ({
+  checkLatestRelease: vi.fn(async () => null)
+}))
 
 vi.mock('../../src/main/settings-persistence', async () => {
   const { DEFAULT_SETTINGS } = await import('../../src/core/settings-store')
@@ -210,5 +217,45 @@ describe('ViewManager lazy modernView and leak cleanup', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('keeps authRequired false on transient 429 errors when a reddit_session cookie exists', async () => {
+    mockState.cookiesGet.mockResolvedValue([{ name: 'reddit_session' }] as never)
+    mockState.sesFetch.mockImplementation(async () => new Response('', { status: 429 }))
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
+
+    vm.start()
+    await vi.waitFor(() => {
+      expect(vm.getState().accountLoading).toBe(false)
+    })
+    expect(vm.getState().authRequired).toBe(false)
+    vm.dispose()
+  })
+
+  it('completes openSignIn immediately without opening /login/ when already logged in', async () => {
+    mockState.sesFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/api/me.json')) {
+        return new Response(JSON.stringify({ data: { name: 'alice', modhash: 'uh1' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        })
+      }
+      return new Response(JSON.stringify({ data: { children: [] } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    })
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
+
+    vm.openSignIn()
+    await vi.waitFor(() => {
+      expect(vm.getState().account.loggedIn).toBe(true)
+    })
+    expect(vm.getState().authRequired).toBe(false)
+    expect(vm.getState().signingIn).toBe(false)
+    expect(mockState.createdViews).toHaveLength(0)
+    vm.dispose()
   })
 })

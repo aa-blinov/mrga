@@ -252,4 +252,53 @@ describe('RedditService resilience', () => {
     const comments = await svc.fetchMoreComments('t3_post1', ['c1'], 'confidence', 't1_p1', 1)
     expect(comments).toEqual([])
   })
+
+  it('falls back to www.reddit.com/api/me.json when old.reddit.com returns HTTP 429', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === 'https://old.reddit.com/api/me.json?raw_json=1') {
+        return new Response('', { status: 429 })
+      }
+      if (url === 'https://www.reddit.com/api/me.json?raw_json=1') {
+        return jsonRes({ data: { name: 'alice', modhash: 'uh_www', inbox_count: 2 } }, url)
+      }
+      return jsonRes({ data: { children: [] } }, url)
+    })
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const res = await svc.fetchAccount()
+    expect(res.account.loggedIn).toBe(true)
+    expect(res.account.username).toBe('alice')
+    expect(res.modhash).toBe('uh_www')
+    expect(res.authRequired).toBe(false)
+    expect(res.transientError).toBeUndefined()
+  })
+
+  it('falls back to old.reddit.com HTML when both me.json endpoints return HTTP 429', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/api/me.json')) {
+        return new Response('', { status: 429 })
+      }
+      if (url === 'https://old.reddit.com/') {
+        return htmlRes(
+          `<span class="user"><a href="https://old.reddit.com/user/alice">alice</a></span><script>"modhash": "uh_html"</script>`,
+          url
+        )
+      }
+      return jsonRes({ data: { children: [] } }, url)
+    })
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const res = await svc.fetchAccount()
+    expect(res.account.loggedIn).toBe(true)
+    expect(res.account.username).toBe('alice')
+    expect(res.modhash).toBe('uh_html')
+    expect(res.authRequired).toBe(false)
+  })
+
+  it('returns transientError without authRequired when all account checks return HTTP 429', async () => {
+    const fetchMock = vi.fn(async () => new Response('', { status: 429 }))
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const res = await svc.fetchAccount()
+    expect(res.account.loggedIn).toBe(false)
+    expect(res.authRequired).toBe(false)
+    expect(res.transientError).toBe(true)
+  })
 })

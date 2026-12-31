@@ -124,35 +124,98 @@ export class RedditService {
     account: AccountSnapshot
     modhash: string | null
     authRequired: boolean
+    transientError?: boolean
   }> {
     const empty: AccountSnapshot = { loggedIn: false, username: null, unreadCount: 0, subreddits: [] }
-    try {
-      const meRes = await this.fetchWithTimeout(
-        'https://old.reddit.com/api/me.json',
-        { headers: this.jsonHeaders() },
-        8000
-      )
-      if (meRes.status === 401 || isLoggedOutRedirectUrl(meRes.url)) {
-        return { account: empty, modhash: null, authRequired: true }
-      }
-      if (!meRes.ok) {
-        return { account: empty, modhash: null, authRequired: false }
-      }
-      const meData = (await meRes.json()) as {
-        data?: { name?: string; modhash?: string; inbox_count?: number }
-      }
-      const username = meData?.data?.name
-      if (typeof username !== 'string' || !username) {
-        return { account: empty, modhash: null, authRequired: true }
-      }
-      this.modhash = typeof meData?.data?.modhash === 'string' ? meData.data.modhash : this.modhash
+    let username: string | null = null
+    let inboxCountFallback = 0
 
+    const meCandidates = [
+      'https://old.reddit.com/api/me.json?raw_json=1',
+      'https://www.reddit.com/api/me.json?raw_json=1'
+    ]
+    for (const url of meCandidates) {
+      try {
+        const meRes = await this.fetchWithTimeout(url, { headers: this.jsonHeaders() }, 8000)
+        if (meRes.status === 401 || isLoggedOutRedirectUrl(meRes.url)) {
+          return { account: empty, modhash: null, authRequired: true }
+        }
+        if (!meRes.ok) {
+          continue
+        }
+        let meData: {
+          data?: { name?: string; modhash?: string; inbox_count?: number }
+        }
+        try {
+          meData = (await meRes.json()) as {
+            data?: { name?: string; modhash?: string; inbox_count?: number }
+          }
+        } catch {
+          continue
+        }
+        const name = meData?.data?.name
+        if (typeof name === 'string' && name.trim()) {
+          username = name.trim()
+          this.modhash = typeof meData?.data?.modhash === 'string' ? meData.data.modhash : this.modhash
+          inboxCountFallback =
+            typeof meData?.data?.inbox_count === 'number' && meData.data.inbox_count > 0
+              ? meData.data.inbox_count
+              : 0
+          break
+        }
+        return { account: empty, modhash: null, authRequired: true }
+      } catch {
+        continue
+      }
+    }
+
+    if (!username) {
+      try {
+        const htmlRes = await this.fetchWithTimeout(
+          'https://old.reddit.com/',
+          { headers: this.htmlHeaders() },
+          8000
+        )
+        if (htmlRes.status === 401 || isLoggedOutRedirectUrl(htmlRes.url)) {
+          return { account: empty, modhash: null, authRequired: true }
+        }
+        if (htmlRes.ok) {
+          const html = await htmlRes.text()
+          const userHrefMatch = html.match(
+            /<span\s+class="user">\s*<a[^>]*href="[^"]*\/user\/([^"/?#]+)\/?"[^>]*>([^<]+)<\/a>/i
+          )
+          const userFallbackMatch = html.match(/<span\s+class="user">\s*<a[^>]*>([^<]+)<\/a>/i)
+          const candidate = (userHrefMatch?.[1] || userFallbackMatch?.[1] || '').trim()
+          if (
+            candidate &&
+            candidate.toLowerCase() !== 'login' &&
+            candidate.toLowerCase() !== 'register'
+          ) {
+            username = candidate
+            const modhashMatch = html.match(/"modhash"\s*:\s*"([^"]+)"/)
+            if (modhashMatch?.[1]) {
+              this.modhash = modhashMatch[1]
+            }
+          } else if (
+            html.includes('class="login-form"') ||
+            html.includes('action="https://old.reddit.com/post/login"')
+          ) {
+            return { account: empty, modhash: null, authRequired: true }
+          }
+        }
+      } catch {
+        // Fall through to transientError below
+      }
+    }
+
+    if (!username) {
+      return { account: empty, modhash: null, authRequired: false, transientError: true }
+    }
+
+    try {
       const subsSet = new Set<string>()
       let customFeeds: RedditCustomFeed[] = []
-      let unreadCount =
-        typeof meData?.data?.inbox_count === 'number' && meData.data.inbox_count > 0
-          ? meData.data.inbox_count
-          : 0
+      let unreadCount = inboxCountFallback
       const [subsRes, multiRes, unreadRes] = await Promise.all([
         this.fetchWithTimeout(
           'https://old.reddit.com/subreddits/mine/subscriber.json?limit=100',
@@ -207,7 +270,11 @@ export class RedditService {
         authRequired: false
       }
     } catch {
-      return { account: empty, modhash: null, authRequired: false }
+      return {
+        account: { loggedIn: true, username, unreadCount: inboxCountFallback, subreddits: [] },
+        modhash: this.modhash,
+        authRequired: false
+      }
     }
   }
 

@@ -4,6 +4,15 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-31
+
+### Fixed
+
+- Prevented sign-in redirect loops when `old.reddit.com/api/me.json` returns `HTTP 429` by adding a fallback chain (`old.reddit.com/api/me.json?raw_json=1`, `www.reddit.com/api/me.json?raw_json=1`, and `old.reddit.com/` HTML account parsing).
+- Preserved authenticated state in `ViewManager` on transient `429` / network errors instead of forcing the sign-in screen when already logged in or holding a `reddit_session` cookie.
+- Short-circuited `openSignInFlow()` when an active Reddit session already exists so users no longer see the *"Welcome back! You are already logged in"* redirect flash.
+- Updated `checkSignInCompleted()` to record the verified `username` before re-syncing account details.
+
 ## [1.1.0] - 2026-12-31
 
 ### Added
