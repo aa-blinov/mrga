@@ -77,4 +77,66 @@ describe('QuickSwitcher', () => {
     await user.click(btn)
     expect(onSelectCustomFeed).toHaveBeenCalledWith(customFeed)
   })
+
+  it('fetches live Reddit subreddits, deduplicates local matches, ignores stale responses, and navigates on click', async () => {
+    const user = userEvent.setup()
+    const onSelectSubreddit = vi.fn()
+    let resolveFirst!: (items: Array<{ name: string; title: string; subscribers: number }>) => void
+    const onSearchSubreddits = vi.fn((query: string) => {
+      if (query === 'ho') {
+        return new Promise<Array<{ name: string; title: string; subscribers: number }>>((resolve) => {
+          resolveFirst = resolve
+        })
+      }
+      return Promise.resolve([
+        { name: 'rust', title: 'Duplicate local sub', subscribers: 300000 },
+        { name: 'homelab', title: 'Homelab', subscribers: 1200000 },
+        { name: 'homeassistant', title: 'Home Assistant', subscribers: 450000 }
+      ])
+    })
+
+    render(
+      <QuickSwitcher
+        {...props}
+        onSelectSubreddit={onSelectSubreddit}
+        onSearchSubreddits={onSearchSubreddits}
+      />
+    )
+
+    const input = screen.getByLabelText(/jump to subreddit or search reddit/i)
+    await user.type(input, 'ho')
+    await vi.waitFor(() => expect(onSearchSubreddits).toHaveBeenCalledWith('ho'))
+
+    await user.clear(input)
+    await user.type(input, 'homelab')
+    await vi.waitFor(() => expect(onSearchSubreddits).toHaveBeenCalledWith('homelab'))
+
+    const homelabBtn = await screen.findByRole('button', { name: /r\/homelab/i })
+    expect(homelabBtn).toHaveTextContent(/1200k members/i)
+    expect(screen.getByText('More on Reddit')).toBeInTheDocument()
+    // Local subreddit 'rust' should not be duplicated in remote list
+    expect(screen.queryByRole('button', { name: /r\/rust/i })).not.toBeInTheDocument()
+
+    // Resolving stale earlier request must not overwrite current results
+    resolveFirst([{ name: 'staletopic', title: 'Stale', subscribers: 999 }])
+    expect(screen.queryByRole('button', { name: /r\/staletopic/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /r\/homelab/i })).toBeInTheDocument()
+
+    await user.click(homelabBtn)
+    expect(onSelectSubreddit).toHaveBeenCalledWith('homelab')
+  })
+
+  it('shows explicit Search posts action even for single-word queries', async () => {
+    const user = userEvent.setup()
+    const onSearch = vi.fn()
+    render(<QuickSwitcher {...props} onSearch={onSearch} />)
+
+    const input = screen.getByLabelText(/jump to subreddit or search reddit/i)
+    await user.type(input, 'homelab')
+
+    const searchBtn = screen.getByRole('button', { name: /Search posts for "homelab"/i })
+    expect(searchBtn).toBeInTheDocument()
+    await user.click(searchBtn)
+    expect(onSearch).toHaveBeenCalledWith('homelab')
+  })
 })

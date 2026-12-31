@@ -929,6 +929,33 @@ select {
   color: var(--text-secondary);
 }
 
+.mrga-switcher-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mrga-switcher-section-label {
+  padding: 0 10px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.mrga-switcher-search-btn {
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
+  color: var(--text-secondary);
+}
+
+.mrga-switcher-search-btn:hover {
+  color: var(--text-primary);
+}
+
 .mrga-setting-row {
   display: flex;
   align-items: center;

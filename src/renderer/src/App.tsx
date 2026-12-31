@@ -1004,6 +1004,7 @@ export function App() {
         recentSubreddits={state.settings.recentSubreddits}
         onSelectSubreddit={handleSelectSubreddit}
         onSelectCustomFeed={handleSelectCustomFeed}
+        onSearchSubreddits={handleSearchSubreddits}
         onSearch={handleSearch}
         onClose={() => setModal('none')}
       />

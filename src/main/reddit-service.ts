@@ -211,11 +211,34 @@ export class RedditService {
 
     if (query && query.trim()) {
       const q = query.trim()
-      const url = appendAfter(
-        `https://old.reddit.com/search/?q=${encodeURIComponent(q)}`,
+      const sourceTitle = `Search: ${q}`
+      const jsonSearchUrl = appendAfter(
+        `https://old.reddit.com/search.json?q=${encodeURIComponent(q)}&limit=25&raw_json=1`,
         after
       )
-      return this.fetchHtmlFeed(url, `Search: ${q}`)
+      try {
+        const res = await this.fetchWithTimeout(
+          jsonSearchUrl,
+          { headers: this.jsonHeaders() },
+          10000
+        )
+        if (res.status === 401 || isLoggedOutRedirectUrl(res.url)) {
+          return { items: [], after: null, sourceTitle, authRequired: true }
+        }
+        if (res.ok) {
+          return parseFeedListing(await res.json(), sourceTitle)
+        }
+        if (res.status !== 403) {
+          throw new Error(`Reddit returned HTTP ${res.status} while loading ${sourceTitle}.`)
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.startsWith('Reddit returned HTTP')) {
+          throw err
+        }
+        // Fall back to HTML search on timeout or transient JSON error
+      }
+      const url = appendAfter(`https://old.reddit.com/search/?q=${encodeURIComponent(q)}`, after)
+      return this.fetchHtmlFeed(url, sourceTitle)
     }
 
     if (section === 'inbox') {

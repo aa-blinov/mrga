@@ -130,12 +130,27 @@ function parseSearchResultPosts(html: string): RedditPost[] {
     const id = fullname.slice(3)
 
     const titleMatch = chunk.match(
-      /<a\b[^>]*class="[^"]*\bsearch-title\b[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i
+      /<a\b([^>]*\bclass="[^"]*\bsearch-title\b[^"]*"[^>]*)>([\s\S]*?)<\/a>/i
     )
-    const rawHref = titleMatch ? decodeEntities(titleMatch[1]) : ''
+    const rawHref = titleMatch ? getAttr(titleMatch[1], 'href') || '' : ''
     const title = titleMatch ? stripTags(titleMatch[2]) : 'Untitled post'
     const permalinkMatch = rawHref.match(/https?:\/\/[^/]+(\/r\/[^?#]+)/i)
     const permalink = permalinkMatch ? permalinkMatch[1] : rawHref
+
+    const thumbMatch = chunk.match(
+      /<a\b[^>]*\bclass="[^"]*\bthumbnail\b[^"]*"[^>]*>[\s\S]*?<img\b[^>]*src="([^"]+)"/i
+    )
+    const rawThumb = thumbMatch ? decodeEntities(thumbMatch[1]) : null
+    const thumbnailUrl =
+      rawThumb && (rawThumb.startsWith('http://') || rawThumb.startsWith('https://'))
+        ? rawThumb
+        : rawThumb?.startsWith('//')
+          ? `https:${rawThumb}`
+          : null
+
+    const timeMatch = chunk.match(/<time\b[^>]*\bdatetime="([^"]+)"/i)
+    const parsedTimeMs = timeMatch ? Date.parse(decodeEntities(timeMatch[1])) : Number.NaN
+    const createdUtc = Number.isFinite(parsedTimeMs) && parsedTimeMs > 0 ? Math.floor(parsedTimeMs / 1000) : 0
 
     const subMatch = chunk.match(
       /<a\b[^>]*class="[^"]*\bsearch-subreddit-link\b[^"]*"[^>]*>([\s\S]*?)<\/a>/i
@@ -167,8 +182,8 @@ function parseSearchResultPosts(html: string): RedditPost[] {
       score,
       likes: null,
       numComments,
-      createdUtc: 0,
-      thumbnailUrl: null,
+      createdUtc,
+      thumbnailUrl,
       flairText: null,
       isSelf: false,
       selftext: '',

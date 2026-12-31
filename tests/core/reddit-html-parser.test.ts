@@ -96,4 +96,39 @@ describe('reddit-html-parser', () => {
       permalink: '/r/sqlite/comments/srch1/wal_mode/'
     })
   })
+
+  it('parses real old.reddit.com search markup where href precedes class, plus timestamp and thumbnail', () => {
+    const html = `
+      <div class="contents">
+        <div class=" search-result search-result-link has-thumbnail no-linkflair " data-fullname="t3_1y7f1x9">
+          <a href="/r/sqlite/comments/1y7f1x9/how_wal_mode_works_in_sqlite/" class="may-blank thumbnail "><img src="//external-preview.redd.it/thumb.png?width=140&amp;auto=webp" width='70' height='33' alt=""></a>
+          <div>
+            <header class="search-result-header"><a href="https://old.reddit.com/r/sqlite/comments/1y7f1x9/how_wal_mode_works_in_sqlite/" class="search-title may-blank" >How WAL mode works in SQLite</a></header>
+            <div class="search-result-meta">
+              <span class="search-score">7 points</span>
+              <a href="https://old.reddit.com/r/sqlite/comments/1y7f1x9/how_wal_mode_works_in_sqlite/" class="search-comments may-blank" >0 comments</a>
+              <span class="search-time">submitted <time datetime="2026-11-28T06:20:24+00:00">1 month ago</time></span>
+              <span class="search-author">by <a href="https://old.reddit.com/user/swe129" class="author may-blank" >swe129</a></span>
+              <span>to <a href="https://old.reddit.com/r/sqlite/" class="search-subreddit-link may-blank" >r/sqlite</a></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `
+
+    const res = parseOldRedditHtmlFeed(html, 'Search: sqlite wal mode')
+    expect(res.items).toHaveLength(1)
+    expect(res.items[0]).toMatchObject({
+      id: '1y7f1x9',
+      fullname: 't3_1y7f1x9',
+      title: 'How WAL mode works in SQLite',
+      subreddit: 'sqlite',
+      author: 'swe129',
+      score: 7,
+      numComments: 0,
+      permalink: '/r/sqlite/comments/1y7f1x9/how_wal_mode_works_in_sqlite/',
+      thumbnailUrl: 'https://external-preview.redd.it/thumb.png?width=140&auto=webp',
+      createdUtc: Math.floor(Date.parse('2026-11-28T06:20:24+00:00') / 1000)
+    })
+  })
 })

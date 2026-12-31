@@ -85,4 +85,94 @@ describe('RedditService resilience', () => {
     expect(res.items).toHaveLength(1)
     expect(res.items[0].title).toBe('Hello Rust')
   })
+
+  it('uses /search.json first for post queries and falls back to HTML search on 403', async () => {
+    const jsonFetch = vi.fn(async (url: string) => {
+      expect(url).toBe('https://old.reddit.com/search.json?q=sqlite%20wal&limit=25&raw_json=1')
+      return jsonRes(
+        {
+          data: {
+            after: 't3_after',
+            children: [
+              {
+                kind: 't3',
+                data: {
+                  id: 's1',
+                  name: 't3_s1',
+                  title: 'SQLite WAL tuning',
+                  author: 'alice',
+                  subreddit: 'sqlite',
+                  domain: 'self.sqlite',
+                  permalink: '/r/sqlite/comments/s1/wal/',
+                  url: 'https://old.reddit.com/r/sqlite/comments/s1/wal/',
+                  score: 88,
+                  num_comments: 12,
+                  created_utc: 1700000000,
+                  is_self: true
+                }
+              }
+            ]
+          }
+        },
+        url
+      )
+    })
+
+    const svc1 = new RedditService({ fetch: jsonFetch } as unknown as Session, 'Mozilla/5.0')
+    const r1 = await svc1.fetchFeed({
+      section: null,
+      subreddit: null,
+      query: 'sqlite wal',
+      sort: 'best'
+    })
+    expect(r1.sourceTitle).toBe('Search: sqlite wal')
+    expect(r1.after).toBe('t3_after')
+    expect(r1.items[0]).toMatchObject({ id: 's1', title: 'SQLite WAL tuning', subreddit: 'sqlite' })
+
+    const fallbackFetch = vi.fn(async (url: string) => {
+      if (url.includes('/search.json')) return jsonRes({}, url, 403)
+      return htmlRes(
+        `<div class="search-result search-result-link" data-fullname="t3_h1"><a class="search-title" href="https://old.reddit.com/r/rust/comments/h1/sql/">Fallback SQL</a><a class="search-subreddit-link">r/rust</a><a class="author">bob</a><span class="search-score">5 points</span><a class="search-comments">3 comments</a></div>`,
+        url
+      )
+    })
+    const svc2 = new RedditService({ fetch: fallbackFetch } as unknown as Session, 'Mozilla/5.0')
+    const r2 = await svc2.fetchFeed({
+      section: null,
+      subreddit: null,
+      query: 'sqlite wal',
+      sort: 'best'
+    })
+    expect(r2.items).toHaveLength(1)
+    expect(r2.items[0].title).toBe('Fallback SQL')
+  })
+
+  it('searches Reddit communities via /api/subreddit_autocomplete_v2.json', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      expect(url).toContain('/api/subreddit_autocomplete_v2.json?query=homelab')
+      return jsonRes(
+        {
+          data: {
+            children: [
+              {
+                kind: 't5',
+                data: {
+                  display_name: 'homelab',
+                  title: 'Welcome to your homelab',
+                  subscribers: 1200000
+                }
+              }
+            ]
+          }
+        },
+        url
+      )
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const res = await svc.searchSubreddits('homelab')
+    expect(res).toEqual([
+      { name: 'homelab', title: 'Welcome to your homelab', subscribers: 1200000 }
+    ])
+  })
 })
