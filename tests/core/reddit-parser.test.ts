@@ -319,6 +319,147 @@ describe('reddit-parser', () => {
       expect(result.items[2].thumbnailUrl).toBeNull()
       expect(result.items[3].thumbnailUrl).toBeNull()
     })
+
+    it('resolves RedGIFs posts, video previews, and crossposted RedGIFs', () => {
+      const raw = {
+        data: {
+          after: null,
+          children: [
+            {
+              kind: 't3',
+              data: {
+                id: 'rg1',
+                name: 't3_rg1',
+                title: 'RedGIFs with reddit_video_preview',
+                author: 'alice',
+                subreddit: 'gifs',
+                domain: 'v3.redgifs.com',
+                permalink: '/r/gifs/comments/rg1/redgifs/',
+                url: 'https://www.redgifs.com/watch/ShinyBlueFox',
+                preview: {
+                  reddit_video_preview: {
+                    fallback_url: 'https://v.redd.it/prev1/DASH_720.mp4?source=fallback'
+                  },
+                  images: [
+                    {
+                      source: { url: 'https://preview.redd.it/rg1-poster.jpg' },
+                      variants: {
+                        gif: {
+                          source: { url: 'https://preview.redd.it/rg1.gif?s=1' }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              kind: 't3',
+              data: {
+                id: 'rg2',
+                name: 't3_rg2',
+                title: 'RedGIFs with mp4 and gif variants',
+                author: 'bob',
+                subreddit: 'gifs',
+                domain: 'redgifs.com',
+                permalink: '/r/gifs/comments/rg2/redgifs2/',
+                url: 'https://redgifs.com/watch/CalmGreenWolf/',
+                preview: {
+                  images: [
+                    {
+                      source: { url: 'https://preview.redd.it/rg2-poster.jpg' },
+                      variants: {
+                        mp4: { source: { url: 'https://preview.redd.it/rg2.mp4?s=1' } },
+                        gif: { source: { url: 'https://preview.redd.it/rg2.gif?s=1' } }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              kind: 't3',
+              data: {
+                id: 'vidprev',
+                name: 't3_vidprev',
+                title: 'Non-RedGIFs video preview',
+                author: 'carol',
+                subreddit: 'gifs',
+                domain: 'imgur.com',
+                permalink: '/r/gifs/comments/vidprev/imgur/',
+                url: 'https://imgur.com/abc.gifv',
+                preview: {
+                  reddit_video_preview: {
+                    fallback_url: 'https://v.redd.it/prev2/DASH_480.mp4'
+                  },
+                  images: [
+                    {
+                      source: { url: 'https://preview.redd.it/prev2-poster.jpg' }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              kind: 't3',
+              data: {
+                id: 'xp1',
+                name: 't3_xp1',
+                title: 'Crossposted RedGIFs',
+                author: 'dave',
+                subreddit: 'funny',
+                domain: 'reddit.com',
+                permalink: '/r/funny/comments/xp1/crosspost/',
+                url: '/r/gifs/comments/rg1/redgifs/',
+                crosspost_parent_list: [
+                  {
+                    domain: 'v3.redgifs.com',
+                    url: 'https://www.redgifs.com/watch/CrossPostSlug',
+                    preview: {
+                      reddit_video_preview: {
+                        fallback_url: 'https://v.redd.it/xp1/DASH_720.mp4'
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+
+      const result = parseFeedListing(raw, 'r/gifs')
+      expect(result.items[0].media).toEqual({
+        kind: 'video',
+        url: 'https://v.redd.it/prev1/DASH_720.mp4?source=fallback',
+        posterUrl: 'https://preview.redd.it/rg1-poster.jpg',
+        redgifsSlug: 'shinybluefox',
+        fallbackUrl: 'https://v.redd.it/prev1/DASH_720.mp4?source=fallback',
+        fallbackGifUrl: 'https://preview.redd.it/rg1.gif?s=1'
+      })
+      expect(result.items[1].media).toEqual({
+        kind: 'video',
+        url: 'https://preview.redd.it/rg2.mp4?s=1',
+        posterUrl: 'https://preview.redd.it/rg2-poster.jpg',
+        redgifsSlug: 'calmgreenwolf',
+        fallbackUrl: 'https://preview.redd.it/rg2.mp4?s=1',
+        fallbackGifUrl: 'https://preview.redd.it/rg2.gif?s=1'
+      })
+      expect(result.items[2].media).toEqual({
+        kind: 'video',
+        url: 'https://v.redd.it/prev2/DASH_480.mp4',
+        posterUrl: 'https://preview.redd.it/prev2-poster.jpg',
+        fallbackGifUrl: undefined
+      })
+      expect(result.items[3].media).toEqual({
+        kind: 'video',
+        url: 'https://v.redd.it/xp1/DASH_720.mp4',
+        posterUrl: undefined,
+        redgifsSlug: 'crosspostslug',
+        fallbackUrl: 'https://v.redd.it/xp1/DASH_720.mp4',
+        fallbackGifUrl: undefined
+      })
+    })
   })
 
   describe('parseInboxListing', () => {

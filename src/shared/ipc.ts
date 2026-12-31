@@ -5,6 +5,7 @@ import type {
   FeedPageResult,
   FeedSort,
   RedditCustomFeed,
+  RedgifsResolveResult,
   ThreadResult
 } from '../core/reddit-types'
 import type { MrgaSettings } from '../core/settings-store'
@@ -63,6 +64,7 @@ export const IPC = {
   VOTE: 'mrga:vote',
   SAVE: 'mrga:save',
   SUBMIT_COMMENT: 'mrga:submit-comment',
+  RESOLVE_REDGIFS: 'mrga:resolve-redgifs',
   // Preload -> Main internal events from modern WebContentsView
   REDDIT_OPEN_THREAD: 'mrga:reddit-open-thread',
   REDDIT_OPEN_EXTERNAL: 'mrga:reddit-open-external',
@@ -103,6 +105,7 @@ export interface MrgaBridge {
     parentFullname: string,
     text: string
   ) => Promise<{ ok: boolean; error?: string }>
+  resolveRedgifs: (slug: string) => Promise<RedgifsResolveResult>
 }
 
 declare global {

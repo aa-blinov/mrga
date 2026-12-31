@@ -7,6 +7,7 @@ import type {
   FeedPageResult,
   FeedSort,
   RedditCustomFeed,
+  RedgifsResolveResult,
   ThreadResult
 } from '../core/reddit-types'
 import {
@@ -28,6 +29,7 @@ import {
 } from '../core/url-router'
 import { IPC, type ActiveThreadState, type ShellCommand, type ShellStateSnapshot } from '../shared/ipc'
 import { RedditService } from './reddit-service'
+import { RedgifsResolver } from './redgifs-resolver'
 import { loadPersistedSettings, savePersistedSettings } from './settings-persistence'
 
 type SignInStage = 'idle' | 'bootstrapping' | 'login'
@@ -38,6 +40,7 @@ export class ViewManager {
   private readonly partitionSession = session.fromPartition('persist:mrga')
   private readonly cleanUA: string
   private readonly redditService: RedditService
+  private readonly redgifsResolver: RedgifsResolver
 
   private settings: MrgaSettings
   private account: AccountSnapshot = {
@@ -80,6 +83,7 @@ export class ViewManager {
     this.cleanUA = sanitizeUserAgent(this.partitionSession.getUserAgent())
     this.partitionSession.setUserAgent(this.cleanUA)
     this.redditService = new RedditService(this.partitionSession, this.cleanUA)
+    this.redgifsResolver = new RedgifsResolver(this.cleanUA)
 
     this.modernView = new WebContentsView({
       webPreferences: {
@@ -297,8 +301,18 @@ export class ViewManager {
       this.authRequired = true
       this.updateBounds()
       this.emitState()
+    } else {
+      for (const item of result.items) {
+        if (item.media.kind === 'video' && item.media.redgifsSlug) {
+          this.redgifsResolver.prefetch(item.media.redgifsSlug)
+        }
+      }
     }
     return result
+  }
+
+  public async resolveRedgifs(slug: string): Promise<RedgifsResolveResult> {
+    return this.redgifsResolver.resolve(slug)
   }
 
   public async fetchThread(permalink: string, sort: CommentSort): Promise<ThreadResult> {

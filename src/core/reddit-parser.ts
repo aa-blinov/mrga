@@ -1,3 +1,4 @@
+import { extractRedgifsSlug, isRedgifsDomain } from './redgifs-parser'
 import type {
   CommentSort,
   FeedPageResult,
@@ -111,24 +112,96 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
   }
 
   const secureMedia = isRecord(data.secure_media) ? data.secure_media : null
+  const mediaObj = isRecord(data.media) ? data.media : null
+  const oembed =
+    secureMedia && isRecord(secureMedia.oembed)
+      ? secureMedia.oembed
+      : mediaObj && isRecord(mediaObj.oembed)
+        ? mediaObj.oembed
+        : null
+
+  const preview = isRecord(data.preview) ? data.preview : null
+  const previewImages = preview && Array.isArray(preview.images) ? preview.images : []
+  const firstPreviewImage = isRecord(previewImages[0]) ? previewImages[0] : null
+  const previewSource =
+    firstPreviewImage && isRecord(firstPreviewImage.source) ? firstPreviewImage.source : null
+  const previewVariants =
+    firstPreviewImage && isRecord(firstPreviewImage.variants) ? firstPreviewImage.variants : null
+  const mp4VariantSource =
+    previewVariants && isRecord(previewVariants.mp4) && isRecord(previewVariants.mp4.source)
+      ? previewVariants.mp4.source
+      : null
+  const gifVariantSource =
+    previewVariants && isRecord(previewVariants.gif) && isRecord(previewVariants.gif.source)
+      ? previewVariants.gif.source
+      : null
+  const redditVideoPreview =
+    preview && isRecord(preview.reddit_video_preview) ? preview.reddit_video_preview : null
+
+  const previewVideoUrl =
+    (redditVideoPreview && typeof redditVideoPreview.fallback_url === 'string'
+      ? normalizeExternalUrl(redditVideoPreview.fallback_url)
+      : null) ??
+    (mp4VariantSource && typeof mp4VariantSource.url === 'string'
+      ? normalizeExternalUrl(mp4VariantSource.url)
+      : null) ??
+    undefined
+  const previewGifUrl =
+    (gifVariantSource && typeof gifVariantSource.url === 'string'
+      ? normalizeExternalUrl(gifVariantSource.url)
+      : null) ?? undefined
+  const oembedThumbUrl =
+    (oembed && typeof oembed.thumbnail_url === 'string'
+      ? normalizeExternalUrl(oembed.thumbnail_url)
+      : null) ?? undefined
+  const posterUrl =
+    (previewSource && typeof previewSource.url === 'string'
+      ? normalizeExternalUrl(previewSource.url)
+      : null) ?? oembedThumbUrl
+
   const redditVideo = secureMedia && isRecord(secureMedia.reddit_video) ? secureMedia.reddit_video : null
   if (redditVideo && typeof redditVideo.fallback_url === 'string') {
-    const preview = isRecord(data.preview) ? data.preview : null
-    const images = preview && Array.isArray(preview.images) ? preview.images : []
-    const firstImg = isRecord(images[0]) && isRecord(images[0].source) ? images[0].source : null
-    const posterUrl =
-      firstImg && typeof firstImg.url === 'string'
-        ? normalizeExternalUrl(firstImg.url) ?? undefined
-        : undefined
     return { kind: 'video', url: unescapeUrl(redditVideo.fallback_url), posterUrl }
   }
 
   const rawUrl = typeof data.url === 'string' ? unescapeUrl(data.url) : ''
+  const domain = typeof data.domain === 'string' ? data.domain : ''
   const isSelf = Boolean(data.is_self)
-  const preview = isRecord(data.preview) ? data.preview : null
-  const previewImages = preview && Array.isArray(preview.images) ? preview.images : []
-  const previewSource =
-    isRecord(previewImages[0]) && isRecord(previewImages[0].source) ? previewImages[0].source : null
+  const oembedProviderUrl = oembed && typeof oembed.provider_url === 'string' ? oembed.provider_url : ''
+  const oembedThumbRaw = oembed && typeof oembed.thumbnail_url === 'string' ? oembed.thumbnail_url : ''
+  const rawThumb = typeof data.thumbnail === 'string' ? data.thumbnail : ''
+
+  if (
+    !isSelf &&
+    (isRedgifsDomain(domain) ||
+      isRedgifsDomain(rawUrl) ||
+      isRedgifsDomain(oembedProviderUrl) ||
+      isRedgifsDomain(oembedThumbRaw))
+  ) {
+    const slug =
+      extractRedgifsSlug(rawUrl) ||
+      extractRedgifsSlug(oembedThumbRaw) ||
+      extractRedgifsSlug(rawThumb)
+    if (slug) {
+      return {
+        kind: 'video',
+        url: previewVideoUrl || previewGifUrl || '',
+        posterUrl,
+        redgifsSlug: slug,
+        fallbackUrl: previewVideoUrl,
+        fallbackGifUrl: previewGifUrl
+      }
+    }
+  }
+
+  if (!isSelf && previewVideoUrl) {
+    return {
+      kind: 'video',
+      url: previewVideoUrl,
+      posterUrl,
+      fallbackGifUrl: previewGifUrl
+    }
+  }
 
   const normalizedImageUrl = normalizeExternalUrl(rawUrl)
   if (
@@ -153,11 +226,15 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
     }
   }
 
+  if (Array.isArray(data.crosspost_parent_list) && isRecord(data.crosspost_parent_list[0])) {
+    return resolveMedia(data.crosspost_parent_list[0])
+  }
+
   if (!isSelf && rawUrl && /^https?:\/\//i.test(rawUrl)) {
     return {
       kind: 'link',
       url: rawUrl,
-      domain: typeof data.domain === 'string' ? data.domain : ''
+      domain
     }
   }
 

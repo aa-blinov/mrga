@@ -5,6 +5,7 @@ import type {
   RedditComment,
   RedditCommentMedia,
   RedditPost,
+  RedgifsResolveResult,
   ThreadResult
 } from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
@@ -28,6 +29,7 @@ export interface ThreadPaneProps {
   onSavePost: (saved: boolean) => void
   onVoteComment: (comment: RedditComment, dir: 1 | 0 | -1) => void
   onSubmitComment: (parentFullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
+  onResolveRedgifs?: (slug: string) => Promise<RedgifsResolveResult>
 }
 
 const COMMENT_SORTS: Array<{ id: CommentSort; label: string }> = [
@@ -252,14 +254,159 @@ function CommentNode({
   )
 }
 
+type PlaybackCandidate =
+  | { kind: 'video'; url: string; muted: boolean; source: 'redgifs' | 'reddit' }
+  | { kind: 'gif'; url: string; source: 'reddit' }
+
+function VideoMediaPlayer({
+  post,
+  media,
+  onOpenExternal,
+  onResolveRedgifs
+}: {
+  post: RedditPost
+  media: Extract<RedditPost['media'], { kind: 'video' }>
+  onOpenExternal: (url: string) => void
+  onResolveRedgifs: (slug: string) => Promise<RedgifsResolveResult>
+}) {
+  const [resolving, setResolving] = useState(Boolean(media.redgifsSlug))
+  const [resolved, setResolved] = useState<RedgifsResolveResult | null>(null)
+  const [candidateIdx, setCandidateIdx] = useState(0)
+
+  useEffect(() => {
+    setCandidateIdx(0)
+    setResolved(null)
+
+    if (!media.redgifsSlug) {
+      setResolving(false)
+      return
+    }
+
+    let cancelled = false
+    setResolving(true)
+    onResolveRedgifs(media.redgifsSlug)
+      .then((res) => {
+        if (!cancelled) {
+          setResolved(res)
+          setResolving(false)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setResolved({ ok: false })
+          setResolving(false)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [post.id, media.redgifsSlug, onResolveRedgifs])
+
+  const candidates: PlaybackCandidate[] = []
+  const seenUrls = new Set<string>()
+  const pushVideo = (url: string | undefined, muted: boolean, source: 'redgifs' | 'reddit') => {
+    if (!url || seenUrls.has(url)) return
+    seenUrls.add(url)
+    candidates.push({ kind: 'video', url, muted, source })
+  }
+  const pushGif = (url: string | undefined) => {
+    if (!url || seenUrls.has(url)) return
+    seenUrls.add(url)
+    candidates.push({ kind: 'gif', url, source: 'reddit' })
+  }
+
+  if (media.redgifsSlug) {
+    if (resolved?.ok) {
+      const muted = resolved.hasAudio === false
+      pushVideo(resolved.hdUrl, muted, 'redgifs')
+      pushVideo(resolved.sdUrl, muted, 'redgifs')
+    }
+    pushVideo(media.fallbackUrl, true, 'reddit')
+    pushGif(media.fallbackGifUrl)
+    if (!media.fallbackUrl && !media.fallbackGifUrl && media.url) {
+      if (/\.gif(?:$|\?)/i.test(media.url)) pushGif(media.url)
+      else pushVideo(media.url, true, 'reddit')
+    }
+  } else {
+    pushVideo(media.url, false, 'reddit')
+    pushGif(media.fallbackGifUrl)
+  }
+
+  const posterUrl = resolved?.posterUrl || media.posterUrl
+  const active = candidates[candidateIdx]
+
+  if (resolving) {
+    return (
+      <div className="mrga-media-frame">
+        {posterUrl && (
+          <img
+            src={posterUrl}
+            alt={post.title}
+            className="mrga-media-img"
+            referrerPolicy="no-referrer"
+          />
+        )}
+        <p className="mrga-media-note">Resolving RedGIFs video...</p>
+      </div>
+    )
+  }
+
+  if (!active) {
+    return (
+      <div className="mrga-link-card">
+        <span>Could not play video preview.</span>
+        <button type="button" className="mrga-btn" onClick={() => onOpenExternal(post.url)}>
+          Open in browser
+        </button>
+      </div>
+    )
+  }
+
+  const showFallbackNote = Boolean(media.redgifsSlug && active.source === 'reddit')
+  const advanceCandidate = () => setCandidateIdx((i) => i + 1)
+
+  return (
+    <div className="mrga-media-frame">
+      {active.kind === 'video' ? (
+        <video
+          key={active.url}
+          src={active.url}
+          poster={posterUrl}
+          controls
+          autoPlay
+          loop
+          playsInline
+          muted={active.muted}
+          className="mrga-media-video"
+          onError={advanceCandidate}
+        />
+      ) : (
+        <img
+          src={active.url}
+          alt={post.title}
+          className="mrga-media-img"
+          referrerPolicy="no-referrer"
+          onError={advanceCandidate}
+        />
+      )}
+      {showFallbackNote && (
+        <p className="mrga-media-note">RedGIFs unavailable. Playing Reddit preview.</p>
+      )}
+    </div>
+  )
+}
+
 function PostMedia({
   post,
   onOpenExternal,
-  onOpenLightbox
+  onOpenLightbox,
+  onResolveRedgifs
 }: {
   post: RedditPost
   onOpenExternal: (url: string) => void
   onOpenLightbox: (url: string) => void
+  onResolveRedgifs: (slug: string) => Promise<RedgifsResolveResult>
 }) {
   const [slideIdx, setSlideIdx] = useState(0)
   const [imgError, setImgError] = useState(false)
@@ -364,15 +511,12 @@ function PostMedia({
 
   if (post.media.kind === 'video') {
     return (
-      <div className="mrga-media-frame">
-        <video
-          src={post.media.url}
-          poster={post.media.posterUrl}
-          controls
-          playsInline
-          className="mrga-media-video"
-        />
-      </div>
+      <VideoMediaPlayer
+        post={post}
+        media={post.media}
+        onOpenExternal={onOpenExternal}
+        onResolveRedgifs={onResolveRedgifs}
+      />
     )
   }
 
@@ -410,7 +554,8 @@ export function ThreadPane({
   onVotePost,
   onSavePost,
   onVoteComment,
-  onSubmitComment
+  onSubmitComment,
+  onResolveRedgifs = (slug) => window.mrga?.resolveRedgifs(slug) ?? Promise.resolve({ ok: false })
 }: ThreadPaneProps) {
   const [commentText, setCommentText] = useState('')
   const [commentError, setCommentError] = useState<string | null>(null)
@@ -596,7 +741,12 @@ export function ThreadPane({
               </div>
             </header>
 
-            <PostMedia post={post} onOpenExternal={onOpenExternal} onOpenLightbox={setLightboxUrl} />
+            <PostMedia
+              post={post}
+              onOpenExternal={onOpenExternal}
+              onOpenLightbox={setLightboxUrl}
+              onResolveRedgifs={onResolveRedgifs}
+            />
 
             {post.selftext && (
               <div className="mrga-article-body">

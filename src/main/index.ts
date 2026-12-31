@@ -5,6 +5,7 @@ import type { AccountSnapshot } from '../core/reddit-dom'
 import type { CommentSort, FeedSort, RedditCustomFeed } from '../core/reddit-types'
 import type { MrgaSettings } from '../core/settings-store'
 import type { NavSection } from '../core/url-router'
+import { sanitizeUserAgent } from '../core/url-router'
 import { IPC, type ShellCommand } from '../shared/ipc'
 import { ViewManager } from './view-manager'
 
@@ -41,6 +42,7 @@ function registerIpcHandlers(vm: ViewManager): void {
   ipcMain.handle(IPC.SUBMIT_COMMENT, (_e, parentFullname: string, text: string) =>
     vm.submitComment(parentFullname, text)
   )
+  ipcMain.handle(IPC.RESOLVE_REDGIFS, (_e, slug: string) => vm.resolveRedgifs(slug))
 
   ipcMain.on(IPC.REDDIT_OPEN_THREAD, (_e, payload: { url: string; title: string }) => {
     vm.openThread(payload.url, payload.title)
@@ -141,6 +143,20 @@ function createWindow(): void {
       sandbox: true
     }
   })
+
+  const cleanUA = sanitizeUserAgent(mainWindow.webContents.session.getUserAgent())
+  mainWindow.webContents.session.webRequest.onBeforeSendHeaders(
+    { urls: ['https://*.redgifs.com/*'] },
+    (details, callback) => {
+      const requestHeaders = {
+        ...details.requestHeaders,
+        Referer: 'https://www.redgifs.com/',
+        Origin: 'https://www.redgifs.com',
+        'User-Agent': cleanUA
+      }
+      callback({ requestHeaders })
+    }
+  )
 
   viewManager = new ViewManager(mainWindow)
   registerIpcHandlers(viewManager)

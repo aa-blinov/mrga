@@ -5,8 +5,24 @@ export type RedditMedia =
   | { kind: 'none' }
   | { kind: 'image'; url: string; width?: number; height?: number }
   | { kind: 'gallery'; items: Array<{ url: string; caption?: string }> }
-  | { kind: 'video'; url: string; posterUrl?: string }
+  | {
+      kind: 'video'
+      url: string
+      posterUrl?: string
+      redgifsSlug?: string
+      fallbackUrl?: string
+      fallbackGifUrl?: string
+      hasAudio?: boolean
+    }
   | { kind: 'link'; url: string; domain: string }
+
+export interface RedgifsResolveResult {
+  ok: boolean
+  hdUrl?: string
+  sdUrl?: string
+  posterUrl?: string
+  hasAudio?: boolean
+}
 
 export interface RedditPost {
   id: string

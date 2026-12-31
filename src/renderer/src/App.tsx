@@ -671,6 +671,9 @@ export function App() {
                     }}
                     onVoteComment={handleVoteComment}
                     onSubmitComment={handleSubmitComment}
+                    onResolveRedgifs={(slug) =>
+                      window.mrga?.resolveRedgifs(slug) ?? Promise.resolve({ ok: false })
+                    }
                   />
                 </div>
               )}

@@ -204,4 +204,92 @@ describe('ThreadPane', () => {
     const { container } = render(<ThreadPane {...baseProps} density="cozy" />)
     expect(container.querySelector('.mrga-thread-pane')).toHaveClass('density-cozy')
   })
+
+  it('resolves RedGIFs video via API and cascades HD -> SD -> Reddit MP4 -> Reddit GIF on error', async () => {
+    const onResolveRedgifs = vi.fn(async () => ({
+      ok: true,
+      hdUrl: 'https://media.redgifs.com/Clip-hd.mp4',
+      sdUrl: 'https://media.redgifs.com/Clip-sd.mp4',
+      posterUrl: 'https://media.redgifs.com/Clip-poster.jpg',
+      hasAudio: true
+    }))
+    const redgifsPost: RedditPost = {
+      ...POST,
+      isSelf: false,
+      domain: 'v3.redgifs.com',
+      url: 'https://www.redgifs.com/watch/Clip',
+      media: {
+        kind: 'video',
+        url: 'https://v.redd.it/prev/DASH_720.mp4',
+        posterUrl: 'https://preview.redd.it/poster.jpg',
+        redgifsSlug: 'clip',
+        fallbackUrl: 'https://v.redd.it/prev/DASH_720.mp4',
+        fallbackGifUrl: 'https://preview.redd.it/clip.gif'
+      }
+    }
+
+    const { container } = render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: redgifsPost, comments: [], sort: 'confidence' }}
+        onResolveRedgifs={onResolveRedgifs}
+      />
+    )
+
+    expect(onResolveRedgifs).toHaveBeenCalledWith('clip')
+
+    const hdVideo = await vi.waitFor(() => {
+      const el = container.querySelector('video.mrga-media-video')
+      expect(el).not.toBeNull()
+      expect(el).toHaveAttribute('src', 'https://media.redgifs.com/Clip-hd.mp4')
+      return el!
+    })
+    expect(hdVideo).toHaveAttribute('controls')
+    expect(hdVideo).toHaveAttribute('loop')
+
+    // HD fails -> SD
+    fireEvent.error(hdVideo)
+    const sdVideo = container.querySelector('video.mrga-media-video')!
+    expect(sdVideo).toHaveAttribute('src', 'https://media.redgifs.com/Clip-sd.mp4')
+
+    // SD fails -> Reddit MP4 fallback
+    fireEvent.error(sdVideo)
+    const redditVideo = container.querySelector('video.mrga-media-video')!
+    expect(redditVideo).toHaveAttribute('src', 'https://v.redd.it/prev/DASH_720.mp4')
+    expect(screen.getByText(/RedGIFs unavailable/i)).toBeInTheDocument()
+
+    // Reddit MP4 fails -> Reddit GIF fallback
+    fireEvent.error(redditVideo)
+    const gifFallback = screen.getByRole('img', { name: redgifsPost.title })
+    expect(gifFallback).toHaveAttribute('src', 'https://preview.redd.it/clip.gif')
+    expect(gifFallback).toHaveAttribute('referrerpolicy', 'no-referrer')
+  })
+
+  it('falls back immediately to Reddit preview when RedGIFs API is unavailable', async () => {
+    const onResolveRedgifs = vi.fn(async () => ({ ok: false }))
+    const redgifsPost: RedditPost = {
+      ...POST,
+      isSelf: false,
+      domain: 'redgifs.com',
+      url: 'https://www.redgifs.com/watch/BlockedClip',
+      media: {
+        kind: 'video',
+        url: 'https://preview.redd.it/blocked.gif',
+        redgifsSlug: 'blockedclip',
+        fallbackGifUrl: 'https://preview.redd.it/blocked.gif'
+      }
+    }
+
+    render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: redgifsPost, comments: [], sort: 'confidence' }}
+        onResolveRedgifs={onResolveRedgifs}
+      />
+    )
+
+    const gifImg = await screen.findByRole('img', { name: redgifsPost.title })
+    expect(gifImg).toHaveAttribute('src', 'https://preview.redd.it/blocked.gif')
+    expect(screen.getByText(/RedGIFs unavailable/i)).toBeInTheDocument()
+  })
 })

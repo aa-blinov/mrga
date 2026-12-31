@@ -1362,6 +1362,12 @@ select {
   background: #000;
 }
 
+.mrga-media-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
 .mrga-gallery-bar,
 .mrga-link-card {
   display: flex;

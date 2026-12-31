@@ -39,7 +39,8 @@ const bridge: MrgaBridge = {
   vote: (fullname, dir) => ipcRenderer.invoke(IPC.VOTE, fullname, dir),
   save: (fullname, saved) => ipcRenderer.invoke(IPC.SAVE, fullname, saved),
   submitComment: (parentFullname, text) =>
-    ipcRenderer.invoke(IPC.SUBMIT_COMMENT, parentFullname, text)
+    ipcRenderer.invoke(IPC.SUBMIT_COMMENT, parentFullname, text),
+  resolveRedgifs: (slug) => ipcRenderer.invoke(IPC.RESOLVE_REDGIFS, slug)
 }
 
 contextBridge.exposeInMainWorld('mrga', bridge)

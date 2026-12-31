@@ -30,5 +30,8 @@
     "src/shared/**/*.ts",
     "tests/**/*.ts",
     "tests/**/*.tsx"
+  ],
+  "exclude": [
+    "tests/main/**/*.ts"
   ]
 }
