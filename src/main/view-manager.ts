@@ -1,0 +1,434 @@
+import { join } from 'path'
+import { BrowserWindow, WebContentsView, session, shell } from 'electron'
+import { computeLayoutBounds } from '../core/layout-bounds'
+import { shouldBlockRequest } from '../core/network-filter'
+import type { AccountSnapshot } from '../core/reddit-dom'
+import {
+  recordRecentSubreddit,
+  sanitizeSettings,
+  toggleFavorite,
+  type MrgaSettings
+} from '../core/settings-store'
+import {
+  buildSectionUrl,
+  buildSubredditUrl,
+  classifyUrl,
+  toModernRedditUrl,
+  toOldRedditUrl,
+  type FeedSort,
+  type NavSection
+} from '../core/url-router'
+import { IPC, type ActiveThreadState, type ShellCommand, type ShellStateSnapshot } from '../shared/ipc'
+import { loadPersistedSettings, savePersistedSettings } from './settings-persistence'
+
+export class ViewManager {
+  private readonly win: BrowserWindow
+  private readonly feedView: WebContentsView
+  private readonly threadView: WebContentsView
+  private readonly modernView: WebContentsView
+  private readonly partitionSession = session.fromPartition('persist:mrga')
+
+  private settings: MrgaSettings
+  private account: AccountSnapshot = {
+    loggedIn: false,
+    username: null,
+    unreadCount: 0,
+    subreddits: []
+  }
+  private accountLoading = true
+  private activeSection: NavSection | null = 'home'
+  private activeSubreddit: string | null = null
+  private feedSort: FeedSort = 'hot'
+  private feedUrl = 'https://old.reddit.com/'
+  private thread: ActiveThreadState = {
+    url: null,
+    title: '',
+    status: 'empty',
+    errorMessage: null
+  }
+  private focusMode = false
+  private modernOverlayUrl: string | null = null
+  private shellOverlayOpen = false
+  private isNarrow = false
+  private isDestroyed = false
+
+  constructor(win: BrowserWindow) {
+    this.win = win
+    this.settings = loadPersistedSettings()
+
+    const redditPreload = join(__dirname, '../preload/reddit-preload.js')
+    const basePrefs = {
+      session: this.partitionSession,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: redditPreload
+    }
+
+    this.feedView = new WebContentsView({
+      webPreferences: {
+        ...basePrefs,
+        additionalArguments: [
+          '--mrga-pane=feed',
+          `--mrga-theme=${this.settings.theme}`,
+          `--mrga-density=${this.settings.density}`,
+          `--mrga-font-scale=${this.settings.fontScale}`
+        ]
+      }
+    })
+
+    this.threadView = new WebContentsView({
+      webPreferences: {
+        ...basePrefs,
+        additionalArguments: [
+          '--mrga-pane=thread',
+          `--mrga-theme=${this.settings.theme}`,
+          `--mrga-density=${this.settings.density}`,
+          `--mrga-font-scale=${this.settings.fontScale}`
+        ]
+      }
+    })
+
+    this.modernView = new WebContentsView({
+      webPreferences: {
+        session: this.partitionSession,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true
+      }
+    })
+
+    this.feedView.setBackgroundColor(this.themeBg())
+    this.threadView.setBackgroundColor(this.themeBg())
+    this.modernView.setBackgroundColor(this.themeBg())
+
+    this.win.contentView.addChildView(this.feedView)
+    this.win.contentView.addChildView(this.threadView)
+    this.win.contentView.addChildView(this.modernView)
+
+    this.installNetworkFilter()
+    this.bindViewEvents()
+
+    this.win.on('resize', () => this.updateBounds())
+    this.updateBounds()
+  }
+
+  private themeBg(): string {
+    return this.settings.theme === 'light' ? '#f7f4ee' : '#131416'
+  }
+
+  private installNetworkFilter(): void {
+    this.partitionSession.webRequest.onBeforeRequest((details, callback) => {
+      if (shouldBlockRequest(details.url, this.settings.adBlockEnabled)) {
+        callback({ cancel: true })
+        return
+      }
+
+      if (details.resourceType === 'mainFrame') {
+        const modernId = this.modernView.webContents.id
+        if (details.webContentsId !== modernId) {
+          const rewritten = toOldRedditUrl(details.url)
+          if (rewritten) {
+            callback({ redirectURL: rewritten })
+            return
+          }
+        }
+      }
+
+      callback({ cancel: false })
+    })
+  }
+
+  private bindViewEvents(): void {
+    const wireExternalPopups = (view: WebContentsView) => {
+      view.webContents.setWindowOpenHandler(({ url }) => {
+        const kind = classifyUrl(url)
+        if (kind === 'external') {
+          shell.openExternal(url)
+          return { action: 'deny' }
+        }
+        if (kind === 'thread') {
+          this.openThread(toOldRedditUrl(url) ?? url, 'Reddit Thread')
+          return { action: 'deny' }
+        }
+        return { action: 'allow' }
+      })
+    }
+
+    wireExternalPopups(this.feedView)
+    wireExternalPopups(this.threadView)
+    wireExternalPopups(this.modernView)
+
+    this.feedView.webContents.on('did-fail-load', (_event, errorCode) => {
+      if (errorCode === -3) return
+      this.accountLoading = false
+      this.emitState()
+    })
+
+    this.feedView.webContents.on('did-finish-load', () => {
+      this.accountLoading = false
+      this.emitState()
+    })
+
+    this.threadView.webContents.on('did-start-loading', () => {
+      if (!this.thread.url) return
+      this.thread = { ...this.thread, status: 'loading', errorMessage: null }
+      this.updateBounds()
+      this.emitState()
+    })
+
+    this.threadView.webContents.on('dom-ready', () => {
+      if (!this.thread.url) return
+      const pageTitle = this.threadView.webContents.getTitle()
+      this.thread = {
+        ...this.thread,
+        title: pageTitle && pageTitle !== 'Reddit' ? pageTitle.replace(/ : r\/\w+$/, '') : this.thread.title,
+        status: 'ready',
+        errorMessage: null
+      }
+      this.updateBounds()
+      this.emitState()
+    })
+
+    this.threadView.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
+      if (errorCode === -3 || !this.thread.url) return
+      this.thread = {
+        ...this.thread,
+        status: 'error',
+        errorMessage: errorDescription || `Failed to load page (code ${errorCode}).`
+      }
+      this.updateBounds()
+      this.emitState()
+    })
+  }
+
+  public start(): void {
+    this.feedView.webContents.loadURL(this.feedUrl).catch(() => {
+      this.accountLoading = false
+      this.emitState()
+    })
+  }
+
+  public getState(): ShellStateSnapshot {
+    return {
+      settings: this.settings,
+      account: this.account,
+      accountLoading: this.accountLoading,
+      activeSection: this.activeSection,
+      activeSubreddit: this.activeSubreddit,
+      feedSort: this.feedSort,
+      feedUrl: this.feedUrl,
+      thread: this.thread,
+      focusMode: this.focusMode,
+      modernOverlayUrl: this.modernOverlayUrl,
+      shellOverlayOpen: this.shellOverlayOpen,
+      isNarrow: this.isNarrow,
+      platform: process.platform
+    }
+  }
+
+  public emitState(): void {
+    if (this.isDestroyed || this.win.isDestroyed()) return
+    this.win.webContents.send(IPC.STATE_UPDATED, this.getState())
+  }
+
+  public sendShellCommand(command: ShellCommand): void {
+    if (this.isDestroyed || this.win.isDestroyed()) return
+    this.win.webContents.send(IPC.SHELL_COMMAND, command)
+  }
+
+  public updateBounds(): void {
+    if (this.isDestroyed || this.win.isDestroyed()) return
+    const [windowWidth, windowHeight] = this.win.getContentSize()
+    const bounds = computeLayoutBounds({
+      windowWidth,
+      windowHeight,
+      sidebarCollapsed: this.settings.sidebarCollapsed,
+      splitRatio: this.settings.splitRatio,
+      hasActiveThread: Boolean(this.thread.url),
+      threadStatus: this.thread.status,
+      focusMode: this.focusMode,
+      modernOverlayUrl: this.modernOverlayUrl,
+      shellOverlayOpen: this.shellOverlayOpen
+    })
+
+    this.isNarrow = bounds.isNarrow
+
+    this.feedView.setVisible(bounds.feed.visible)
+    if (bounds.feed.visible) {
+      this.feedView.setBounds({
+        x: bounds.feed.x,
+        y: bounds.feed.y,
+        width: bounds.feed.width,
+        height: bounds.feed.height
+      })
+    }
+
+    this.threadView.setVisible(bounds.thread.visible)
+    if (bounds.thread.visible) {
+      this.threadView.setBounds({
+        x: bounds.thread.x,
+        y: bounds.thread.y,
+        width: bounds.thread.width,
+        height: bounds.thread.height
+      })
+    }
+
+    this.modernView.setVisible(bounds.modern.visible)
+    if (bounds.modern.visible) {
+      this.modernView.setBounds({
+        x: bounds.modern.x,
+        y: bounds.modern.y,
+        width: bounds.modern.width,
+        height: bounds.modern.height
+      })
+    }
+  }
+
+  public navigateSection(section: NavSection): void {
+    this.modernOverlayUrl = null
+    this.activeSection = section
+    this.activeSubreddit = null
+    this.feedUrl = buildSectionUrl(section, this.account.username)
+    this.feedView.webContents.loadURL(this.feedUrl).catch(() => undefined)
+    this.updateBounds()
+    this.emitState()
+  }
+
+  public navigateSubreddit(subreddit: string): void {
+    this.modernOverlayUrl = null
+    this.activeSection = null
+    const clean = subreddit.trim().replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '').toLowerCase()
+    this.activeSubreddit = clean || null
+    this.settings = recordRecentSubreddit(this.settings, clean)
+    savePersistedSettings(this.settings)
+    this.feedUrl = buildSubredditUrl(clean, this.feedSort === 'hot' ? undefined : this.feedSort)
+    this.feedView.webContents.loadURL(this.feedUrl).catch(() => undefined)
+    this.updateBounds()
+    this.emitState()
+  }
+
+  public navigateQuery(query: string): void {
+    this.modernOverlayUrl = null
+    this.activeSection = null
+    this.activeSubreddit = null
+    this.feedUrl = buildSubredditUrl(query)
+    this.feedView.webContents.loadURL(this.feedUrl).catch(() => undefined)
+    this.updateBounds()
+    this.emitState()
+  }
+
+  public setSort(sort: FeedSort): void {
+    this.feedSort = sort
+    if (this.activeSubreddit) {
+      this.feedUrl = buildSubredditUrl(this.activeSubreddit, sort)
+      this.feedView.webContents.loadURL(this.feedUrl).catch(() => undefined)
+    }
+    this.emitState()
+  }
+
+  public openThread(url: string, title: string): void {
+    this.modernOverlayUrl = null
+    const targetUrl = toOldRedditUrl(url) ?? url
+    this.thread = {
+      url: targetUrl,
+      title: title || 'Reddit Thread',
+      status: 'loading',
+      errorMessage: null
+    }
+    this.updateBounds()
+    this.emitState()
+    this.threadView.webContents.loadURL(targetUrl).catch(() => undefined)
+  }
+
+  public closeThread(): void {
+    this.focusMode = false
+    this.thread = { url: null, title: '', status: 'empty', errorMessage: null }
+    this.updateBounds()
+    this.emitState()
+  }
+
+  public retryThread(): void {
+    if (!this.thread.url) return
+    this.openThread(this.thread.url, this.thread.title)
+  }
+
+  public openExternal(url: string): void {
+    shell.openExternal(url).catch(() => undefined)
+  }
+
+  public openModern(url?: string): void {
+    const raw = url || this.thread.url || this.feedUrl
+    const modernUrl = toModernRedditUrl(raw)
+    this.modernOverlayUrl = modernUrl
+    this.updateBounds()
+    this.emitState()
+    this.modernView.webContents.loadURL(modernUrl).catch(() => undefined)
+  }
+
+  public closeModern(): void {
+    this.modernOverlayUrl = null
+    this.updateBounds()
+    this.emitState()
+  }
+
+  public openSignIn(): void {
+    this.modernOverlayUrl = 'https://www.reddit.com/login/'
+    this.updateBounds()
+    this.emitState()
+    this.modernView.webContents.loadURL(this.modernOverlayUrl).catch(() => undefined)
+  }
+
+  public refreshFeed(): void {
+    if (this.modernOverlayUrl) {
+      this.modernView.webContents.reload()
+      return
+    }
+    this.feedView.webContents.reload()
+  }
+
+  public updateSettings(partial: Partial<MrgaSettings>): void {
+    this.settings = sanitizeSettings({ ...this.settings, ...partial })
+    savePersistedSettings(this.settings)
+
+    const bg = this.themeBg()
+    this.win.setBackgroundColor(bg)
+    this.feedView.setBackgroundColor(bg)
+    this.threadView.setBackgroundColor(bg)
+    this.modernView.setBackgroundColor(bg)
+
+    this.feedView.webContents.send(IPC.APPLY_SETTINGS, this.settings)
+    this.threadView.webContents.send(IPC.APPLY_SETTINGS, this.settings)
+
+    this.updateBounds()
+    this.emitState()
+  }
+
+  public toggleFavorite(subreddit: string): void {
+    this.settings = toggleFavorite(this.settings, subreddit)
+    savePersistedSettings(this.settings)
+    this.emitState()
+  }
+
+  public toggleFocusMode(): void {
+    if (!this.thread.url) return
+    this.focusMode = !this.focusMode
+    this.updateBounds()
+    this.emitState()
+  }
+
+  public setOverlayOpen(open: boolean): void {
+    this.shellOverlayOpen = open
+    this.updateBounds()
+  }
+
+  public handleAccountSnapshot(snapshot: AccountSnapshot): void {
+    this.account = snapshot
+    this.accountLoading = false
+    this.emitState()
+  }
+
+  public dispose(): void {
+    this.isDestroyed = true
+  }
+}

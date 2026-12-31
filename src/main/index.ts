@@ -1,0 +1,176 @@
+import { writeFileSync } from 'fs'
+import { join } from 'path'
+import { app, BrowserWindow, ipcMain, Menu, type MenuItemConstructorOptions } from 'electron'
+import type { AccountSnapshot } from '../core/reddit-dom'
+import type { MrgaSettings } from '../core/settings-store'
+import type { FeedSort, NavSection } from '../core/url-router'
+import { IPC, type ShellCommand } from '../shared/ipc'
+import { ViewManager } from './view-manager'
+
+let mainWindow: BrowserWindow | null = null
+let viewManager: ViewManager | null = null
+
+function registerIpcHandlers(vm: ViewManager): void {
+  ipcMain.handle(IPC.GET_STATE, () => vm.getState())
+  ipcMain.handle(IPC.NAVIGATE_SECTION, (_e, section: NavSection) => vm.navigateSection(section))
+  ipcMain.handle(IPC.NAVIGATE_SUBREDDIT, (_e, sub: string) => vm.navigateSubreddit(sub))
+  ipcMain.handle(IPC.NAVIGATE_QUERY, (_e, query: string) => vm.navigateQuery(query))
+  ipcMain.handle(IPC.SET_SORT, (_e, sort: FeedSort) => vm.setSort(sort))
+  ipcMain.handle(IPC.OPEN_THREAD, (_e, url: string, title: string) => vm.openThread(url, title))
+  ipcMain.handle(IPC.CLOSE_THREAD, () => vm.closeThread())
+  ipcMain.handle(IPC.RETRY_THREAD, () => vm.retryThread())
+  ipcMain.handle(IPC.OPEN_EXTERNAL, (_e, url: string) => vm.openExternal(url))
+  ipcMain.handle(IPC.OPEN_MODERN, (_e, url?: string) => vm.openModern(url))
+  ipcMain.handle(IPC.CLOSE_MODERN, () => vm.closeModern())
+  ipcMain.handle(IPC.OPEN_SIGN_IN, () => vm.openSignIn())
+  ipcMain.handle(IPC.UPDATE_SETTINGS, (_e, partial: Partial<MrgaSettings>) => vm.updateSettings(partial))
+  ipcMain.handle(IPC.TOGGLE_FAVORITE, (_e, sub: string) => vm.toggleFavorite(sub))
+  ipcMain.handle(IPC.TOGGLE_FOCUS_MODE, () => vm.toggleFocusMode())
+  ipcMain.handle(IPC.SET_OVERLAY_OPEN, (_e, open: boolean) => vm.setOverlayOpen(open))
+  ipcMain.handle(IPC.REFRESH_FEED, () => vm.refreshFeed())
+
+  ipcMain.on(IPC.REDDIT_OPEN_THREAD, (_e, payload: { url: string; title: string }) => {
+    vm.openThread(payload.url, payload.title)
+  })
+  ipcMain.on(IPC.REDDIT_OPEN_EXTERNAL, (_e, url: string) => {
+    vm.openExternal(url)
+  })
+  ipcMain.on(IPC.REDDIT_ACCOUNT_SNAPSHOT, (_e, snapshot: AccountSnapshot) => {
+    vm.handleAccountSnapshot(snapshot)
+  })
+  ipcMain.on(IPC.REDDIT_SHORTCUT, (_e, command: ShellCommand) => {
+    vm.sendShellCommand(command)
+  })
+}
+
+function buildAppMenu(vm: ViewManager): void {
+  const isMac = process.platform === 'darwin'
+  const template: MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: 'about' as const },
+              { type: 'separator' as const },
+              { role: 'hide' as const },
+              { role: 'hideOthers' as const },
+              { role: 'unhide' as const },
+              { type: 'separator' as const },
+              { role: 'quit' as const }
+            ]
+          }
+        ]
+      : []),
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' }
+      ]
+    },
+    {
+      label: 'View',
+      submenu: [
+        {
+          label: 'Quick Switcher',
+          accelerator: 'CmdOrCtrl+K',
+          click: () => vm.sendShellCommand('quick-switcher')
+        },
+        {
+          label: 'Toggle Sidebar',
+          accelerator: 'CmdOrCtrl+B',
+          click: () => vm.sendShellCommand('toggle-sidebar')
+        },
+        {
+          label: 'Expand Reading Pane',
+          accelerator: 'CmdOrCtrl+\\',
+          click: () => vm.sendShellCommand('toggle-focus')
+        },
+        { type: 'separator' },
+        {
+          label: 'Refresh Feed',
+          accelerator: 'CmdOrCtrl+R',
+          click: () => vm.refreshFeed()
+        },
+        { role: 'toggleDevTools' },
+        { role: 'togglefullscreen' }
+      ]
+    },
+    {
+      label: 'Window',
+      submenu: [{ role: 'minimize' }, { role: 'close' }]
+    }
+  ]
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1380,
+    height: 880,
+    minWidth: 720,
+    minHeight: 540,
+    title: 'MRGA',
+    backgroundColor: '#131416',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: process.platform === 'darwin' ? { x: 14, y: 14 } : undefined,
+    webPreferences: {
+      preload: join(__dirname, '../preload/shell-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+
+  viewManager = new ViewManager(mainWindow)
+  registerIpcHandlers(viewManager)
+  buildAppMenu(viewManager)
+
+  if (process.env.ELECTRON_RENDERER_URL) {
+    mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
+  } else {
+    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+
+  mainWindow.webContents.once('did-finish-load', () => {
+    viewManager?.start()
+
+    const smokePath = process.env.MRGA_SMOKE_SCREENSHOT
+    if (smokePath && mainWindow) {
+      setTimeout(async () => {
+        try {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            const img = await mainWindow.capturePage()
+            writeFileSync(smokePath, img.toPNG())
+          }
+        } finally {
+          app.quit()
+        }
+      }, 3500)
+    }
+  })
+
+  mainWindow.on('closed', () => {
+    viewManager?.dispose()
+    viewManager = null
+    mainWindow = null
+  })
+}
+
+app.whenReady().then(() => {
+  createWindow()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
