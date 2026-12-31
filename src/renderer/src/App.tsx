@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  computeLayoutBounds,
   DEFAULT_SPLITTER_WIDTH,
   MAX_SPLIT_RATIO,
-  MIN_SPLIT_RATIO
+  MIN_SPLIT_RATIO,
+  NARROW_BREAKPOINT
 } from '@core/layout-bounds'
+import type {
+  CommentSort,
+  FeedSort,
+  RedditComment,
+  RedditInboxItem,
+  RedditPost,
+  ThreadResult
+} from '@core/reddit-types'
 import { DEFAULT_SETTINGS, type MrgaSettings } from '@core/settings-store'
 import type { NavSection } from '@core/url-router'
 import type { ShellStateSnapshot } from '@shared/ipc'
 import { AuthGate } from './components/AuthGate'
-import { DetailPane } from './components/DetailPane'
+import { FeedPane } from './components/FeedPane'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { SettingsDrawer } from './components/SettingsDrawer'
 import { ShortcutsModal } from './components/ShortcutsModal'
 import { Sidebar } from './components/Sidebar'
+import { ThreadPane } from './components/ThreadPane'
 import { TopBar } from './components/TopBar'
 
 const INITIAL_STATE: ShellStateSnapshot = {
@@ -22,7 +31,8 @@ const INITIAL_STATE: ShellStateSnapshot = {
   accountLoading: true,
   activeSection: 'home',
   activeSubreddit: null,
-  feedSort: 'hot',
+  activeQuery: null,
+  feedSort: 'best',
   feedUrl: 'https://old.reddit.com/best/',
   thread: { url: null, title: '', status: 'empty', errorMessage: null },
   focusMode: false,
@@ -36,15 +46,142 @@ const INITIAL_STATE: ShellStateSnapshot = {
 
 type ActiveModal = 'none' | 'switcher' | 'settings' | 'shortcuts'
 
+function updateCommentInTree(
+  comments: RedditComment[],
+  id: string,
+  updater: (c: RedditComment) => RedditComment
+): RedditComment[] {
+  return comments.map((c) => {
+    if (c.id === id) return updater(c)
+    if (c.replies.length > 0) return { ...c, replies: updateCommentInTree(c.replies, id, updater) }
+    return c
+  })
+}
+
 export function App() {
   const [state, setState] = useState<ShellStateSnapshot>(INITIAL_STATE)
   const [modal, setModal] = useState<ActiveModal>('none')
-  const [windowSize, setWindowSize] = useState(() => ({
-    width: window.innerWidth,
-    height: window.innerHeight
-  }))
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth)
   const [dragging, setDragging] = useState(false)
-  const workspaceRef = useRef<HTMLDivElement>(null)
+
+  // Structured Feed state
+  const [feedTitle, setFeedTitle] = useState('Home')
+  const [posts, setPosts] = useState<RedditPost[]>([])
+  const [inboxItems, setInboxItems] = useState<RedditInboxItem[]>([])
+  const [after, setAfter] = useState<string | null>(null)
+  const [feedLoading, setFeedLoading] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [feedError, setFeedError] = useState<string | null>(null)
+  const [selectedPostId, setSelectedPostId] = useState<string | null>(null)
+  const [feedNonce, setFeedNonce] = useState(0)
+
+  // Structured Thread state
+  const [activePermalink, setActivePermalink] = useState<string | null>(null)
+  const [activeThread, setActiveThread] = useState<ThreadResult | null>(null)
+  const [threadStatus, setThreadStatus] = useState<'empty' | 'loading' | 'ready' | 'error'>('empty')
+  const [threadError, setThreadError] = useState<string | null>(null)
+  const [commentSort, setCommentSort] = useState<CommentSort>('confidence')
+
+  const mainRef = useRef<HTMLElement>(null)
+  const stateRef = useRef(state)
+  stateRef.current = state
+  const modalRef = useRef(modal)
+  modalRef.current = modal
+  const postsRef = useRef(posts)
+  postsRef.current = posts
+  const selectedIdRef = useRef(selectedPostId)
+  selectedIdRef.current = selectedPostId
+  const activePermalinkRef = useRef(activePermalink)
+  activePermalinkRef.current = activePermalink
+  const feedReqIdRef = useRef(0)
+  const threadReqIdRef = useRef(0)
+
+  const updateSettings = useCallback((partial: Partial<MrgaSettings>) => {
+    setState((prev) => ({ ...prev, settings: { ...prev.settings, ...partial } }))
+    window.mrga?.updateSettings(partial)
+  }, [])
+
+  const loadFeed = useCallback(async (opts?: { after?: string | null }) => {
+    const bridge = window.mrga
+    if (!bridge) return
+    const reqId = ++feedReqIdRef.current
+    const isAppend = Boolean(opts?.after)
+    if (isAppend) setLoadingMore(true)
+    else {
+      setFeedLoading(true)
+      setFeedError(null)
+    }
+
+    try {
+      const res = await bridge.fetchFeed(opts)
+      if (reqId !== feedReqIdRef.current) return
+      if (res.authRequired) {
+        setFeedLoading(false)
+        setLoadingMore(false)
+        return
+      }
+      setFeedTitle(res.sourceTitle)
+      setAfter(res.after)
+      if (res.inboxItems) {
+        setInboxItems(isAppend ? (prev) => [...prev, ...res.inboxItems!] : res.inboxItems)
+        setPosts([])
+      } else {
+        setInboxItems([])
+        setPosts((prev) => {
+          if (!isAppend) return res.items
+          const seen = new Set(prev.map((p) => p.id))
+          return [...prev, ...res.items.filter((p) => !seen.has(p.id))]
+        })
+      }
+      setFeedError(null)
+    } catch (err) {
+      if (reqId !== feedReqIdRef.current) return
+      setFeedError(err instanceof Error ? err.message : 'Failed to load feed.')
+    } finally {
+      if (reqId === feedReqIdRef.current) {
+        setFeedLoading(false)
+        setLoadingMore(false)
+      }
+    }
+  }, [])
+
+  const loadThread = useCallback(async (permalink: string, sort: CommentSort) => {
+    const bridge = window.mrga
+    if (!bridge) return
+    const reqId = ++threadReqIdRef.current
+    setActivePermalink(permalink)
+    setThreadStatus('loading')
+    setThreadError(null)
+
+    try {
+      const res = await bridge.fetchThread(permalink, sort)
+      if (reqId !== threadReqIdRef.current) return
+      setActiveThread(res)
+      setThreadStatus('ready')
+    } catch (err) {
+      if (reqId !== threadReqIdRef.current) return
+      setThreadError(err instanceof Error ? err.message : 'Failed to load thread.')
+      setThreadStatus('error')
+    }
+  }, [])
+
+  const openPost = useCallback(
+    (post: RedditPost) => {
+      setSelectedPostId(post.id)
+      window.mrga?.openThread(post.permalink, post.title)
+      void loadThread(post.permalink, commentSort)
+    },
+    [commentSort, loadThread]
+  )
+
+  const closeThread = useCallback(() => {
+    threadReqIdRef.current += 1
+    setActivePermalink(null)
+    setActiveThread(null)
+    setThreadStatus('empty')
+    setThreadError(null)
+    window.mrga?.closeThread()
+  }, [])
 
   useEffect(() => {
     const bridge = window.mrga
@@ -69,7 +206,7 @@ export function App() {
       } else if (cmd === 'escape') {
         if (modalRef.current !== 'none') setModal('none')
         else if (stateRef.current.modernOverlayUrl) bridge.closeModern()
-        else if (stateRef.current.thread.url) bridge.closeThread()
+        else if (activePermalinkRef.current) closeThread()
       }
     })
     return () => {
@@ -77,16 +214,15 @@ export function App() {
       offState()
       offCmd()
     }
-  }, [])
-
-  const stateRef = useRef(state)
-  stateRef.current = state
-  const modalRef = useRef(modal)
-  modalRef.current = modal
+  }, [closeThread])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', state.settings.theme)
   }, [state.settings.theme])
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--font-scale', String(state.settings.fontScale))
+  }, [state.settings.fontScale])
 
   useEffect(() => {
     const bridge = window.mrga
@@ -102,15 +238,110 @@ export function App() {
   }, [modal])
 
   useEffect(() => {
-    const onResize = () => setWindowSize({ width: window.innerWidth, height: window.innerHeight })
+    const onResize = () => setWindowWidth(window.innerWidth)
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  const updateSettings = useCallback((partial: Partial<MrgaSettings>) => {
-    setState((prev) => ({ ...prev, settings: { ...prev.settings, ...partial } }))
-    window.mrga?.updateSettings(partial)
+  // Trigger structured feed fetch whenever target source, sort, or auth readiness changes
+  useEffect(() => {
+    if (!window.mrga) return
+    if (state.authRequired || state.accountLoading || !state.account.loggedIn) return
+    if (state.modernOverlayUrl) return
+    void loadFeed()
+  }, [
+    state.authRequired,
+    state.accountLoading,
+    state.account.loggedIn,
+    state.activeSection,
+    state.activeSubreddit,
+    state.activeQuery,
+    state.feedSort,
+    state.modernOverlayUrl,
+    feedNonce,
+    loadFeed
+  ])
+
+  const handleVotePost = useCallback(async (post: RedditPost, dir: 1 | 0 | -1) => {
+    const prevLikes = post.likes
+    const prevVal = prevLikes === true ? 1 : prevLikes === false ? -1 : 0
+    const delta = dir - prevVal
+    const nextLikes = dir === 1 ? true : dir === -1 ? false : null
+
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === post.id ? { ...p, likes: nextLikes, score: p.score + delta } : p
+      )
+    )
+    setActiveThread((prev) =>
+      prev && prev.post.id === post.id
+        ? { ...prev, post: { ...prev.post, likes: nextLikes, score: prev.post.score + delta } }
+        : prev
+    )
+
+    const res = await window.mrga?.vote(post.fullname, dir)
+    if (res && !res.ok) {
+      setPosts((prev) =>
+        prev.map((p) => (p.id === post.id ? { ...p, likes: prevLikes, score: post.score } : p))
+      )
+      setActiveThread((prev) =>
+        prev && prev.post.id === post.id
+          ? { ...prev, post: { ...prev.post, likes: prevLikes, score: post.score } }
+          : prev
+      )
+    }
   }, [])
+
+  const handleSavePost = useCallback(async (post: RedditPost, saved: boolean) => {
+    const prevSaved = post.saved
+    setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, saved } : p)))
+    setActiveThread((prev) =>
+      prev && prev.post.id === post.id ? { ...prev, post: { ...prev.post, saved } } : prev
+    )
+    const res = await window.mrga?.save(post.fullname, saved)
+    if (res && !res.ok) {
+      setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, saved: prevSaved } : p)))
+      setActiveThread((prev) =>
+        prev && prev.post.id === post.id
+          ? { ...prev, post: { ...prev.post, saved: prevSaved } }
+          : prev
+      )
+    }
+  }, [])
+
+  const handleVoteComment = useCallback(async (comment: RedditComment, dir: 1 | 0 | -1) => {
+    const prevLikes = comment.likes
+    const prevVal = prevLikes === true ? 1 : prevLikes === false ? -1 : 0
+    const delta = dir - prevVal
+    const nextLikes = dir === 1 ? true : dir === -1 ? false : null
+
+    setActiveThread((prev) =>
+      prev
+        ? {
+            ...prev,
+            comments: updateCommentInTree(prev.comments, comment.id, (c) => ({
+              ...c,
+              likes: nextLikes,
+              score: c.score + delta
+            }))
+          }
+        : prev
+    )
+    await window.mrga?.vote(comment.fullname, dir)
+  }, [])
+
+  const handleSubmitComment = useCallback(
+    async (parentFullname: string, text: string) => {
+      const bridge = window.mrga
+      if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+      const res = await bridge.submitComment(parentFullname, text)
+      if (res.ok && activePermalinkRef.current) {
+        void loadThread(activePermalinkRef.current, commentSort)
+      }
+      return res
+    },
+    [commentSort, loadThread]
+  )
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -137,38 +368,73 @@ export function App() {
         window.mrga?.toggleFocusMode()
         return
       }
-      if (!editable && !event.metaKey && !event.ctrlKey && event.key === '?') {
+      if (editable || event.metaKey || event.ctrlKey || event.altKey) return
+
+      if (event.key === '/') {
+        event.preventDefault()
+        setModal('switcher')
+        return
+      }
+      if (event.key === '?') {
         event.preventDefault()
         setModal((m) => (m === 'shortcuts' ? 'none' : 'shortcuts'))
+        return
+      }
+      if (event.key === 'Escape') {
+        if (modalRef.current !== 'none') setModal('none')
+        else if (stateRef.current.modernOverlayUrl) window.mrga?.closeModern()
+        else if (activePermalinkRef.current) closeThread()
+        return
+      }
+
+      if (modalRef.current !== 'none' || stateRef.current.authRequired || stateRef.current.modernOverlayUrl) {
+        return
+      }
+
+      const list = postsRef.current
+      if (list.length === 0) return
+
+      if (event.key === 'j' || event.key === 'k') {
+        event.preventDefault()
+        const idx = list.findIndex((p) => p.id === selectedIdRef.current)
+        const nextIdx =
+          event.key === 'j'
+            ? Math.min(list.length - 1, idx < 0 ? 0 : idx + 1)
+            : Math.max(0, idx < 0 ? list.length - 1 : idx - 1)
+        const nextPost = list[nextIdx]
+        setSelectedPostId(nextPost.id)
+        document
+          .querySelector(`[data-post-id="${nextPost.id}"]`)
+          ?.scrollIntoView?.({ block: 'nearest' })
+        return
+      }
+
+      const currentPost = list.find((p) => p.id === selectedIdRef.current)
+      if (!currentPost) return
+
+      if (event.key === 'Enter' || event.key === 'o') {
+        event.preventDefault()
+        openPost(currentPost)
+      } else if (event.key === 'u') {
+        void handleVotePost(currentPost, currentPost.likes === true ? 0 : 1)
+      } else if (event.key === 'd') {
+        void handleVotePost(currentPost, currentPost.likes === false ? 0 : -1)
+      } else if (event.key === 's') {
+        void handleSavePost(currentPost, !currentPost.saved)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [updateSettings])
-
-  const layout = useMemo(
-    () =>
-      computeLayoutBounds({
-        windowWidth: windowSize.width,
-        windowHeight: windowSize.height,
-        sidebarCollapsed: state.settings.sidebarCollapsed,
-        splitRatio: state.settings.splitRatio,
-        hasActiveThread: Boolean(state.thread.url),
-        threadStatus: state.thread.status,
-        focusMode: state.focusMode,
-        modernOverlayUrl: state.modernOverlayUrl,
-        shellOverlayOpen: modal !== 'none',
-        authRequired: state.authRequired
-      }),
-    [windowSize, state, modal]
-  )
+  }, [closeThread, handleSavePost, handleVotePost, openPost, updateSettings])
 
   useEffect(() => {
     if (!dragging) return
     const onMove = (event: PointerEvent) => {
-      const contentWidth = windowSize.width - layout.sidebarActualWidth - DEFAULT_SPLITTER_WIDTH
-      if (contentWidth <= 0) return
-      const ratio = (event.clientX - layout.sidebarActualWidth) / contentWidth
+      const rect = mainRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const usable = rect.width - DEFAULT_SPLITTER_WIDTH
+      if (usable <= 0) return
+      const ratio = (event.clientX - rect.left) / usable
       const clamped = Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, Number(ratio.toFixed(3))))
       updateSettings({ splitRatio: clamped })
     }
@@ -179,13 +445,14 @@ export function App() {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
     }
-  }, [dragging, windowSize.width, layout.sidebarActualWidth, updateSettings])
+  }, [dragging, updateSettings])
 
   const handleSelectSection = (section: NavSection) => {
     setState((prev) => ({
       ...prev,
       activeSection: section,
       activeSubreddit: null,
+      activeQuery: null,
       modernOverlayUrl: null
     }))
     window.mrga?.navigateSection(section)
@@ -196,7 +463,8 @@ export function App() {
     setState((prev) => ({
       ...prev,
       activeSection: null,
-      activeSubreddit: subreddit,
+      activeSubreddit: subreddit.toLowerCase(),
+      activeQuery: null,
       modernOverlayUrl: null
     }))
     window.mrga?.navigateSubreddit(subreddit)
@@ -204,11 +472,37 @@ export function App() {
 
   const handleSearch = (query: string) => {
     setModal('none')
+    setState((prev) => ({
+      ...prev,
+      activeSection: null,
+      activeSubreddit: null,
+      activeQuery: query,
+      modernOverlayUrl: null
+    }))
     window.mrga?.navigateQuery(query)
   }
 
-  const detailLocalLeft = Math.max(0, layout.detailHeaderRect.x - layout.sidebarActualWidth)
-  const splitterLocalLeft = Math.max(0, layout.splitterX - layout.sidebarActualWidth)
+  const isNarrow = windowWidth < NARROW_BREAKPOINT
+  const isInbox = state.activeSection === 'inbox' && !state.activeSubreddit && !state.activeQuery
+  const showSortBar =
+    !isInbox &&
+    !state.activeQuery &&
+    state.activeSection !== 'saved' &&
+    state.activeSection !== 'upvoted' &&
+    state.activeSection !== 'history'
+
+  const feedPercent = useMemo(() => {
+    const clamped = Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, state.settings.splitRatio))
+    return `${(clamped * 100).toFixed(2)}%`
+  }, [state.settings.splitRatio])
+
+  const showNativeSplit = !state.authRequired && !state.modernOverlayUrl
+  const showFeedPane =
+    showNativeSplit &&
+    !(isNarrow && activePermalink) &&
+    !(state.focusMode && activePermalink)
+  const showThreadPane = showNativeSplit && (!isNarrow || Boolean(activePermalink))
+  const showSplitter = showFeedPane && showThreadPane && !isNarrow
 
   return (
     <div className={`mrga-app platform-${state.platform}`} data-theme={state.settings.theme}>
@@ -225,14 +519,17 @@ export function App() {
         }
         onToggleModern={() => {
           if (state.modernOverlayUrl) window.mrga?.closeModern()
-          else window.mrga?.openModern(state.thread.url ?? state.feedUrl)
+          else window.mrga?.openModern(activePermalink ? `https://old.reddit.com${activePermalink}` : state.feedUrl)
         }}
-        onRefreshFeed={() => window.mrga?.refreshFeed()}
+        onRefreshFeed={() => {
+          if (state.authRequired || state.modernOverlayUrl) window.mrga?.refreshFeed()
+          else setFeedNonce((n) => n + 1)
+        }}
         onOpenShortcuts={() => setModal('shortcuts')}
         onOpenSettings={() => setModal('settings')}
       />
 
-      <div className="mrga-workspace" ref={workspaceRef}>
+      <div className="mrga-workspace">
         <Sidebar
           collapsed={state.settings.sidebarCollapsed}
           activeSection={state.activeSection}
@@ -246,7 +543,7 @@ export function App() {
           onSignIn={() => window.mrga?.openSignIn()}
         />
 
-        <main className="mrga-main" aria-label="Reddit workspace">
+        <main className="mrga-main" ref={mainRef} aria-label="Reddit workspace">
           {state.authRequired && !state.modernOverlayUrl && (
             <AuthGate
               signingIn={state.signingIn}
@@ -255,56 +552,107 @@ export function App() {
             />
           )}
 
-          {layout.feed.visible && (
-            <div className="mrga-feed-backdrop" style={{ width: layout.feed.width }}>
-              Loading feed from old.reddit.com...
+          {showNativeSplit && (
+            <div className="mrga-split-layout">
+              {showFeedPane && (
+                <div
+                  className="mrga-split-feed"
+                  style={showSplitter ? { flex: `0 0 ${feedPercent}` } : { flex: '1 1 auto' }}
+                >
+                  <FeedPane
+                    sourceTitle={feedTitle}
+                    items={posts}
+                    inboxItems={inboxItems}
+                    isInbox={isInbox}
+                    sort={state.feedSort}
+                    showSortBar={showSortBar}
+                    density={state.settings.density}
+                    loading={state.accountLoading || feedLoading}
+                    loadingMore={loadingMore}
+                    error={feedError}
+                    activePostId={activeThread?.post.id ?? null}
+                    selectedPostId={selectedPostId}
+                    hasMore={Boolean(after)}
+                    onChangeSort={(sort: FeedSort) => {
+                      setState((prev) => ({ ...prev, feedSort: sort }))
+                      window.mrga?.setSort(sort)
+                    }}
+                    onSelectPost={openPost}
+                    onSelectSubreddit={handleSelectSubreddit}
+                    onVote={handleVotePost}
+                    onLoadMore={() => void loadFeed({ after })}
+                    onRetry={() => setFeedNonce((n) => n + 1)}
+                    onOpenInboxContext={(item) => {
+                      if (!item.contextUrl) return
+                      window.mrga?.openThread(item.contextUrl, item.subject)
+                      void loadThread(item.contextUrl, commentSort)
+                    }}
+                  />
+                </div>
+              )}
+
+              {showSplitter && (
+                <div
+                  role="separator"
+                  tabIndex={0}
+                  aria-orientation="vertical"
+                  aria-label="Resize feed and thread panes"
+                  aria-valuemin={Math.round(MIN_SPLIT_RATIO * 100)}
+                  aria-valuemax={Math.round(MAX_SPLIT_RATIO * 100)}
+                  aria-valuenow={Math.round(state.settings.splitRatio * 100)}
+                  className={`mrga-splitter-inline${dragging ? ' is-dragging' : ''}`}
+                  onPointerDown={() => setDragging(true)}
+                  onDoubleClick={() => updateSettings({ splitRatio: DEFAULT_SETTINGS.splitRatio })}
+                  onKeyDown={(event) => {
+                    if (event.key === 'ArrowLeft') {
+                      event.preventDefault()
+                      updateSettings({
+                        splitRatio: Math.max(MIN_SPLIT_RATIO, state.settings.splitRatio - 0.02)
+                      })
+                    } else if (event.key === 'ArrowRight') {
+                      event.preventDefault()
+                      updateSettings({
+                        splitRatio: Math.min(MAX_SPLIT_RATIO, state.settings.splitRatio + 0.02)
+                      })
+                    } else if (event.key === 'Home') {
+                      event.preventDefault()
+                      updateSettings({ splitRatio: DEFAULT_SETTINGS.splitRatio })
+                    }
+                  }}
+                />
+              )}
+
+              {showThreadPane && (
+                <div className="mrga-split-thread">
+                  <ThreadPane
+                    thread={activeThread}
+                    status={threadStatus}
+                    error={threadError}
+                    isNarrow={isNarrow}
+                    focusMode={state.focusMode}
+                    onToggleFocusMode={() => window.mrga?.toggleFocusMode()}
+                    onOpenExternal={(url) => window.mrga?.openExternal(url)}
+                    onOpenModern={(url) => window.mrga?.openModern(url)}
+                    onCloseThread={closeThread}
+                    onRetry={() => {
+                      if (activePermalink) void loadThread(activePermalink, commentSort)
+                    }}
+                    onChangeCommentSort={(sort) => {
+                      setCommentSort(sort)
+                      if (activePermalink) void loadThread(activePermalink, sort)
+                    }}
+                    onVotePost={(dir) => {
+                      if (activeThread) void handleVotePost(activeThread.post, dir)
+                    }}
+                    onSavePost={(saved) => {
+                      if (activeThread) void handleSavePost(activeThread.post, saved)
+                    }}
+                    onVoteComment={handleVoteComment}
+                    onSubmitComment={handleSubmitComment}
+                  />
+                </div>
+              )}
             </div>
-          )}
-
-          {layout.splitterVisible && (
-            <div
-              role="separator"
-              tabIndex={0}
-              aria-orientation="vertical"
-              aria-label="Resize feed and thread panes"
-              aria-valuemin={Math.round(MIN_SPLIT_RATIO * 100)}
-              aria-valuemax={Math.round(MAX_SPLIT_RATIO * 100)}
-              aria-valuenow={Math.round(state.settings.splitRatio * 100)}
-              className={`mrga-splitter${dragging ? ' is-dragging' : ''}`}
-              style={{ left: splitterLocalLeft }}
-              onPointerDown={() => setDragging(true)}
-              onDoubleClick={() => updateSettings({ splitRatio: DEFAULT_SETTINGS.splitRatio })}
-              onKeyDown={(event) => {
-                if (event.key === 'ArrowLeft') {
-                  event.preventDefault()
-                  updateSettings({
-                    splitRatio: Math.max(MIN_SPLIT_RATIO, state.settings.splitRatio - 0.02)
-                  })
-                } else if (event.key === 'ArrowRight') {
-                  event.preventDefault()
-                  updateSettings({
-                    splitRatio: Math.min(MAX_SPLIT_RATIO, state.settings.splitRatio + 0.02)
-                  })
-                } else if (event.key === 'Home') {
-                  event.preventDefault()
-                  updateSettings({ splitRatio: DEFAULT_SETTINGS.splitRatio })
-                }
-              }}
-            />
-          )}
-
-          {layout.detailHeaderRect.visible && (
-            <DetailPane
-              style={{ left: detailLocalLeft, width: layout.detailHeaderRect.width }}
-              thread={state.thread}
-              isNarrow={layout.isNarrow}
-              focusMode={state.focusMode}
-              onToggleFocusMode={() => window.mrga?.toggleFocusMode()}
-              onOpenExternal={(url) => window.mrga?.openExternal(url)}
-              onOpenModern={(url) => window.mrga?.openModern(url)}
-              onCloseThread={() => window.mrga?.closeThread()}
-              onRetryThread={() => window.mrga?.retryThread()}
-            />
           )}
         </main>
       </div>

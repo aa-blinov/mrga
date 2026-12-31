@@ -1,0 +1,110 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import type { RedditPost } from '@core/reddit-types'
+import { FeedPane } from '@renderer/components/FeedPane'
+
+const SAMPLE_POST: RedditPost = {
+  id: 'p1',
+  fullname: 't3_p1',
+  title: 'Duet on Apple CarPlay',
+  author: 'alice',
+  subreddit: 'ClaudeDuet',
+  domain: 'i.redd.it',
+  permalink: '/r/ClaudeDuet/comments/p1/duet/',
+  url: 'https://i.redd.it/duet.jpg',
+  score: 194,
+  likes: null,
+  numComments: 24,
+  createdUtc: Math.floor(Date.now() / 1000) - 3600,
+  thumbnailUrl: 'https://b.thumbs.redditmedia.com/duet.jpg',
+  flairText: 'Showcase',
+  isSelf: false,
+  selftext: '',
+  saved: false,
+  stickied: false,
+  over18: false,
+  media: { kind: 'image', url: 'https://i.redd.it/duet.jpg' }
+}
+
+describe('FeedPane', () => {
+  const baseProps = {
+    sourceTitle: 'Home',
+    items: [SAMPLE_POST],
+    inboxItems: [],
+    isInbox: false,
+    sort: 'best' as const,
+    showSortBar: true,
+    density: 'compact' as const,
+    loading: false,
+    loadingMore: false,
+    error: null,
+    activePostId: null,
+    selectedPostId: null,
+    hasMore: true,
+    onChangeSort: vi.fn(),
+    onSelectPost: vi.fn(),
+    onSelectSubreddit: vi.fn(),
+    onVote: vi.fn(),
+    onLoadMore: vi.fn(),
+    onRetry: vi.fn(),
+    onOpenInboxContext: vi.fn()
+  }
+
+  it('renders structured post row, selects post without navigating away, and handles subreddit click', async () => {
+    const user = userEvent.setup()
+    const onSelectPost = vi.fn()
+    const onSelectSubreddit = vi.fn()
+    const onVote = vi.fn()
+    render(
+      <FeedPane
+        {...baseProps}
+        activePostId="p1"
+        onSelectPost={onSelectPost}
+        onSelectSubreddit={onSelectSubreddit}
+        onVote={onVote}
+      />
+    )
+
+    expect(screen.getByText('Duet on Apple CarPlay')).toBeInTheDocument()
+    expect(screen.getByText('Showcase')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Duet on Apple CarPlay' }))
+    expect(onSelectPost).toHaveBeenCalledWith(SAMPLE_POST)
+
+    await user.click(screen.getByRole('button', { name: 'r/ClaudeDuet' }))
+    expect(onSelectSubreddit).toHaveBeenCalledWith('ClaudeDuet')
+
+    await user.click(screen.getByRole('button', { name: 'Upvote Duet on Apple CarPlay' }))
+    expect(onVote).toHaveBeenCalledWith(SAMPLE_POST, 1)
+  })
+
+  it('switches feed sort and loads next page', async () => {
+    const user = userEvent.setup()
+    const onChangeSort = vi.fn()
+    const onLoadMore = vi.fn()
+    render(<FeedPane {...baseProps} onChangeSort={onChangeSort} onLoadMore={onLoadMore} />)
+
+    await user.click(screen.getByRole('button', { name: 'Top' }))
+    expect(onChangeSort).toHaveBeenCalledWith('top')
+
+    await user.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(onLoadMore).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders loading, empty, and error states cleanly', async () => {
+    const user = userEvent.setup()
+    const onRetry = vi.fn()
+
+    const { rerender } = render(<FeedPane {...baseProps} items={[]} loading={true} />)
+    expect(screen.getByText(/loading posts/i)).toBeInTheDocument()
+
+    rerender(<FeedPane {...baseProps} items={[]} loading={false} />)
+    expect(screen.getByText(/no posts found/i)).toBeInTheDocument()
+
+    rerender(<FeedPane {...baseProps} items={[]} error="HTTP 503" onRetry={onRetry} />)
+    expect(screen.getByText('HTTP 503')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onRetry).toHaveBeenCalledTimes(1)
+  })
+})

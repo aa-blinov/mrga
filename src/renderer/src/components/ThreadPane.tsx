@@ -1,0 +1,582 @@
+import { useEffect, useState } from 'react'
+import { formatCompactScore, formatRelativeTime } from '@core/reddit-parser'
+import type { CommentSort, RedditComment, RedditPost, ThreadResult } from '@core/reddit-types'
+import { IconArrowLeft, IconBookmark, IconClose, IconExpand, IconExternal, IconGlobe } from './Icons'
+import { MarkdownText } from './MarkdownText'
+
+export interface ThreadPaneProps {
+  thread: ThreadResult | null
+  status: 'empty' | 'loading' | 'ready' | 'error'
+  error: string | null
+  isNarrow: boolean
+  focusMode: boolean
+  onToggleFocusMode: () => void
+  onOpenExternal: (url: string) => void
+  onOpenModern: (url: string) => void
+  onCloseThread: () => void
+  onRetry: () => void
+  onChangeCommentSort: (sort: CommentSort) => void
+  onVotePost: (dir: 1 | 0 | -1) => void
+  onSavePost: (saved: boolean) => void
+  onVoteComment: (comment: RedditComment, dir: 1 | 0 | -1) => void
+  onSubmitComment: (parentFullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
+}
+
+const COMMENT_SORTS: Array<{ id: CommentSort; label: string }> = [
+  { id: 'confidence', label: 'Best' },
+  { id: 'top', label: 'Top' },
+  { id: 'new', label: 'New' },
+  { id: 'controversial', label: 'Controversial' }
+]
+
+function countDescendants(comment: RedditComment): number {
+  let total = 0
+  for (const child of comment.replies) {
+    total += 1 + countDescendants(child)
+  }
+  return total
+}
+
+interface CommentNodeProps {
+  comment: RedditComment
+  onVoteComment: (comment: RedditComment, dir: 1 | 0 | -1) => void
+  onSubmitComment: (parentFullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
+  onOpenExternal: (url: string) => void
+}
+
+function CommentNode({ comment, onVoteComment, onSubmitComment, onOpenExternal }: CommentNodeProps) {
+  const [collapsed, setCollapsed] = useState(false)
+  const [replyOpen, setReplyOpen] = useState(false)
+  const [replyText, setReplyText] = useState('')
+  const [replyError, setReplyError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+
+  const hiddenCount = countDescendants(comment)
+
+  const handleReplySubmit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!replyText.trim()) return
+    setSubmitting(true)
+    setReplyError(null)
+    const res = await onSubmitComment(comment.fullname, replyText.trim())
+    setSubmitting(false)
+    if (res.ok) {
+      setReplyText('')
+      setReplyOpen(false)
+    } else {
+      setReplyError(res.error || 'Could not post reply.')
+    }
+  }
+
+  return (
+    <div className={`mrga-comment${collapsed ? ' is-collapsed' : ''}`}>
+      <button
+        type="button"
+        className="mrga-thread-rail"
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? 'Expand thread' : 'Collapse thread'}
+        onClick={() => setCollapsed((c) => !c)}
+      />
+
+      <div className="mrga-comment-inner">
+        <div className="mrga-comment-meta">
+          <span className="mrga-comment-author">{comment.author}</span>
+          {comment.isSubmitter && <span className="mrga-op-badge">OP</span>}
+          {comment.distinguished === 'moderator' && <span className="mrga-mod-badge">MOD</span>}
+          <span className="mrga-comment-score">{formatCompactScore(comment.score)} pts</span>
+          <span>{formatRelativeTime(comment.createdUtc)}</span>
+          {collapsed && (
+            <span className="mrga-collapsed-label">
+              collapsed (+{hiddenCount} {hiddenCount === 1 ? 'reply' : 'replies'})
+            </span>
+          )}
+        </div>
+
+        {!collapsed && (
+          <>
+            <MarkdownText text={comment.body} onOpenExternal={onOpenExternal} />
+
+            <div className="mrga-comment-actions">
+              <button
+                type="button"
+                className={`mrga-vote-inline${comment.likes === true ? ' is-up' : ''}`}
+                aria-label={`Upvote comment by ${comment.author}`}
+                aria-pressed={comment.likes === true}
+                onClick={() => onVoteComment(comment, comment.likes === true ? 0 : 1)}
+              >
+                Upvote
+              </button>
+              <button
+                type="button"
+                className={`mrga-vote-inline${comment.likes === false ? ' is-down' : ''}`}
+                aria-label={`Downvote comment by ${comment.author}`}
+                aria-pressed={comment.likes === false}
+                onClick={() => onVoteComment(comment, comment.likes === false ? 0 : -1)}
+              >
+                Downvote
+              </button>
+              <button
+                type="button"
+                className="mrga-vote-inline"
+                onClick={() => setReplyOpen((r) => !r)}
+              >
+                Reply
+              </button>
+            </div>
+
+            {replyOpen && (
+              <form className="mrga-reply-form" onSubmit={handleReplySubmit}>
+                <label className="sr-only" htmlFor={`reply-${comment.id}`}>
+                  Reply to {comment.author}
+                </label>
+                <textarea
+                  id={`reply-${comment.id}`}
+                  className="mrga-textarea"
+                  rows={3}
+                  value={replyText}
+                  placeholder="Write a reply..."
+                  onChange={(event) => setReplyText(event.target.value)}
+                />
+                {replyError && <p className="mrga-form-error">{replyError}</p>}
+                <div className="mrga-state-actions">
+                  <button
+                    type="button"
+                    className="mrga-btn"
+                    onClick={() => setReplyOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="mrga-btn mrga-btn-accent"
+                    disabled={submitting || !replyText.trim()}
+                  >
+                    {submitting ? 'Posting...' : 'Post reply'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {comment.replies.length > 0 && (
+              <div className="mrga-comment-children">
+                {comment.replies.map((child) => (
+                  <CommentNode
+                    key={child.id}
+                    comment={child}
+                    onVoteComment={onVoteComment}
+                    onSubmitComment={onSubmitComment}
+                    onOpenExternal={onOpenExternal}
+                  />
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function PostMedia({
+  post,
+  onOpenExternal,
+  onOpenLightbox
+}: {
+  post: RedditPost
+  onOpenExternal: (url: string) => void
+  onOpenLightbox: (url: string) => void
+}) {
+  const [slideIdx, setSlideIdx] = useState(0)
+
+  useEffect(() => {
+    setSlideIdx(0)
+  }, [post.id])
+
+  if (post.media.kind === 'image') {
+    return (
+      <div className="mrga-media-frame">
+        <button
+          type="button"
+          className="mrga-media-img-btn"
+          aria-label="Open image fullscreen"
+          onClick={() => onOpenLightbox(post.media.kind === 'image' ? post.media.url : '')}
+        >
+          <img
+            src={post.media.url}
+            alt={post.title}
+            className="mrga-media-img"
+            width={post.media.width}
+            height={post.media.height}
+          />
+        </button>
+      </div>
+    )
+  }
+
+  if (post.media.kind === 'gallery') {
+    const items = post.media.items
+    const active = items[slideIdx] || items[0]
+    if (!active) return null
+    return (
+      <div className="mrga-media-frame">
+        <button
+          type="button"
+          className="mrga-media-img-btn"
+          aria-label="Open gallery image fullscreen"
+          onClick={() => onOpenLightbox(active.url)}
+        >
+          <img src={active.url} alt={active.caption || post.title} className="mrga-media-img" />
+        </button>
+        <div className="mrga-gallery-bar">
+          <button
+            type="button"
+            className="mrga-btn"
+            disabled={slideIdx === 0}
+            onClick={() => setSlideIdx((i) => Math.max(0, i - 1))}
+          >
+            Previous
+          </button>
+          <span className="mrga-option-meta">
+            {slideIdx + 1} / {items.length}
+            {active.caption ? `: ${active.caption}` : ''}
+          </span>
+          <button
+            type="button"
+            className="mrga-btn"
+            disabled={slideIdx >= items.length - 1}
+            onClick={() => setSlideIdx((i) => Math.min(items.length - 1, i + 1))}
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  if (post.media.kind === 'video') {
+    return (
+      <div className="mrga-media-frame">
+        <video
+          src={post.media.url}
+          poster={post.media.posterUrl}
+          controls
+          playsInline
+          className="mrga-media-video"
+        />
+      </div>
+    )
+  }
+
+  if (post.media.kind === 'link') {
+    return (
+      <div className="mrga-link-card">
+        <span>{post.media.domain || post.media.url}</span>
+        <button
+          type="button"
+          className="mrga-btn"
+          onClick={() => onOpenExternal(post.media.kind === 'link' ? post.media.url : post.url)}
+        >
+          Open external link
+        </button>
+      </div>
+    )
+  }
+
+  return null
+}
+
+export function ThreadPane({
+  thread,
+  status,
+  error,
+  isNarrow,
+  focusMode,
+  onToggleFocusMode,
+  onOpenExternal,
+  onOpenModern,
+  onCloseThread,
+  onRetry,
+  onChangeCommentSort,
+  onVotePost,
+  onSavePost,
+  onVoteComment,
+  onSubmitComment
+}: ThreadPaneProps) {
+  const [commentText, setCommentText] = useState('')
+  const [commentError, setCommentError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!lightboxUrl) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setLightboxUrl(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [lightboxUrl])
+
+  const post = thread?.post ?? null
+  const fullPermalink = post ? `https://old.reddit.com${post.permalink}` : null
+
+  const handleTopComment = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!post || !commentText.trim()) return
+    setSubmitting(true)
+    setCommentError(null)
+    const res = await onSubmitComment(post.fullname, commentText.trim())
+    setSubmitting(false)
+    if (res.ok) {
+      setCommentText('')
+    } else {
+      setCommentError(res.error || 'Could not post comment.')
+    }
+  }
+
+  return (
+    <section className="mrga-thread-pane" aria-label="Post and comments reader">
+      <div className="mrga-pane-header">
+        <div className="mrga-thread-header-left">
+          {isNarrow && (post || status === 'loading' || status === 'error') && (
+            <button
+              type="button"
+              className="mrga-icon-btn"
+              aria-label="Back to feed"
+              onClick={onCloseThread}
+            >
+              <IconArrowLeft />
+            </button>
+          )}
+          <span className="mrga-pane-title">{post ? `r/${post.subreddit}` : 'Reader'}</span>
+        </div>
+
+        <div className="mrga-detail-actions">
+          {fullPermalink && (
+            <>
+              <button
+                type="button"
+                className="mrga-icon-btn"
+                aria-label={focusMode ? 'Exit reading focus mode' : 'Expand reading pane'}
+                aria-pressed={focusMode}
+                title="Expand reading pane (Cmd/Ctrl+\)"
+                onClick={onToggleFocusMode}
+              >
+                <IconExpand />
+              </button>
+              <button
+                type="button"
+                className="mrga-icon-btn"
+                aria-label="Open in New Reddit"
+                title="Open in New Reddit"
+                onClick={() => onOpenModern(fullPermalink)}
+              >
+                <IconGlobe />
+              </button>
+              <button
+                type="button"
+                className="mrga-icon-btn"
+                aria-label="Open in browser"
+                title="Open in system browser"
+                onClick={() => onOpenExternal(fullPermalink)}
+              >
+                <IconExternal />
+              </button>
+              <button
+                type="button"
+                className="mrga-icon-btn"
+                aria-label="Close thread"
+                title="Close thread (Esc)"
+                onClick={onCloseThread}
+              >
+                <IconClose />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="mrga-thread-scroll">
+        {status === 'empty' && (
+          <div className="mrga-thread-empty">
+            <div className="mrga-state-card">
+              <h2>Select a post to read</h2>
+              <p>
+                Click any post in the feed to read the full discussion here while keeping your
+                scroll position intact.
+              </p>
+              <p className="mrga-field-help">
+                Keyboard: J and K to move, Enter or O to open, U and D to vote, ? for help.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {status === 'loading' && (
+          <div className="mrga-inline-state" role="status">
+            <p>Loading discussion from old.reddit.com...</p>
+          </div>
+        )}
+
+        {status === 'error' && (
+          <div className="mrga-inline-state" role="alert">
+            <p>{error || 'Could not load thread.'}</p>
+            <button type="button" className="mrga-btn mrga-btn-accent" onClick={onRetry}>
+              Retry
+            </button>
+          </div>
+        )}
+
+        {status === 'ready' && post && thread && (
+          <article className="mrga-article">
+            <header className="mrga-article-header">
+              <div className="mrga-post-meta">
+                <span className="mrga-post-sub">r/{post.subreddit}</span>
+                <span>u/{post.author}</span>
+                {post.createdUtc > 0 && <span>{formatRelativeTime(post.createdUtc)}</span>}
+                {post.domain && <span>{post.domain}</span>}
+                {post.flairText && <span className="mrga-flair">{post.flairText}</span>}
+              </div>
+
+              <h2 className="mrga-article-title">{post.title}</h2>
+
+              <div className="mrga-article-actions">
+                <div className="mrga-segmented" role="group" aria-label="Post votes">
+                  <button
+                    type="button"
+                    className={`mrga-segmented-btn${post.likes === true ? ' is-up-text' : ''}`}
+                    aria-label="Upvote post"
+                    aria-pressed={post.likes === true}
+                    onClick={() => onVotePost(post.likes === true ? 0 : 1)}
+                  >
+                    {formatCompactScore(post.score)} Upvote
+                  </button>
+                  <button
+                    type="button"
+                    className={`mrga-segmented-btn${post.likes === false ? ' is-down-text' : ''}`}
+                    aria-label="Downvote post"
+                    aria-pressed={post.likes === false}
+                    onClick={() => onVotePost(post.likes === false ? 0 : -1)}
+                  >
+                    Downvote
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className="mrga-btn"
+                  aria-pressed={post.saved}
+                  onClick={() => onSavePost(!post.saved)}
+                >
+                  <IconBookmark width={14} height={14} />
+                  <span>{post.saved ? 'Saved' : 'Save'}</span>
+                </button>
+
+                {!post.isSelf && post.url && (
+                  <button
+                    type="button"
+                    className="mrga-btn"
+                    onClick={() => onOpenExternal(post.url)}
+                  >
+                    Open link
+                  </button>
+                )}
+              </div>
+            </header>
+
+            <PostMedia post={post} onOpenExternal={onOpenExternal} onOpenLightbox={setLightboxUrl} />
+
+            {post.selftext && (
+              <div className="mrga-article-body">
+                <MarkdownText text={post.selftext} onOpenExternal={onOpenExternal} />
+              </div>
+            )}
+
+            <section className="mrga-comments-section" aria-label="Comments">
+              <div className="mrga-comments-header">
+                <h3>Comments ({post.numComments})</h3>
+                <div className="mrga-sort-tabs" role="group" aria-label="Comment sort">
+                  {COMMENT_SORTS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className="mrga-sort-btn"
+                      aria-pressed={thread.sort === opt.id}
+                      onClick={() => onChangeCommentSort(opt.id)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <form className="mrga-reply-form mrga-top-comment-form" onSubmit={handleTopComment}>
+                <label className="sr-only" htmlFor="mrga-new-comment">
+                  Add a comment
+                </label>
+                <textarea
+                  id="mrga-new-comment"
+                  className="mrga-textarea"
+                  rows={3}
+                  value={commentText}
+                  placeholder="Write a comment..."
+                  onChange={(event) => setCommentText(event.target.value)}
+                />
+                {commentError && <p className="mrga-form-error">{commentError}</p>}
+                <div className="mrga-state-actions">
+                  <button
+                    type="submit"
+                    className="mrga-btn mrga-btn-accent"
+                    disabled={submitting || !commentText.trim()}
+                  >
+                    {submitting ? 'Posting...' : 'Post comment'}
+                  </button>
+                </div>
+              </form>
+
+              {thread.comments.length === 0 ? (
+                <p className="mrga-field-help">No comments yet.</p>
+              ) : (
+                <div className="mrga-comment-tree">
+                  {thread.comments.map((comment) => (
+                    <CommentNode
+                      key={comment.id}
+                      comment={comment}
+                      onVoteComment={onVoteComment}
+                      onSubmitComment={onSubmitComment}
+                      onOpenExternal={onOpenExternal}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          </article>
+        )}
+      </div>
+
+      {lightboxUrl && (
+        <div
+          className="mrga-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Image preview"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setLightboxUrl(null)
+          }}
+        >
+          <button
+            type="button"
+            className="mrga-icon-btn mrga-lightbox-close"
+            aria-label="Close image preview"
+            onClick={() => setLightboxUrl(null)}
+          >
+            <IconClose />
+          </button>
+          <img src={lightboxUrl} alt={post?.title || 'Preview'} className="mrga-lightbox-img" />
+        </div>
+      )}
+    </section>
+  )
+}

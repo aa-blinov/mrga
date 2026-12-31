@@ -32,7 +32,13 @@ const bridge: MrgaBridge = {
   toggleFavorite: (subreddit) => ipcRenderer.invoke(IPC.TOGGLE_FAVORITE, subreddit),
   toggleFocusMode: () => ipcRenderer.invoke(IPC.TOGGLE_FOCUS_MODE),
   setOverlayOpen: (open) => ipcRenderer.invoke(IPC.SET_OVERLAY_OPEN, open),
-  refreshFeed: () => ipcRenderer.invoke(IPC.REFRESH_FEED)
+  refreshFeed: () => ipcRenderer.invoke(IPC.REFRESH_FEED),
+  fetchFeed: (params) => ipcRenderer.invoke(IPC.FETCH_FEED, params),
+  fetchThread: (permalink, sort) => ipcRenderer.invoke(IPC.FETCH_THREAD, permalink, sort),
+  vote: (fullname, dir) => ipcRenderer.invoke(IPC.VOTE, fullname, dir),
+  save: (fullname, saved) => ipcRenderer.invoke(IPC.SAVE, fullname, saved),
+  submitComment: (parentFullname, text) =>
+    ipcRenderer.invoke(IPC.SUBMIT_COMMENT, parentFullname, text)
 }
 
 contextBridge.exposeInMainWorld('mrga', bridge)

@@ -1,0 +1,227 @@
+import { formatCompactScore, formatRelativeTime } from '@core/reddit-parser'
+import type { FeedSort, RedditInboxItem, RedditPost } from '@core/reddit-types'
+import type { DensityMode } from '@core/settings-store'
+
+export interface FeedPaneProps {
+  sourceTitle: string
+  items: RedditPost[]
+  inboxItems: RedditInboxItem[]
+  isInbox: boolean
+  sort: FeedSort
+  showSortBar: boolean
+  density: DensityMode
+  loading: boolean
+  loadingMore: boolean
+  error: string | null
+  activePostId: string | null
+  selectedPostId: string | null
+  hasMore: boolean
+  onChangeSort: (sort: FeedSort) => void
+  onSelectPost: (post: RedditPost) => void
+  onSelectSubreddit: (subreddit: string) => void
+  onVote: (post: RedditPost, dir: 1 | 0 | -1) => void
+  onLoadMore: () => void
+  onRetry: () => void
+  onOpenInboxContext: (item: RedditInboxItem) => void
+}
+
+const SORT_OPTIONS: Array<{ id: FeedSort; label: string }> = [
+  { id: 'best', label: 'Best' },
+  { id: 'hot', label: 'Hot' },
+  { id: 'new', label: 'New' },
+  { id: 'top', label: 'Top' }
+]
+
+export function FeedPane({
+  sourceTitle,
+  items,
+  inboxItems,
+  isInbox,
+  sort,
+  showSortBar,
+  density,
+  loading,
+  loadingMore,
+  error,
+  activePostId,
+  selectedPostId,
+  hasMore,
+  onChangeSort,
+  onSelectPost,
+  onSelectSubreddit,
+  onVote,
+  onLoadMore,
+  onRetry,
+  onOpenInboxContext
+}: FeedPaneProps) {
+  const isEmpty = isInbox ? inboxItems.length === 0 : items.length === 0
+
+  return (
+    <section className={`mrga-feed-pane density-${density}`} aria-label={`${sourceTitle} feed`}>
+      <div className="mrga-pane-header">
+        <h2 className="mrga-pane-title">{sourceTitle}</h2>
+        {showSortBar && !isInbox && (
+          <div className="mrga-sort-tabs" role="group" aria-label="Feed sort">
+            {SORT_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className="mrga-sort-btn"
+                aria-pressed={sort === opt.id}
+                onClick={() => onChangeSort(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="mrga-feed-scroll">
+        {loading ? (
+          <div className="mrga-inline-state" role="status">
+            <p>Loading posts from old.reddit.com...</p>
+          </div>
+        ) : error ? (
+          <div className="mrga-inline-state" role="alert">
+            <p>{error}</p>
+            <button type="button" className="mrga-btn mrga-btn-accent" onClick={onRetry}>
+              Retry
+            </button>
+          </div>
+        ) : isEmpty ? (
+          <div className="mrga-inline-state">
+            <p>{isInbox ? 'No messages in your inbox.' : 'No posts found in this feed.'}</p>
+          </div>
+        ) : isInbox ? (
+          <ul className="mrga-inbox-list">
+            {inboxItems.map((msg) => (
+              <li key={msg.id} className={`mrga-inbox-row${msg.isNew ? ' is-unread' : ''}`}>
+                <div className="mrga-inbox-meta">
+                  <span className="mrga-post-sub">{msg.subject}</span>
+                  <span>u/{msg.author}</span>
+                  {msg.subreddit && <span>r/{msg.subreddit}</span>}
+                  <span>{formatRelativeTime(msg.createdUtc)}</span>
+                </div>
+                <p className="mrga-inbox-body">{msg.body}</p>
+                {msg.contextUrl && (
+                  <div className="mrga-inbox-actions">
+                    <button
+                      type="button"
+                      className="mrga-btn"
+                      onClick={() => onOpenInboxContext(msg)}
+                    >
+                      Open thread
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <ul className="mrga-post-list">
+            {items.map((post) => {
+              const isActive = activePostId === post.id
+              const isSelected = selectedPostId === post.id
+              const rowClass = `mrga-post-row${isActive ? ' is-active' : ''}${isSelected ? ' is-kb-selected' : ''}`
+              return (
+                <li key={post.id} className={rowClass} data-post-id={post.id}>
+                  <div className="mrga-vote-col">
+                    <button
+                      type="button"
+                      className={`mrga-vote-btn${post.likes === true ? ' is-up' : ''}`}
+                      aria-label={`Upvote ${post.title}`}
+                      aria-pressed={post.likes === true}
+                      onClick={() => onVote(post, post.likes === true ? 0 : 1)}
+                    >
+                      <svg width="10" height="8" viewBox="0 0 10 8" aria-hidden="true">
+                        <path d="M5 0.5 9.5 7.5H0.5Z" fill="currentColor" />
+                      </svg>
+                    </button>
+                    <span
+                      className={`mrga-vote-score${
+                        post.likes === true ? ' is-up' : post.likes === false ? ' is-down' : ''
+                      }`}
+                    >
+                      {formatCompactScore(post.score)}
+                    </span>
+                    <button
+                      type="button"
+                      className={`mrga-vote-btn${post.likes === false ? ' is-down' : ''}`}
+                      aria-label={`Downvote ${post.title}`}
+                      aria-pressed={post.likes === false}
+                      onClick={() => onVote(post, post.likes === false ? 0 : -1)}
+                    >
+                      <svg width="10" height="8" viewBox="0 0 10 8" aria-hidden="true">
+                        <path d="M5 7.5 0.5 0.5H9.5Z" fill="currentColor" />
+                      </svg>
+                    </button>
+                  </div>
+
+                  <div className="mrga-post-main">
+                    <button
+                      type="button"
+                      className="mrga-post-title-btn"
+                      onClick={() => onSelectPost(post)}
+                    >
+                      {post.title}
+                    </button>
+
+                    <div className="mrga-post-meta">
+                      {post.subreddit && (
+                        <button
+                          type="button"
+                          className="mrga-post-sub-btn"
+                          onClick={() => onSelectSubreddit(post.subreddit)}
+                        >
+                          r/{post.subreddit}
+                        </button>
+                      )}
+                      <span>u/{post.author}</span>
+                      {post.createdUtc > 0 && <span>{formatRelativeTime(post.createdUtc)}</span>}
+                      {post.domain && <span>{post.domain}</span>}
+                      <span>{post.numComments} comments</span>
+                      {post.flairText && <span className="mrga-flair">{post.flairText}</span>}
+                      {post.over18 && <span className="mrga-nsfw-tag">NSFW</span>}
+                    </div>
+                  </div>
+
+                  {post.thumbnailUrl && (
+                    <button
+                      type="button"
+                      className="mrga-post-thumb-btn"
+                      aria-label={`Preview ${post.title}`}
+                      onClick={() => onSelectPost(post)}
+                    >
+                      <img
+                        src={post.thumbnailUrl}
+                        alt=""
+                        width={56}
+                        height={56}
+                        loading="lazy"
+                        className="mrga-post-thumb"
+                      />
+                    </button>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+
+        {hasMore && !loading && !error && !isEmpty && (
+          <div className="mrga-load-more">
+            <button
+              type="button"
+              className="mrga-btn"
+              disabled={loadingMore}
+              onClick={onLoadMore}
+            >
+              {loadingMore ? 'Loading more...' : 'Load more'}
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
