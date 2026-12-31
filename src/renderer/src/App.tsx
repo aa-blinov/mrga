@@ -8,6 +8,7 @@ import {
 import type {
   CommentSort,
   FeedSort,
+  InboxFilter,
   RedditComment,
   RedditCustomFeed,
   RedditInboxItem,
@@ -81,6 +82,7 @@ export function App() {
   const [posts, setPosts] = useState<RedditPost[]>([])
   const [inboxItems, setInboxItems] = useState<RedditInboxItem[]>([])
   const [after, setAfter] = useState<string | null>(null)
+  const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all')
   const [feedLoading, setFeedLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [feedError, setFeedError] = useState<string | null>(null)
@@ -115,7 +117,7 @@ export function App() {
     window.mrga?.updateSettings(partial)
   }, [])
 
-  const loadFeed = useCallback(async (opts?: { after?: string | null }) => {
+  const loadFeed = useCallback(async (opts?: { after?: string | null; inboxFilter?: InboxFilter }) => {
     const bridge = window.mrga
     if (!bridge) return
     const reqId = ++feedReqIdRef.current
@@ -127,7 +129,10 @@ export function App() {
     }
 
     try {
-      const res = await bridge.fetchFeed(opts)
+      const res = await bridge.fetchFeed({
+        after: opts?.after,
+        inboxFilter: opts?.inboxFilter ?? inboxFilter
+      })
       if (reqId !== feedReqIdRef.current) return
       if (res.authRequired) {
         setFeedLoading(false)
@@ -157,7 +162,7 @@ export function App() {
         setLoadingMore(false)
       }
     }
-  }, [])
+  }, [inboxFilter])
 
   const loadThread = useCallback(
     async (permalink: string, sort: CommentSort, opts?: { commentsOnly?: boolean }) => {
@@ -290,7 +295,7 @@ export function App() {
     if (!window.mrga) return
     if (state.authRequired || state.accountLoading || !state.account.loggedIn) return
     if (state.modernOverlayUrl) return
-    void loadFeed()
+    void loadFeed({ inboxFilter })
   }, [
     state.authRequired,
     state.accountLoading,
@@ -301,6 +306,7 @@ export function App() {
     state.activeQuery,
     state.feedSort,
     state.modernOverlayUrl,
+    inboxFilter,
     feedNonce,
     loadFeed
   ])
@@ -637,6 +643,38 @@ export function App() {
     return bridge.searchSubreddits(query)
   }, [])
 
+  const handleMarkInboxItemRead = useCallback(
+    async (item: RedditInboxItem) => {
+      if (!item.isNew) return
+      setInboxItems((prev) =>
+        inboxFilter === 'unread'
+          ? prev.filter((m) => m.id !== item.id)
+          : prev.map((m) => (m.id === item.id ? { ...m, isNew: false } : m))
+      )
+      setState((prev) => ({
+        ...prev,
+        account: {
+          ...prev.account,
+          unreadCount: Math.max(0, prev.account.unreadCount - 1)
+        }
+      }))
+      await window.mrga?.markInboxRead([item.fullname])
+    },
+    [inboxFilter]
+  )
+
+  const handleMarkAllInboxRead = useCallback(async () => {
+    const unreadFullnames = inboxItems.filter((m) => m.isNew).map((m) => m.fullname)
+    setInboxItems((prev) =>
+      inboxFilter === 'unread' ? [] : prev.map((m) => (m.isNew ? { ...m, isNew: false } : m))
+    )
+    setState((prev) => ({
+      ...prev,
+      account: { ...prev.account, unreadCount: 0 }
+    }))
+    await window.mrga?.markAllInboxRead(unreadFullnames)
+  }, [inboxFilter, inboxItems])
+
   const feedPercent = useMemo(() => {
     const clamped = Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, state.settings.splitRatio))
     return `${(clamped * 100).toFixed(2)}%`
@@ -740,9 +778,19 @@ export function App() {
                     onLoadMore={() => void loadFeed({ after })}
                     onRetry={() => setFeedNonce((n) => n + 1)}
                     onOpenInboxContext={(item) => {
+                      if (item.isNew) void handleMarkInboxItemRead(item)
                       if (!item.contextUrl) return
                       window.mrga?.openThread(item.contextUrl, item.subject)
                       void loadThread(item.contextUrl, commentSort)
+                    }}
+                    inboxFilter={inboxFilter}
+                    inboxUnreadCount={state.account.unreadCount}
+                    onChangeInboxFilter={setInboxFilter}
+                    onMarkInboxItemRead={(item) => {
+                      void handleMarkInboxItemRead(item)
+                    }}
+                    onMarkAllInboxRead={() => {
+                      void handleMarkAllInboxRead()
                     }}
                     onManageCustomFeed={
                       state.activeCustomFeed

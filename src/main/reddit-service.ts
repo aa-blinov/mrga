@@ -13,6 +13,7 @@ import type {
   CommentSort,
   FeedPageResult,
   FeedSort,
+  InboxFilter,
   RedditCustomFeed,
   SubredditSuggestion,
   ThreadResult
@@ -27,6 +28,7 @@ export interface FetchFeedParams {
   query: string | null
   sort: FeedSort
   after?: string | null
+  inboxFilter?: InboxFilter
   username?: string | null
 }
 
@@ -87,7 +89,11 @@ export class RedditService {
 
       const subsSet = new Set<string>()
       let customFeeds: RedditCustomFeed[] = []
-      const [subsRes, multiRes] = await Promise.all([
+      let unreadCount =
+        typeof meData?.data?.inbox_count === 'number' && meData.data.inbox_count > 0
+          ? meData.data.inbox_count
+          : 0
+      const [subsRes, multiRes, unreadRes] = await Promise.all([
         this.ses
           .fetch('https://old.reddit.com/subreddits/mine/subscriber.json?limit=100', {
             headers: this.jsonHeaders()
@@ -95,6 +101,11 @@ export class RedditService {
           .catch(() => null),
         this.ses
           .fetch('https://old.reddit.com/api/multi/mine.json?expand_srs=false', {
+            headers: this.jsonHeaders()
+          })
+          .catch(() => null),
+        this.ses
+          .fetch('https://old.reddit.com/message/unread/.json?limit=100&raw_json=1', {
             headers: this.jsonHeaders()
           })
           .catch(() => null)
@@ -115,15 +126,20 @@ export class RedditService {
           customFeeds = []
         }
       }
+      if (unreadRes?.ok) {
+        try {
+          const parsedUnread = parseInboxListing(await unreadRes.json())
+          unreadCount = parsedUnread.inboxItems?.length ?? 0
+        } catch {
+          // Fall back to /api/me.json inbox_count
+        }
+      }
 
       return {
         account: {
           loggedIn: true,
           username,
-          unreadCount:
-            typeof meData?.data?.inbox_count === 'number' && meData.data.inbox_count > 0
-              ? meData.data.inbox_count
-              : 0,
+          unreadCount,
           subreddits: Array.from(subsSet).sort((a, b) => a.localeCompare(b)),
           customFeeds
         },
@@ -151,7 +167,7 @@ export class RedditService {
   }
 
   public async fetchFeed(params: FetchFeedParams): Promise<FeedPageResult> {
-    const { section, subreddit, customFeed, query, sort, after, username } = params
+    const { section, subreddit, customFeed, query, sort, after, inboxFilter, username } = params
 
     if (query && query.trim()) {
       const q = query.trim()
@@ -163,7 +179,11 @@ export class RedditService {
     }
 
     if (section === 'inbox') {
-      const url = appendAfter('https://old.reddit.com/message/inbox/.json?limit=25&raw_json=1', after)
+      const base =
+        inboxFilter === 'unread'
+          ? 'https://old.reddit.com/message/unread/.json?limit=50&raw_json=1'
+          : 'https://old.reddit.com/message/inbox/.json?limit=25&raw_json=1'
+      const url = appendAfter(base, after)
       const res = await this.ses.fetch(url, { headers: this.jsonHeaders() })
       if (res.status === 401 || isLoggedOutRedirectUrl(res.url)) {
         return { items: [], inboxItems: [], after: null, sourceTitle: 'Inbox', authRequired: true }
@@ -584,6 +604,61 @@ export class RedditService {
       return parseSubredditSearch(await res.json())
     } catch {
       return []
+    }
+  }
+
+  public async markMessagesRead(fullnames: string[]): Promise<{ ok: boolean }> {
+    const ids = fullnames.map((id) => id.trim()).filter(Boolean)
+    if (ids.length === 0) return { ok: true }
+    const uh = await this.ensureModhash()
+    if (!uh) return { ok: false }
+
+    const body = new URLSearchParams({
+      id: ids.join(','),
+      uh
+    })
+    try {
+      const res = await this.ses.fetch('https://old.reddit.com/api/read_message', {
+        method: 'POST',
+        headers: {
+          ...this.jsonHeaders(),
+          'X-Modhash': uh,
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: body.toString()
+      })
+      return { ok: res.ok }
+    } catch {
+      return { ok: false }
+    }
+  }
+
+  public async markAllMessagesRead(knownFullnames?: string[]): Promise<{ ok: boolean }> {
+    const uh = await this.ensureModhash()
+    if (!uh) return { ok: false }
+
+    const body = new URLSearchParams({ uh })
+    try {
+      const res = await this.ses.fetch('https://old.reddit.com/api/read_all_messages', {
+        method: 'POST',
+        headers: {
+          ...this.jsonHeaders(),
+          'X-Modhash': uh,
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: body.toString()
+      })
+      const ok = res.ok || res.status === 202
+      if (knownFullnames && knownFullnames.length > 0) {
+        const direct = await this.markMessagesRead(knownFullnames)
+        return { ok: ok || direct.ok }
+      }
+      return { ok }
+    } catch {
+      if (knownFullnames && knownFullnames.length > 0) {
+        return this.markMessagesRead(knownFullnames)
+      }
+      return { ok: false }
     }
   }
 }

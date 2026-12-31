@@ -6,6 +6,7 @@ import type {
   CommentSort,
   FeedPageResult,
   FeedSort,
+  InboxFilter,
   RedditCustomFeed,
   RedgifsResolveResult,
   SubredditSuggestion,
@@ -289,7 +290,10 @@ export class ViewManager {
     }
   }
 
-  public async fetchFeed(params?: { after?: string | null }): Promise<FeedPageResult> {
+  public async fetchFeed(params?: {
+    after?: string | null
+    inboxFilter?: InboxFilter
+  }): Promise<FeedPageResult> {
     const result = await this.redditService.fetchFeed({
       section: this.activeSection,
       subreddit: this.activeSubreddit,
@@ -297,6 +301,7 @@ export class ViewManager {
       query: this.activeQuery,
       sort: this.feedSort,
       after: params?.after ?? null,
+      inboxFilter: params?.inboxFilter,
       username: this.account.username
     })
     if (result.authRequired) {
@@ -304,6 +309,13 @@ export class ViewManager {
       this.updateBounds()
       this.emitState()
     } else {
+      if (this.activeSection === 'inbox' && !params?.after && params?.inboxFilter === 'unread') {
+        const nextUnread = result.inboxItems?.length ?? 0
+        if (this.account.unreadCount !== nextUnread) {
+          this.account = { ...this.account, unreadCount: nextUnread }
+          this.emitState()
+        }
+      }
       for (const item of result.items) {
         if (item.media.kind === 'video' && item.media.redgifsSlug) {
           this.redgifsResolver.prefetch(item.media.redgifsSlug)
@@ -458,6 +470,27 @@ export class ViewManager {
 
   public async searchSubreddits(query: string): Promise<SubredditSuggestion[]> {
     return this.redditService.searchSubreddits(query)
+  }
+
+  public async markInboxRead(fullnames: string[]): Promise<{ ok: boolean }> {
+    const res = await this.redditService.markMessagesRead(fullnames)
+    if (res.ok && fullnames.length > 0) {
+      const nextCount = Math.max(0, this.account.unreadCount - fullnames.length)
+      if (nextCount !== this.account.unreadCount) {
+        this.account = { ...this.account, unreadCount: nextCount }
+        this.emitState()
+      }
+    }
+    return res
+  }
+
+  public async markAllInboxRead(fullnames?: string[]): Promise<{ ok: boolean }> {
+    const res = await this.redditService.markAllMessagesRead(fullnames)
+    if (res.ok && this.account.unreadCount !== 0) {
+      this.account = { ...this.account, unreadCount: 0 }
+      this.emitState()
+    }
+    return res
   }
 
   public async fetchThread(permalink: string, sort: CommentSort): Promise<ThreadResult> {

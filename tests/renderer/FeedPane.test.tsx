@@ -172,4 +172,61 @@ describe('FeedPane', () => {
     await user.click(screen.getByRole('button', { name: 'Joined' }))
     expect(onToggleSubscription).toHaveBeenCalledWith('rust', false)
   })
+
+  it('supports Inbox All/Unread filter, Mark read per unread item, and Mark all read', async () => {
+    const user = userEvent.setup()
+    const onChangeInboxFilter = vi.fn()
+    const onMarkInboxItemRead = vi.fn()
+    const onMarkAllInboxRead = vi.fn()
+    const onOpenInboxContext = vi.fn()
+    const unreadMsg = {
+      id: 'm1',
+      fullname: 't1_m1',
+      subject: 'comment reply',
+      author: 'alice',
+      body: 'Unread message',
+      subreddit: 'rust',
+      contextUrl: '/r/rust/comments/1/a/m1/',
+      createdUtc: Math.floor(Date.now() / 1000) - 600,
+      isNew: true,
+      wasComment: true
+    }
+    const readMsg = {
+      ...unreadMsg,
+      id: 'm2',
+      fullname: 't1_m2',
+      body: 'Read message',
+      isNew: false
+    }
+
+    render(
+      <FeedPane
+        {...baseProps}
+        sourceTitle="Inbox"
+        isInbox={true}
+        items={[]}
+        inboxItems={[unreadMsg, readMsg]}
+        inboxFilter="all"
+        inboxUnreadCount={1}
+        onChangeInboxFilter={onChangeInboxFilter}
+        onMarkInboxItemRead={onMarkInboxItemRead}
+        onMarkAllInboxRead={onMarkAllInboxRead}
+        onOpenInboxContext={onOpenInboxContext}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Unread' }))
+    expect(onChangeInboxFilter).toHaveBeenCalledWith('unread')
+
+    await user.click(screen.getByRole('button', { name: 'Mark all read' }))
+    expect(onMarkAllInboxRead).toHaveBeenCalledTimes(1)
+
+    const markReadButtons = screen.getAllByRole('button', { name: 'Mark read' })
+    expect(markReadButtons).toHaveLength(1)
+    await user.click(markReadButtons[0])
+    expect(onMarkInboxItemRead).toHaveBeenCalledWith(unreadMsg)
+
+    await user.click(screen.getAllByRole('button', { name: 'Open thread' })[0])
+    expect(onOpenInboxContext).toHaveBeenCalledWith(unreadMsg)
+  })
 })

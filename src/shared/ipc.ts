@@ -4,6 +4,7 @@ import type {
   CommentSort,
   FeedPageResult,
   FeedSort,
+  InboxFilter,
   RedditCustomFeed,
   RedgifsResolveResult,
   SubredditSuggestion,
@@ -73,6 +74,8 @@ export const IPC = {
   DELETE_CUSTOM_FEED: 'mrga:delete-custom-feed',
   SET_SUBSCRIPTION: 'mrga:set-subscription',
   SEARCH_SUBREDDITS: 'mrga:search-subreddits',
+  MARK_INBOX_READ: 'mrga:mark-inbox-read',
+  MARK_ALL_INBOX_READ: 'mrga:mark-all-inbox-read',
   // Preload -> Main internal events from modern WebContentsView
   REDDIT_OPEN_THREAD: 'mrga:reddit-open-thread',
   REDDIT_OPEN_EXTERNAL: 'mrga:reddit-open-external',
@@ -105,7 +108,7 @@ export interface MrgaBridge {
   toggleFocusMode: () => Promise<void>
   setOverlayOpen: (open: boolean) => Promise<void>
   refreshFeed: () => Promise<void>
-  fetchFeed: (params?: { after?: string | null }) => Promise<FeedPageResult>
+  fetchFeed: (params?: { after?: string | null; inboxFilter?: InboxFilter }) => Promise<FeedPageResult>
   fetchThread: (permalink: string, sort: CommentSort) => Promise<ThreadResult>
   vote: (fullname: string, dir: 1 | 0 | -1) => Promise<{ ok: boolean }>
   save: (fullname: string, saved: boolean) => Promise<{ ok: boolean }>
@@ -137,6 +140,8 @@ export interface MrgaBridge {
     subscribe: boolean
   ) => Promise<{ ok: boolean; error?: string }>
   searchSubreddits: (query: string) => Promise<SubredditSuggestion[]>
+  markInboxRead: (fullnames: string[]) => Promise<{ ok: boolean }>
+  markAllInboxRead: (fullnames?: string[]) => Promise<{ ok: boolean }>
 }
 
 declare global {

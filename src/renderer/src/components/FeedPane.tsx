@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { formatCompactScore, formatRelativeTime, isExternalDomain } from '@core/reddit-parser'
-import type { FeedSort, RedditInboxItem, RedditPost } from '@core/reddit-types'
+import type { FeedSort, InboxFilter, RedditInboxItem, RedditPost } from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
 
 export interface FeedPaneProps {
@@ -24,6 +24,11 @@ export interface FeedPaneProps {
   onLoadMore: () => void
   onRetry: () => void
   onOpenInboxContext: (item: RedditInboxItem) => void
+  inboxFilter?: InboxFilter
+  inboxUnreadCount?: number
+  onChangeInboxFilter?: (filter: InboxFilter) => void
+  onMarkInboxItemRead?: (item: RedditInboxItem) => void
+  onMarkAllInboxRead?: () => void
   onManageCustomFeed?: () => void
   subscriptionState?: { subreddit: string; subscribed: boolean; busy?: boolean } | null
   onToggleSubscription?: (subreddit: string, subscribe: boolean) => void
@@ -95,17 +100,28 @@ export function FeedPane({
   onLoadMore,
   onRetry,
   onOpenInboxContext,
+  inboxFilter = 'all',
+  inboxUnreadCount = 0,
+  onChangeInboxFilter,
+  onMarkInboxItemRead,
+  onMarkAllInboxRead,
   onManageCustomFeed,
   subscriptionState = null,
   onToggleSubscription
 }: FeedPaneProps) {
   const isEmpty = isInbox ? inboxItems.length === 0 : items.length === 0
+  const hasUnread = inboxUnreadCount > 0 || inboxItems.some((m) => m.isNew)
 
   return (
     <section className={`mrga-feed-pane density-${density}`} aria-label={`${sourceTitle} feed`}>
       <div className="mrga-pane-header">
         <div className="mrga-pane-header-title-group">
           <h2 className="mrga-pane-title">{sourceTitle}</h2>
+          {isInbox && hasUnread && onMarkAllInboxRead && (
+            <button type="button" className="mrga-btn mrga-btn-sm" onClick={onMarkAllInboxRead}>
+              Mark all read
+            </button>
+          )}
           {onManageCustomFeed && (
             <button type="button" className="mrga-btn mrga-btn-sm" onClick={onManageCustomFeed}>
               Manage
@@ -125,6 +141,26 @@ export function FeedPane({
             </button>
           )}
         </div>
+        {isInbox && onChangeInboxFilter && (
+          <div className="mrga-sort-tabs" role="group" aria-label="Inbox filter">
+            <button
+              type="button"
+              className="mrga-sort-btn"
+              aria-pressed={inboxFilter === 'all'}
+              onClick={() => onChangeInboxFilter('all')}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              className="mrga-sort-btn"
+              aria-pressed={inboxFilter === 'unread'}
+              onClick={() => onChangeInboxFilter('unread')}
+            >
+              Unread
+            </button>
+          </div>
+        )}
         {showSortBar && !isInbox && (
           <div className="mrga-sort-tabs" role="group" aria-label="Feed sort">
             {SORT_OPTIONS.map((opt) => (
@@ -169,15 +205,26 @@ export function FeedPane({
                   <span>{formatRelativeTime(msg.createdUtc)}</span>
                 </div>
                 <p className="mrga-inbox-body">{msg.body}</p>
-                {msg.contextUrl && (
-                  <div className="mrga-inbox-actions">
-                    <button
-                      type="button"
-                      className="mrga-btn"
-                      onClick={() => onOpenInboxContext(msg)}
-                    >
-                      Open thread
-                    </button>
+                {(msg.contextUrl || (msg.isNew && onMarkInboxItemRead)) && (
+                  <div className="mrga-inbox-actions" style={{ gap: 8 }}>
+                    {msg.isNew && onMarkInboxItemRead && (
+                      <button
+                        type="button"
+                        className="mrga-btn"
+                        onClick={() => onMarkInboxItemRead(msg)}
+                      >
+                        Mark read
+                      </button>
+                    )}
+                    {msg.contextUrl && (
+                      <button
+                        type="button"
+                        className="mrga-btn"
+                        onClick={() => onOpenInboxContext(msg)}
+                      >
+                        Open thread
+                      </button>
+                    )}
                   </div>
                 )}
               </li>

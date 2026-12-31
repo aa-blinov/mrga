@@ -1,5 +1,6 @@
 export type FeedSort = 'best' | 'hot' | 'new' | 'top' | 'rising'
 export type CommentSort = 'confidence' | 'top' | 'new' | 'controversial'
+export type InboxFilter = 'all' | 'unread'
 
 export type RedditMedia =
   | { kind: 'none' }

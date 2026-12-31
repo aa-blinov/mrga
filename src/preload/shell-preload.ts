@@ -52,7 +52,9 @@ const bridge: MrgaBridge = {
   deleteCustomFeed: (path) => ipcRenderer.invoke(IPC.DELETE_CUSTOM_FEED, path),
   setSubscription: (subreddit, subscribe) =>
     ipcRenderer.invoke(IPC.SET_SUBSCRIPTION, subreddit, subscribe),
-  searchSubreddits: (query) => ipcRenderer.invoke(IPC.SEARCH_SUBREDDITS, query)
+  searchSubreddits: (query) => ipcRenderer.invoke(IPC.SEARCH_SUBREDDITS, query),
+  markInboxRead: (fullnames) => ipcRenderer.invoke(IPC.MARK_INBOX_READ, fullnames),
+  markAllInboxRead: (fullnames) => ipcRenderer.invoke(IPC.MARK_ALL_INBOX_READ, fullnames)
 }
 
 contextBridge.exposeInMainWorld('mrga', bridge)

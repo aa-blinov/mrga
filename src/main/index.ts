@@ -2,7 +2,7 @@ import { writeFileSync } from 'fs'
 import { join } from 'path'
 import { app, BrowserWindow, ipcMain, Menu, type MenuItemConstructorOptions } from 'electron'
 import type { AccountSnapshot } from '../core/reddit-dom'
-import type { CommentSort, FeedSort, RedditCustomFeed } from '../core/reddit-types'
+import type { CommentSort, FeedSort, InboxFilter, RedditCustomFeed } from '../core/reddit-types'
 import type { MrgaSettings } from '../core/settings-store'
 import type { NavSection } from '../core/url-router'
 import { sanitizeUserAgent } from '../core/url-router'
@@ -33,7 +33,10 @@ function registerIpcHandlers(vm: ViewManager): void {
   ipcMain.handle(IPC.TOGGLE_FOCUS_MODE, () => vm.toggleFocusMode())
   ipcMain.handle(IPC.SET_OVERLAY_OPEN, (_e, open: boolean) => vm.setOverlayOpen(open))
   ipcMain.handle(IPC.REFRESH_FEED, () => vm.refreshFeed())
-  ipcMain.handle(IPC.FETCH_FEED, (_e, params?: { after?: string | null }) => vm.fetchFeed(params))
+  ipcMain.handle(
+    IPC.FETCH_FEED,
+    (_e, params?: { after?: string | null; inboxFilter?: InboxFilter }) => vm.fetchFeed(params)
+  )
   ipcMain.handle(IPC.FETCH_THREAD, (_e, permalink: string, sort: CommentSort) =>
     vm.fetchThread(permalink, sort)
   )
@@ -62,6 +65,10 @@ function registerIpcHandlers(vm: ViewManager): void {
     vm.setSubscription(subreddit, subscribe)
   )
   ipcMain.handle(IPC.SEARCH_SUBREDDITS, (_e, query: string) => vm.searchSubreddits(query))
+  ipcMain.handle(IPC.MARK_INBOX_READ, (_e, fullnames: string[]) => vm.markInboxRead(fullnames))
+  ipcMain.handle(IPC.MARK_ALL_INBOX_READ, (_e, fullnames?: string[]) =>
+    vm.markAllInboxRead(fullnames)
+  )
 
   ipcMain.on(IPC.REDDIT_OPEN_THREAD, (_e, payload: { url: string; title: string }) => {
     vm.openThread(payload.url, payload.title)
