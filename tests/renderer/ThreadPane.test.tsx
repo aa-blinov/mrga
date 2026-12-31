@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { RedditComment, RedditPost } from '@core/reddit-types'
@@ -128,5 +128,34 @@ describe('ThreadPane', () => {
   it('renders clear empty state when no thread is selected', () => {
     render(<ThreadPane {...baseProps} thread={null} status="empty" />)
     expect(screen.getByRole('heading', { name: 'Select a post to read' })).toBeInTheDocument()
+  })
+
+  it('sets no-referrer on media images and shows fallback action on load error', async () => {
+    const user = userEvent.setup()
+    const onOpenExternal = vi.fn()
+    const imagePost: RedditPost = {
+      ...POST,
+      isSelf: false,
+      url: 'https://i.redd.it/duet.jpg',
+      media: { kind: 'image', url: 'https://i.redd.it/duet.jpg', width: 1200, height: 800 }
+    }
+
+    render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: imagePost, comments: COMMENTS, sort: 'confidence' }}
+        onOpenExternal={onOpenExternal}
+      />
+    )
+
+    const img = screen.getByRole('img', { name: 'Duet on CarPlay' })
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer')
+
+    fireEvent.error(img)
+    expect(screen.getByText('Could not load image preview.')).toBeInTheDocument()
+
+    const fallbackBtn = screen.getByRole('button', { name: 'Open image in browser' })
+    await user.click(fallbackBtn)
+    expect(onOpenExternal).toHaveBeenCalledWith('https://i.redd.it/duet.jpg')
   })
 })

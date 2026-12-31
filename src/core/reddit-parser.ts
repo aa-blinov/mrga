@@ -9,7 +9,9 @@ import type {
 } from './reddit-types'
 
 const SENTINEL_THUMBNAILS = new Set(['', 'self', 'default', 'nsfw', 'spoiler', 'image'])
+const PREVIEW_FALLBACK_THUMBNAILS = new Set(['', 'default', 'image'])
 const IMAGE_EXT_RE = /\.(?:jpe?g|png|gif|webp)(?:$|\?)/i
+const REDDIT_CDN_HOST_RE = /^(?:[a-z0-9-]+\.)*(?:redditmedia\.com|redd\.it)$/i
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
@@ -19,12 +21,67 @@ function unescapeUrl(raw: string): string {
   return raw.replace(/&amp;/g, '&')
 }
 
-function parseThumbnail(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  if (SENTINEL_THUMBNAILS.has(trimmed.toLowerCase())) return null
-  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) return null
-  return unescapeUrl(trimmed)
+function normalizeExternalUrl(raw: string): string | null {
+  let cleaned = unescapeUrl(raw.trim())
+  if (!cleaned) return null
+  if (cleaned.startsWith('//')) {
+    cleaned = `https:${cleaned}`
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(cleaned)
+  } catch {
+    return null
+  }
+  if (parsed.protocol === 'http:' && REDDIT_CDN_HOST_RE.test(parsed.hostname)) {
+    parsed.protocol = 'https:'
+    return parsed.toString()
+  }
+  if (parsed.protocol !== 'https:') return null
+  return cleaned
+}
+
+function pickPreviewThumbnail(data: Record<string, unknown>): string | null {
+  const preview = isRecord(data.preview) ? data.preview : null
+  const images = preview && Array.isArray(preview.images) ? preview.images : []
+  const first = isRecord(images[0]) ? images[0] : null
+  if (!first) return null
+
+  const resolutions = Array.isArray(first.resolutions) ? first.resolutions : []
+  const validRes: Array<{ url: string; width: number }> = []
+  for (const item of resolutions) {
+    if (!isRecord(item) || typeof item.url !== 'string') continue
+    const normalized = normalizeExternalUrl(item.url)
+    if (!normalized) continue
+    validRes.push({ url: normalized, width: typeof item.width === 'number' ? item.width : 0 })
+  }
+  if (validRes.length > 0) {
+    const sized = validRes.filter((r) => r.width >= 108).sort((a, b) => a.width - b.width)
+    return (sized[0] || validRes[0]).url
+  }
+
+  const source = isRecord(first.source) ? first.source : null
+  if (source && typeof source.url === 'string') {
+    return normalizeExternalUrl(source.url)
+  }
+  return null
+}
+
+function parseThumbnail(data: Record<string, unknown>): string | null {
+  const raw = data.thumbnail
+  const trimmed = typeof raw === 'string' ? raw.trim() : ''
+  const lower = trimmed.toLowerCase()
+
+  if (!SENTINEL_THUMBNAILS.has(lower)) {
+    return normalizeExternalUrl(trimmed)
+  }
+  if (lower === 'nsfw' || lower === 'spoiler' || Boolean(data.over_18) || Boolean(data.spoiler)) {
+    return null
+  }
+  if (PREVIEW_FALLBACK_THUMBNAILS.has(lower)) {
+    return pickPreviewThumbnail(data)
+  }
+  return null
 }
 
 function resolveMedia(data: Record<string, unknown>): RedditMedia {
@@ -38,8 +95,10 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
       if (!isRecord(meta) || !isRecord(meta.s)) continue
       const rawUrl = typeof meta.s.u === 'string' ? meta.s.u : typeof meta.s.gif === 'string' ? meta.s.gif : null
       if (!rawUrl) continue
+      const normalized = normalizeExternalUrl(rawUrl)
+      if (!normalized) continue
       items.push({
-        url: unescapeUrl(rawUrl),
+        url: normalized,
         caption: typeof entry.caption === 'string' ? entry.caption : undefined
       })
     }
@@ -52,36 +111,47 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
     const preview = isRecord(data.preview) ? data.preview : null
     const images = preview && Array.isArray(preview.images) ? preview.images : []
     const firstImg = isRecord(images[0]) && isRecord(images[0].source) ? images[0].source : null
-    const posterUrl = firstImg && typeof firstImg.url === 'string' ? unescapeUrl(firstImg.url) : undefined
+    const posterUrl =
+      firstImg && typeof firstImg.url === 'string'
+        ? normalizeExternalUrl(firstImg.url) ?? undefined
+        : undefined
     return { kind: 'video', url: unescapeUrl(redditVideo.fallback_url), posterUrl }
   }
 
-  const url = typeof data.url === 'string' ? unescapeUrl(data.url) : ''
+  const rawUrl = typeof data.url === 'string' ? unescapeUrl(data.url) : ''
   const isSelf = Boolean(data.is_self)
   const preview = isRecord(data.preview) ? data.preview : null
   const previewImages = preview && Array.isArray(preview.images) ? preview.images : []
   const previewSource =
     isRecord(previewImages[0]) && isRecord(previewImages[0].source) ? previewImages[0].source : null
 
-  if (!isSelf && (IMAGE_EXT_RE.test(url) || /^https?:\/\/i\.redd\.it\//i.test(url))) {
+  const normalizedImageUrl = normalizeExternalUrl(rawUrl)
+  if (
+    !isSelf &&
+    normalizedImageUrl &&
+    (IMAGE_EXT_RE.test(normalizedImageUrl) || /^https:\/\/i\.redd\.it\//i.test(normalizedImageUrl))
+  ) {
     const width = previewSource && typeof previewSource.width === 'number' ? previewSource.width : undefined
     const height = previewSource && typeof previewSource.height === 'number' ? previewSource.height : undefined
-    return { kind: 'image', url, width, height }
+    return { kind: 'image', url: normalizedImageUrl, width, height }
   }
 
   if (!isSelf && previewSource && typeof previewSource.url === 'string') {
-    return {
-      kind: 'image',
-      url: unescapeUrl(previewSource.url),
-      width: typeof previewSource.width === 'number' ? previewSource.width : undefined,
-      height: typeof previewSource.height === 'number' ? previewSource.height : undefined
+    const normalizedPreview = normalizeExternalUrl(previewSource.url)
+    if (normalizedPreview) {
+      return {
+        kind: 'image',
+        url: normalizedPreview,
+        width: typeof previewSource.width === 'number' ? previewSource.width : undefined,
+        height: typeof previewSource.height === 'number' ? previewSource.height : undefined
+      }
     }
   }
 
-  if (!isSelf && url && /^https?:\/\//i.test(url)) {
+  if (!isSelf && rawUrl && /^https?:\/\//i.test(rawUrl)) {
     return {
       kind: 'link',
-      url,
+      url: rawUrl,
       domain: typeof data.domain === 'string' ? data.domain : ''
     }
   }
@@ -110,7 +180,7 @@ export function parsePostData(data: Record<string, unknown>): RedditPost {
     likes,
     numComments: typeof data.num_comments === 'number' ? data.num_comments : 0,
     createdUtc: typeof data.created_utc === 'number' ? data.created_utc : 0,
-    thumbnailUrl: parseThumbnail(data.thumbnail),
+    thumbnailUrl: parseThumbnail(data),
     flairText: flairRaw || null,
     isSelf: Boolean(data.is_self),
     selftext: typeof data.selftext === 'string' ? data.selftext : '',

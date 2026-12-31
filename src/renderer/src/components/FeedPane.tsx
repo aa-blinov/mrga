@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { formatCompactScore, formatRelativeTime } from '@core/reddit-parser'
 import type { FeedSort, RedditInboxItem, RedditPost } from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
@@ -31,6 +32,44 @@ const SORT_OPTIONS: Array<{ id: FeedSort; label: string }> = [
   { id: 'new', label: 'New' },
   { id: 'top', label: 'Top' }
 ]
+
+function FeedThumbnail({
+  src,
+  title,
+  onClick
+}: {
+  src: string
+  title: string
+  onClick: () => void
+}) {
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    setFailed(false)
+  }, [src])
+
+  if (failed) return null
+
+  return (
+    <button
+      type="button"
+      className="mrga-post-thumb-btn"
+      aria-label={`Preview ${title}`}
+      onClick={onClick}
+    >
+      <img
+        src={src}
+        alt=""
+        width={56}
+        height={56}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        className="mrga-post-thumb"
+        onError={() => setFailed(true)}
+      />
+    </button>
+  )
+}
 
 export function FeedPane({
   sourceTitle,
@@ -187,21 +226,11 @@ export function FeedPane({
                   </div>
 
                   {post.thumbnailUrl && (
-                    <button
-                      type="button"
-                      className="mrga-post-thumb-btn"
-                      aria-label={`Preview ${post.title}`}
+                    <FeedThumbnail
+                      src={post.thumbnailUrl}
+                      title={post.title}
                       onClick={() => onSelectPost(post)}
-                    >
-                      <img
-                        src={post.thumbnailUrl}
-                        alt=""
-                        width={56}
-                        height={56}
-                        loading="lazy"
-                        className="mrga-post-thumb"
-                      />
-                    </button>
+                    />
                   )}
                 </li>
               )

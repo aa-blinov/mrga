@@ -161,6 +161,163 @@ describe('reddit-parser', () => {
         posterUrl: 'https://preview.redd.it/poster.jpg'
       })
     })
+
+    it('normalizes protocol-relative thumbnails and upgrades reddit CDN http URLs to https', () => {
+      const raw = {
+        data: {
+          after: null,
+          children: [
+            {
+              kind: 't3',
+              data: {
+                id: 'proto1',
+                name: 't3_proto1',
+                title: 'Protocol relative',
+                author: 'a',
+                subreddit: 'pics',
+                permalink: '/r/pics/comments/proto1/a/',
+                url: '//i.redd.it/full.jpg',
+                thumbnail: '//b.thumbs.redditmedia.com/thumb.jpg?a=1&amp;b=2'
+              }
+            },
+            {
+              kind: 't3',
+              data: {
+                id: 'http1',
+                name: 't3_http1',
+                title: 'HTTP reddit CDN',
+                author: 'b',
+                subreddit: 'pics',
+                permalink: '/r/pics/comments/http1/b/',
+                url: 'http://i.redd.it/pic.png',
+                thumbnail: 'http://b.thumbs.redditmedia.com/pic.jpg'
+              }
+            }
+          ]
+        }
+      }
+
+      const result = parseFeedListing(raw, 'r/pics')
+      expect(result.items[0].thumbnailUrl).toBe('https://b.thumbs.redditmedia.com/thumb.jpg?a=1&b=2')
+      expect(result.items[0].media).toEqual({
+        kind: 'image',
+        url: 'https://i.redd.it/full.jpg',
+        width: undefined,
+        height: undefined
+      })
+      expect(result.items[1].thumbnailUrl).toBe('https://b.thumbs.redditmedia.com/pic.jpg')
+      expect(result.items[1].media).toEqual({
+        kind: 'image',
+        url: 'https://i.redd.it/pic.png',
+        width: undefined,
+        height: undefined
+      })
+    })
+
+    it('falls back to preview resolution for default/image thumbnails unless nsfw or spoiler', () => {
+      const raw = {
+        data: {
+          after: null,
+          children: [
+            {
+              kind: 't3',
+              data: {
+                id: 'def1',
+                name: 't3_def1',
+                title: 'Default thumb with preview',
+                author: 'a',
+                subreddit: 'art',
+                permalink: '/r/art/comments/def1/a/',
+                url: 'https://i.redd.it/art.jpg',
+                thumbnail: 'default',
+                over_18: false,
+                spoiler: false,
+                preview: {
+                  images: [
+                    {
+                      source: { url: 'https://preview.redd.it/full.jpg?s=1', width: 1200, height: 900 },
+                      resolutions: [
+                        { url: 'https://preview.redd.it/tiny.jpg?s=1&amp;w=80', width: 80, height: 60 },
+                        { url: 'https://preview.redd.it/small.jpg?s=1&amp;w=108', width: 108, height: 81 },
+                        { url: 'https://preview.redd.it/med.jpg?s=1&amp;w=216', width: 216, height: 162 }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              kind: 't3',
+              data: {
+                id: 'img1',
+                name: 't3_img1',
+                title: 'Image sentinel fallback to source',
+                author: 'b',
+                subreddit: 'art',
+                permalink: '/r/art/comments/img1/b/',
+                url: 'https://i.redd.it/art2.jpg',
+                thumbnail: 'image',
+                preview: {
+                  images: [
+                    {
+                      source: { url: 'https://preview.redd.it/src2.jpg?a=1&amp;b=2', width: 800, height: 600 }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              kind: 't3',
+              data: {
+                id: 'nsfw1',
+                name: 't3_nsfw1',
+                title: 'NSFW post',
+                author: 'c',
+                subreddit: 'art',
+                permalink: '/r/art/comments/nsfw1/c/',
+                url: 'https://i.redd.it/nsfw.jpg',
+                thumbnail: 'nsfw',
+                over_18: true,
+                preview: {
+                  images: [
+                    {
+                      source: { url: 'https://preview.redd.it/nsfw.jpg', width: 800, height: 600 }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              kind: 't3',
+              data: {
+                id: 'sp1',
+                name: 't3_sp1',
+                title: 'Spoiler post',
+                author: 'd',
+                subreddit: 'art',
+                permalink: '/r/art/comments/sp1/d/',
+                url: 'https://i.redd.it/sp.jpg',
+                thumbnail: 'spoiler',
+                spoiler: true,
+                preview: {
+                  images: [
+                    {
+                      source: { url: 'https://preview.redd.it/sp.jpg', width: 800, height: 600 }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+
+      const result = parseFeedListing(raw, 'r/art')
+      expect(result.items[0].thumbnailUrl).toBe('https://preview.redd.it/small.jpg?s=1&w=108')
+      expect(result.items[1].thumbnailUrl).toBe('https://preview.redd.it/src2.jpg?a=1&b=2')
+      expect(result.items[2].thumbnailUrl).toBeNull()
+      expect(result.items[3].thumbnailUrl).toBeNull()
+    })
   })
 
   describe('parseInboxListing', () => {

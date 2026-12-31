@@ -187,26 +187,45 @@ function PostMedia({
   onOpenLightbox: (url: string) => void
 }) {
   const [slideIdx, setSlideIdx] = useState(0)
+  const [imgError, setImgError] = useState(false)
 
   useEffect(() => {
     setSlideIdx(0)
+    setImgError(false)
   }, [post.id])
 
+  useEffect(() => {
+    setImgError(false)
+  }, [slideIdx])
+
   if (post.media.kind === 'image') {
+    const imageUrl = post.media.url
+    if (imgError) {
+      return (
+        <div className="mrga-link-card">
+          <span>Could not load image preview.</span>
+          <button type="button" className="mrga-btn" onClick={() => onOpenExternal(imageUrl)}>
+            Open image in browser
+          </button>
+        </div>
+      )
+    }
     return (
       <div className="mrga-media-frame">
         <button
           type="button"
           className="mrga-media-img-btn"
           aria-label="Open image fullscreen"
-          onClick={() => onOpenLightbox(post.media.kind === 'image' ? post.media.url : '')}
+          onClick={() => onOpenLightbox(imageUrl)}
         >
           <img
-            src={post.media.url}
+            src={imageUrl}
             alt={post.title}
             className="mrga-media-img"
             width={post.media.width}
             height={post.media.height}
+            referrerPolicy="no-referrer"
+            onError={() => setImgError(true)}
           />
         </button>
       </div>
@@ -219,14 +238,29 @@ function PostMedia({
     if (!active) return null
     return (
       <div className="mrga-media-frame">
-        <button
-          type="button"
-          className="mrga-media-img-btn"
-          aria-label="Open gallery image fullscreen"
-          onClick={() => onOpenLightbox(active.url)}
-        >
-          <img src={active.url} alt={active.caption || post.title} className="mrga-media-img" />
-        </button>
+        {imgError ? (
+          <div className="mrga-link-card">
+            <span>Could not load image preview.</span>
+            <button type="button" className="mrga-btn" onClick={() => onOpenExternal(active.url)}>
+              Open image in browser
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="mrga-media-img-btn"
+            aria-label="Open gallery image fullscreen"
+            onClick={() => onOpenLightbox(active.url)}
+          >
+            <img
+              src={active.url}
+              alt={active.caption || post.title}
+              className="mrga-media-img"
+              referrerPolicy="no-referrer"
+              onError={() => setImgError(true)}
+            />
+          </button>
+        )}
         <div className="mrga-gallery-bar">
           <button
             type="button"
@@ -574,7 +608,12 @@ export function ThreadPane({
           >
             <IconClose />
           </button>
-          <img src={lightboxUrl} alt={post?.title || 'Preview'} className="mrga-lightbox-img" />
+          <img
+            src={lightboxUrl}
+            alt={post?.title || 'Preview'}
+            className="mrga-lightbox-img"
+            referrerPolicy="no-referrer"
+          />
         </div>
       )}
     </section>

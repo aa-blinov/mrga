@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { RedditPost } from '@core/reddit-types'
@@ -106,5 +106,15 @@ describe('FeedPane', () => {
     expect(screen.getByText('HTTP 503')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(onRetry).toHaveBeenCalledTimes(1)
+  })
+
+  it('sets no-referrer on thumbnails and hides broken images on error', () => {
+    const { container } = render(<FeedPane {...baseProps} />)
+    const img = container.querySelector('img.mrga-post-thumb')
+    expect(img).not.toBeNull()
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer')
+
+    fireEvent.error(img!)
+    expect(screen.queryByRole('button', { name: 'Preview Duet on Apple CarPlay' })).not.toBeInTheDocument()
   })
 })
