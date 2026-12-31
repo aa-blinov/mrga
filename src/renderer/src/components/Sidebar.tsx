@@ -176,7 +176,7 @@ export function Sidebar({
             <span className="mrga-nav-label">u/{account.username}</span>
           ) : !accountLoading ? (
             <div className="mrga-sidebar-note">
-              <p>Sign in to load your subscriptions and saved posts.</p>
+              <p>Sign in to start using the service.</p>
               <button type="button" className="mrga-btn mrga-btn-accent" onClick={onSignIn}>
                 Sign in
               </button>

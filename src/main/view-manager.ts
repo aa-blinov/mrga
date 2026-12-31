@@ -554,10 +554,38 @@ export class ViewManager {
     if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) return
 
     this.signInStage = 'login'
+    try {
+      await this.modernView.webContents.loadURL('https://www.reddit.com/login/')
+    } catch {
+      // Reveal view even if loadURL threw on a partial redirect
+    }
+
+    // Keep the login view hidden until the form hydrates so neither the feed nor a blank frame flashes.
+    for (let i = 0; i < 17; i++) {
+      if (this.signInStage !== 'login' || this.isDestroyed || this.win.isDestroyed()) return
+      try {
+        const hasInput = await this.modernView.webContents.executeJavaScript(`(() => {
+          const walk = (root) => {
+            for (const el of root.querySelectorAll('*')) {
+              if (el.tagName === 'INPUT') return true;
+              if (el.shadowRoot && walk(el.shadowRoot)) return true;
+            }
+            return false;
+          };
+          return walk(document);
+        })()`)
+        if (hasInput) break
+      } catch {
+        // Login page may still be initializing
+      }
+      await new Promise((resolve) => setTimeout(resolve, 150))
+    }
+
+    if (this.signInStage !== 'login' || this.isDestroyed || this.win.isDestroyed()) return
+
     this.modernOverlayUrl = 'https://www.reddit.com/login/'
     this.updateBounds()
     this.emitState()
-    this.safeLoadUrl(this.modernView, 'https://www.reddit.com/login/')
   }
 
   public refreshFeed(): void {

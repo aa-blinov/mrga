@@ -64,7 +64,7 @@ describe('Sidebar', () => {
     expect(screen.queryByRole('heading', { name: 'Subreddits' })).not.toBeInTheDocument()
     expect(screen.queryByText('Signed out')).not.toBeInTheDocument()
     const footer = container.querySelector('.mrga-sidebar-footer')
-    expect(footer).toHaveTextContent(/sign in to load your subscriptions/i)
+    expect(footer).toHaveTextContent(/sign in to start using the service/i)
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     expect(onSignIn).toHaveBeenCalledTimes(1)
   })
