@@ -46,7 +46,7 @@ describe('app-security', () => {
 
     expect(pkg.name).toBe('mrga')
     expect(pkg.productName).toBe('MRGA')
-    expect(pkg.version).toBe('1.1.2')
+    expect(pkg.version).toBe('1.1.3')
     expect(pkg.license).toBe('MIT')
     expect(pkg.author?.name).toBe('Alexander Blinov')
     expect(pkg.author?.email).toBe('148046819+aa-blinov@users.noreply.github.com')

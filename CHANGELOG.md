@@ -4,6 +4,16 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.3] - 2026-12-31
+
+### Added
+
+- Full Reddit Markdown parser (`src/core/markdown-parser.ts`) and renderer (`MarkdownText.tsx`) with zero external dependencies and safe React rendering.
+- GFM / Reddit tables (compact `|:-|:-:` delimiters, left/center/right alignment, escaped pipes, pipes inside inline code, and horizontal scrolling wrapper).
+- Ordered lists with custom `start` numbers, nested sub-lists, headings `h1` through `h6`, horizontal rules (`---`, `***`, `___`), fenced (` ``` ` / `~~~`) and 4-space indented code blocks, and recursive blockquotes.
+- Inline syntax support: bold+italic (`***`), underscore emphasis outside word boundaries (preserving `snake_case`), strikethrough (`~~`), superscript (`^(...)` and `^word`), interactive click-to-reveal spoilers (`>!text!<`), double-backtick inline code, backslash escapes, balanced-parenthesis links with protocol safety, and `r/` / `u/` auto-linking into MRGA's internal router.
+- Obsidian Studio (Dark) and Editorial Paper (Light) styles for all new Markdown elements.
+
 ## [1.1.2] - 2026-12-31
 
 ### Added

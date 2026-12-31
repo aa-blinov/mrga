@@ -89,4 +89,91 @@ describe('MarkdownText', () => {
     await user.click(link)
     expect(onOpenExternal).toHaveBeenCalledWith('https://en.wikipedia.org/wiki/SQLite_(software)')
   })
+
+  it('renders Reddit Markdown tables with inline code and alignment styles', () => {
+    const md = [
+      'After 1.2ish Billion tokens consumed',
+      '|Session / Window|Context|Median TTFT|Pure Decode|Effective tok/s|',
+      '|:-|:-:|-:|:-|:-|',
+      '|Running session (`12-30 08:00` baseline)|`129k`|`3.28s`|`61.3 tok/s`|`24.9`|',
+      '|Running session (`12-31 02:00`, now)|`640k`|`18.93s`|`32.5 tok/s`|`15.3`|',
+      '|Fresh test session (just now)|`15.4k`|`8.72s`|`30.0 tok/s`|`27.9`|'
+    ].join('\n')
+
+    const { container } = render(<MarkdownText text={md} onOpenExternal={vi.fn()} />)
+    const table = container.querySelector('table.mrga-md-table')
+    expect(table).not.toBeNull()
+    const headers = Array.from(table!.querySelectorAll('thead th'))
+    expect(headers.map((th) => th.textContent)).toEqual([
+      'Session / Window',
+      'Context',
+      'Median TTFT',
+      'Pure Decode',
+      'Effective tok/s'
+    ])
+    expect(headers[1]).toHaveStyle({ textAlign: 'center' })
+    expect(headers[2]).toHaveStyle({ textAlign: 'right' })
+    const rows = Array.from(table!.querySelectorAll('tbody tr'))
+    expect(rows).toHaveLength(3)
+    expect(rows[0].querySelectorAll('code.mrga-inline-code')).toHaveLength(5)
+    expect(rows[2].querySelectorAll('td')[4]).toHaveTextContent('27.9')
+  })
+
+  it('renders ordered lists, nested lists, headings h1-h6, hr, and indented code blocks', () => {
+    const md = [
+      '# Title',
+      '#### Subheading',
+      '---',
+      '2. Second',
+      '3. Third',
+      '  - Nested item',
+      '',
+      '    indented_code()'
+    ].join('\n')
+
+    const { container } = render(<MarkdownText text={md} onOpenExternal={vi.fn()} />)
+    expect(container.querySelector('h1.mrga-md-h1')).toHaveTextContent('Title')
+    expect(container.querySelector('h4.mrga-md-h4')).toHaveTextContent('Subheading')
+    expect(container.querySelector('hr.mrga-md-hr')).not.toBeNull()
+    const ol = container.querySelector('ol.mrga-md-ol')
+    expect(ol).toHaveAttribute('start', '2')
+    expect(ol?.querySelector('ul.mrga-md-list li')).toHaveTextContent('Nested item')
+    expect(container.querySelector('pre.mrga-code-block code')).toHaveTextContent(
+      'indented_code()'
+    )
+  })
+
+  it('supports strikethrough, superscript, interactive spoilers, snake_case safety, and r/ u/ auto-links', async () => {
+    const user = userEvent.setup()
+    const onOpenExternal = vi.fn()
+    const md =
+      'Use ~~old~~, ^(super script), ^fast, snake_case_name, >!hidden text!<, r/LocalLLaMA, and u/alice.'
+
+    const { container } = render(<MarkdownText text={md} onOpenExternal={onOpenExternal} />)
+
+    expect(container.querySelector('del.mrga-md-del')).toHaveTextContent('old')
+    const sups = Array.from(container.querySelectorAll('sup.mrga-md-sup')).map((s) => s.textContent)
+    expect(sups).toEqual(['super script', 'fast'])
+    expect(container.querySelector('em')).toBeNull()
+    expect(container.textContent).toContain('snake_case_name')
+
+    const spoiler = screen.getByRole('button', { name: /reveal spoiler/i })
+    expect(spoiler).toHaveAttribute('aria-expanded', 'false')
+    await user.click(spoiler)
+    expect(spoiler).toHaveAttribute('aria-expanded', 'true')
+    expect(spoiler).toHaveClass('is-revealed')
+
+    await user.click(screen.getByRole('link', { name: 'r/LocalLLaMA' }))
+    expect(onOpenExternal).toHaveBeenCalledWith('https://old.reddit.com/r/LocalLLaMA')
+    await user.click(screen.getByRole('link', { name: 'u/alice' }))
+    expect(onOpenExternal).toHaveBeenCalledWith('https://old.reddit.com/user/alice')
+  })
+
+  it('neutralizes unsafe javascript links instead of rendering clickable anchors', () => {
+    render(
+      <MarkdownText text="Click [bad](javascript:alert(1)) now." onOpenExternal={vi.fn()} />
+    )
+    expect(screen.queryByRole('link', { name: 'bad' })).not.toBeInTheDocument()
+    expect(screen.getByText('bad')).toBeInTheDocument()
+  })
 })
