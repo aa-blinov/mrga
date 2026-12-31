@@ -10,6 +10,7 @@ export type NavSection =
   | 'inbox'
 
 export type FeedSort = 'hot' | 'new' | 'top' | 'rising'
+export type RedditHost = 'old.reddit.com' | 'www.reddit.com'
 
 const REDDIT_PAGE_HOSTS = new Set([
   'reddit.com',
@@ -93,14 +94,42 @@ export function toModernRedditUrl(rawUrl: string): string {
   return rawUrl
 }
 
-export function buildSubredditUrl(input: string, sort?: FeedSort): string {
+export function sanitizeUserAgent(ua: string): string {
+  return ua
+    .replace(/\s+mrga\/[^\s]+/gi, '')
+    .replace(/\s+Electron\/[^\s]+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+}
+
+export function isAuthRedirectUrl(rawUrl: string): boolean {
+  const url = safeParseUrl(rawUrl)
+  if (!url) return false
+  const host = url.hostname.toLowerCase()
+  if (!REDDIT_PAGE_HOSTS.has(host)) return false
+  const path = url.pathname.toLowerCase()
+  return (
+    path.startsWith('/login') ||
+    path.startsWith('/register') ||
+    path.startsWith('/account') ||
+    path.startsWith('/sso') ||
+    url.searchParams.get('reason') === 'lor2'
+  )
+}
+
+export function buildSubredditUrl(
+  input: string,
+  sort?: FeedSort,
+  host: RedditHost = 'old.reddit.com'
+): string {
+  const base = `https://${host}`
   const trimmed = input.trim()
   if (!trimmed) {
-    return sort ? `https://old.reddit.com/${sort}/` : 'https://old.reddit.com/'
+    return sort ? `${base}/${sort}/` : `${base}/`
   }
 
   if (/\s/.test(trimmed)) {
-    return `https://old.reddit.com/search/?q=${encodeURIComponent(trimmed)}`
+    return `${base}/search/?q=${encodeURIComponent(trimmed)}`
   }
 
   const cleaned = trimmed
@@ -109,30 +138,33 @@ export function buildSubredditUrl(input: string, sort?: FeedSort): string {
     .toLowerCase()
 
   if (!cleaned || !/^[a-z0-9_]+$/i.test(cleaned)) {
-    return `https://old.reddit.com/search/?q=${encodeURIComponent(trimmed)}`
+    return `${base}/search/?q=${encodeURIComponent(trimmed)}`
   }
 
-  return sort
-    ? `https://old.reddit.com/r/${cleaned}/${sort}/`
-    : `https://old.reddit.com/r/${cleaned}/`
+  return sort ? `${base}/r/${cleaned}/${sort}/` : `${base}/r/${cleaned}/`
 }
 
-export function buildSectionUrl(section: NavSection, username?: string | null): string {
+export function buildSectionUrl(
+  section: NavSection,
+  username?: string | null,
+  host: RedditHost = 'old.reddit.com'
+): string {
+  const base = `https://${host}`
   const userSlug = username?.trim() || 'me'
   switch (section) {
     case 'home':
-      return 'https://old.reddit.com/'
+      return `${base}/`
     case 'popular':
-      return 'https://old.reddit.com/r/popular/'
+      return `${base}/r/popular/`
     case 'all':
-      return 'https://old.reddit.com/r/all/'
+      return `${base}/r/all/`
     case 'inbox':
-      return 'https://old.reddit.com/message/inbox/'
+      return `${base}/message/inbox/`
     case 'saved':
-      return `https://old.reddit.com/user/${encodeURIComponent(userSlug)}/saved/`
+      return `${base}/user/${encodeURIComponent(userSlug)}/saved/`
     case 'upvoted':
-      return `https://old.reddit.com/user/${encodeURIComponent(userSlug)}/upvoted/`
+      return `${base}/user/${encodeURIComponent(userSlug)}/upvoted/`
     case 'history':
-      return `https://old.reddit.com/user/${encodeURIComponent(userSlug)}/overview/`
+      return `${base}/user/${encodeURIComponent(userSlug)}/overview/`
   }
 }

@@ -3,6 +3,8 @@ import {
   buildSectionUrl,
   buildSubredditUrl,
   classifyUrl,
+  isAuthRedirectUrl,
+  sanitizeUserAgent,
   toModernRedditUrl,
   toOldRedditUrl
 } from '@core/url-router'
@@ -139,6 +141,49 @@ describe('url-router', () => {
       expect(buildSectionUrl('saved', null)).toBe('https://old.reddit.com/user/me/saved/')
       expect(buildSectionUrl('upvoted')).toBe('https://old.reddit.com/user/me/upvoted/')
       expect(buildSectionUrl('history')).toBe('https://old.reddit.com/user/me/overview/')
+    })
+
+    it('supports www.reddit.com host for logged-out fallback', () => {
+      expect(buildSectionUrl('home', null, 'www.reddit.com')).toBe('https://www.reddit.com/')
+      expect(buildSectionUrl('popular', null, 'www.reddit.com')).toBe(
+        'https://www.reddit.com/r/popular/'
+      )
+      expect(buildSectionUrl('saved', 'alice', 'www.reddit.com')).toBe(
+        'https://www.reddit.com/user/alice/saved/'
+      )
+      expect(buildSubredditUrl('r/rust', 'new', 'www.reddit.com')).toBe(
+        'https://www.reddit.com/r/rust/new/'
+      )
+      expect(buildSubredditUrl('sqlite wal', undefined, 'www.reddit.com')).toBe(
+        'https://www.reddit.com/search/?q=sqlite%20wal'
+      )
+    })
+  })
+
+  describe('sanitizeUserAgent', () => {
+    it('strips app name and Electron tokens to present a standard Chromium UA', () => {
+      const raw =
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) mrga/0.1.0 Chrome/134.0.6998.205 Electron/35.7.5 Safari/537.36'
+      expect(sanitizeUserAgent(raw)).toBe(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.6998.205 Safari/537.36'
+      )
+    })
+  })
+
+  describe('isAuthRedirectUrl', () => {
+    it('detects Reddit login, lor2, register, account, and sso redirects', () => {
+      expect(
+        isAuthRedirectUrl('https://old.reddit.com/login/?reason=lor2&dest=https%3A%2F%2Fold.reddit.com%2F')
+      ).toBe(true)
+      expect(isAuthRedirectUrl('https://www.reddit.com/login/')).toBe(true)
+      expect(isAuthRedirectUrl('https://www.reddit.com/register/')).toBe(true)
+      expect(isAuthRedirectUrl('https://old.reddit.com/account/sso')).toBe(true)
+    })
+
+    it('returns false for normal feeds, threads, and external URLs', () => {
+      expect(isAuthRedirectUrl('https://www.reddit.com/')).toBe(false)
+      expect(isAuthRedirectUrl('https://old.reddit.com/r/programming/')).toBe(false)
+      expect(isAuthRedirectUrl('https://example.com/login')).toBe(false)
     })
   })
 })
