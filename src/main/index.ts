@@ -43,6 +43,25 @@ function registerIpcHandlers(vm: ViewManager): void {
     vm.submitComment(parentFullname, text)
   )
   ipcMain.handle(IPC.RESOLVE_REDGIFS, (_e, slug: string) => vm.resolveRedgifs(slug))
+  ipcMain.handle(IPC.CREATE_CUSTOM_FEED, (_e, displayName: string, subreddits: string[]) =>
+    vm.createCustomFeed(displayName, subreddits)
+  )
+  ipcMain.handle(
+    IPC.UPDATE_CUSTOM_FEED,
+    (_e, path: string, displayName: string, subreddits: string[]) =>
+      vm.updateCustomFeed(path, displayName, subreddits)
+  )
+  ipcMain.handle(IPC.ADD_CUSTOM_FEED_SUBREDDIT, (_e, path: string, subreddit: string) =>
+    vm.addSubredditToCustomFeed(path, subreddit)
+  )
+  ipcMain.handle(IPC.REMOVE_CUSTOM_FEED_SUBREDDIT, (_e, path: string, subreddit: string) =>
+    vm.removeSubredditFromCustomFeed(path, subreddit)
+  )
+  ipcMain.handle(IPC.DELETE_CUSTOM_FEED, (_e, path: string) => vm.deleteCustomFeed(path))
+  ipcMain.handle(IPC.SET_SUBSCRIPTION, (_e, subreddit: string, subscribe: boolean) =>
+    vm.setSubscription(subreddit, subscribe)
+  )
+  ipcMain.handle(IPC.SEARCH_SUBREDDITS, (_e, query: string) => vm.searchSubreddits(query))
 
   ipcMain.on(IPC.REDDIT_OPEN_THREAD, (_e, payload: { url: string; title: string }) => {
     vm.openThread(payload.url, payload.title)

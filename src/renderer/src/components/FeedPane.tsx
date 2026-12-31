@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { formatCompactScore, formatRelativeTime } from '@core/reddit-parser'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { formatCompactScore, formatRelativeTime, isExternalDomain } from '@core/reddit-parser'
 import type { FeedSort, RedditInboxItem, RedditPost } from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
 
@@ -24,6 +24,9 @@ export interface FeedPaneProps {
   onLoadMore: () => void
   onRetry: () => void
   onOpenInboxContext: (item: RedditInboxItem) => void
+  onManageCustomFeed?: () => void
+  subscriptionState?: { subreddit: string; subscribed: boolean; busy?: boolean } | null
+  onToggleSubscription?: (subreddit: string, subscribe: boolean) => void
 }
 
 const SORT_OPTIONS: Array<{ id: FeedSort; label: string }> = [
@@ -60,8 +63,8 @@ function FeedThumbnail({
       <img
         src={src}
         alt=""
-        width={56}
-        height={56}
+        width={60}
+        height={60}
         loading="lazy"
         referrerPolicy="no-referrer"
         className="mrga-post-thumb"
@@ -91,14 +94,37 @@ export function FeedPane({
   onVote,
   onLoadMore,
   onRetry,
-  onOpenInboxContext
+  onOpenInboxContext,
+  onManageCustomFeed,
+  subscriptionState = null,
+  onToggleSubscription
 }: FeedPaneProps) {
   const isEmpty = isInbox ? inboxItems.length === 0 : items.length === 0
 
   return (
     <section className={`mrga-feed-pane density-${density}`} aria-label={`${sourceTitle} feed`}>
       <div className="mrga-pane-header">
-        <h2 className="mrga-pane-title">{sourceTitle}</h2>
+        <div className="mrga-pane-header-title-group">
+          <h2 className="mrga-pane-title">{sourceTitle}</h2>
+          {onManageCustomFeed && (
+            <button type="button" className="mrga-btn mrga-btn-sm" onClick={onManageCustomFeed}>
+              Manage
+            </button>
+          )}
+          {subscriptionState && onToggleSubscription && (
+            <button
+              type="button"
+              className={`mrga-btn mrga-btn-sm${subscriptionState.subscribed ? '' : ' mrga-btn-accent'}`}
+              disabled={subscriptionState.busy}
+              aria-pressed={subscriptionState.subscribed}
+              onClick={() =>
+                onToggleSubscription(subscriptionState.subreddit, !subscriptionState.subscribed)
+              }
+            >
+              {subscriptionState.subscribed ? 'Joined' : 'Join'}
+            </button>
+          )}
+        </div>
         {showSortBar && !isInbox && (
           <div className="mrga-sort-tabs" role="group" aria-label="Feed sort">
             {SORT_OPTIONS.map((opt) => (
@@ -207,19 +233,45 @@ export function FeedPane({
                     </button>
 
                     <div className="mrga-post-meta">
-                      {post.subreddit && (
-                        <button
-                          type="button"
-                          className="mrga-post-sub-btn"
-                          onClick={() => onSelectSubreddit(post.subreddit)}
-                        >
-                          r/{post.subreddit}
-                        </button>
-                      )}
-                      <span>u/{post.author}</span>
-                      {post.createdUtc > 0 && <span>{formatRelativeTime(post.createdUtc)}</span>}
-                      {post.domain && <span>{post.domain}</span>}
-                      <span>{post.numComments} comments</span>
+                      {(() => {
+                        const metaParts: ReactNode[] = []
+                        if (post.subreddit) {
+                          metaParts.push(
+                            <button
+                              key="sub"
+                              type="button"
+                              className="mrga-post-sub-btn"
+                              onClick={() => onSelectSubreddit(post.subreddit)}
+                            >
+                              r/{post.subreddit}
+                            </button>
+                          )
+                        }
+                        if (density === 'cozy' && post.author) {
+                          metaParts.push(<span key="author">u/{post.author}</span>)
+                        }
+                        if (post.createdUtc > 0) {
+                          metaParts.push(
+                            <span key="age">{formatRelativeTime(post.createdUtc)}</span>
+                          )
+                        }
+                        if (post.domain && isExternalDomain(post.domain)) {
+                          metaParts.push(<span key="domain">{post.domain}</span>)
+                        }
+                        metaParts.push(
+                          <span key="comments">{post.numComments} comments</span>
+                        )
+                        return metaParts.map((part, idx) => (
+                          <Fragment key={idx}>
+                            {idx > 0 && (
+                              <span className="mrga-meta-sep" aria-hidden="true">
+                                ·
+                              </span>
+                            )}
+                            {part}
+                          </Fragment>
+                        ))
+                      })()}
                       {post.flairText && <span className="mrga-flair">{post.flairText}</span>}
                       {post.over18 && <span className="mrga-nsfw-tag">NSFW</span>}
                     </div>

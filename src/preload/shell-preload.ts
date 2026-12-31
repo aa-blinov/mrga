@@ -40,7 +40,19 @@ const bridge: MrgaBridge = {
   save: (fullname, saved) => ipcRenderer.invoke(IPC.SAVE, fullname, saved),
   submitComment: (parentFullname, text) =>
     ipcRenderer.invoke(IPC.SUBMIT_COMMENT, parentFullname, text),
-  resolveRedgifs: (slug) => ipcRenderer.invoke(IPC.RESOLVE_REDGIFS, slug)
+  resolveRedgifs: (slug) => ipcRenderer.invoke(IPC.RESOLVE_REDGIFS, slug),
+  createCustomFeed: (displayName, subreddits) =>
+    ipcRenderer.invoke(IPC.CREATE_CUSTOM_FEED, displayName, subreddits),
+  updateCustomFeed: (path, displayName, subreddits) =>
+    ipcRenderer.invoke(IPC.UPDATE_CUSTOM_FEED, path, displayName, subreddits),
+  addSubredditToCustomFeed: (path, subreddit) =>
+    ipcRenderer.invoke(IPC.ADD_CUSTOM_FEED_SUBREDDIT, path, subreddit),
+  removeSubredditFromCustomFeed: (path, subreddit) =>
+    ipcRenderer.invoke(IPC.REMOVE_CUSTOM_FEED_SUBREDDIT, path, subreddit),
+  deleteCustomFeed: (path) => ipcRenderer.invoke(IPC.DELETE_CUSTOM_FEED, path),
+  setSubscription: (subreddit, subscribe) =>
+    ipcRenderer.invoke(IPC.SET_SUBSCRIPTION, subreddit, subscribe),
+  searchSubreddits: (query) => ipcRenderer.invoke(IPC.SEARCH_SUBREDDITS, query)
 }
 
 contextBridge.exposeInMainWorld('mrga', bridge)

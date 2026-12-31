@@ -115,4 +115,36 @@ describe('Sidebar', () => {
     await user.click(feedBtn)
     expect(onSelectCustomFeed).toHaveBeenCalledWith(customFeed)
   })
+
+  it('exposes create/manage buttons for custom feeds and add button for subreddits', async () => {
+    const user = userEvent.setup()
+    const onCreateCustomFeed = vi.fn()
+    const onManageCustomFeed = vi.fn()
+    const onAddSubreddit = vi.fn()
+    const customFeed = {
+      name: 'ai',
+      displayName: 'AI Research',
+      path: '/user/alice/m/ai/',
+      subreddits: ['localllama']
+    }
+
+    render(
+      <Sidebar
+        {...baseProps}
+        account={{ ...baseProps.account, customFeeds: [customFeed] }}
+        onCreateCustomFeed={onCreateCustomFeed}
+        onManageCustomFeed={onManageCustomFeed}
+        onAddSubreddit={onAddSubreddit}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Create custom feed' }))
+    expect(onCreateCustomFeed).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: 'Manage AI Research' }))
+    expect(onManageCustomFeed).toHaveBeenCalledWith(customFeed)
+
+    await user.click(screen.getByRole('button', { name: 'Add subreddit' }))
+    expect(onAddSubreddit).toHaveBeenCalledTimes(1)
+  })
 })

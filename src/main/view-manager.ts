@@ -8,9 +8,11 @@ import type {
   FeedSort,
   RedditCustomFeed,
   RedgifsResolveResult,
+  SubredditSuggestion,
   ThreadResult
 } from '../core/reddit-types'
 import {
+  normalizeSubredditName,
   recordRecentSubreddit,
   sanitizeSettings,
   toggleFavorite,
@@ -313,6 +315,149 @@ export class ViewManager {
 
   public async resolveRedgifs(slug: string): Promise<RedgifsResolveResult> {
     return this.redgifsResolver.resolve(slug)
+  }
+
+  public async createCustomFeed(
+    displayName: string,
+    subreddits: string[]
+  ): Promise<{ ok: boolean; feed?: RedditCustomFeed; error?: string }> {
+    const username = this.account.username
+    if (!username) return { ok: false, error: 'Sign in required to create custom feeds.' }
+    const res = await this.redditService.createCustomFeed(username, displayName, subreddits)
+    if (res.ok && res.feed) {
+      const nextFeeds = [...(this.account.customFeeds ?? []), res.feed].sort((a, b) =>
+        a.displayName.localeCompare(b.displayName)
+      )
+      this.account = { ...this.account, customFeeds: nextFeeds }
+      this.emitState()
+    }
+    return res
+  }
+
+  public async updateCustomFeed(
+    path: string,
+    displayName: string,
+    subreddits: string[]
+  ): Promise<{ ok: boolean; feed?: RedditCustomFeed; error?: string }> {
+    const res = await this.redditService.updateCustomFeed(path, displayName, subreddits)
+    if (res.ok && res.feed) {
+      const targetKey = path.trim().replace(/^\/+|\/+$/g, '').toLowerCase()
+      const nextFeeds = (this.account.customFeeds ?? [])
+        .map((f) =>
+          f.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase() === targetKey ? res.feed! : f
+        )
+        .sort((a, b) => a.displayName.localeCompare(b.displayName))
+      this.account = { ...this.account, customFeeds: nextFeeds }
+      if (
+        this.activeCustomFeed &&
+        this.activeCustomFeed.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase() === targetKey
+      ) {
+        this.activeCustomFeed = res.feed
+      }
+      this.emitState()
+    }
+    return res
+  }
+
+  public async addSubredditToCustomFeed(
+    path: string,
+    subreddit: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    const targetKey = path.trim().replace(/^\/+|\/+$/g, '').toLowerCase()
+    const existing = (this.account.customFeeds ?? []).find(
+      (f) => f.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase() === targetKey
+    )
+    const res = await this.redditService.addSubredditToCustomFeed(path, subreddit, existing)
+    if (res.ok) {
+      const cleanSub = normalizeSubredditName(subreddit)
+      const nextFeeds = (this.account.customFeeds ?? []).map((f) => {
+        if (f.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase() !== targetKey) return f
+        const subs = Array.from(new Set([...f.subreddits, cleanSub])).sort((a, b) =>
+          a.localeCompare(b)
+        )
+        const updated = { ...f, subreddits: subs }
+        if (
+          this.activeCustomFeed &&
+          this.activeCustomFeed.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase() === targetKey
+        ) {
+          this.activeCustomFeed = updated
+        }
+        return updated
+      })
+      this.account = { ...this.account, customFeeds: nextFeeds }
+      this.emitState()
+    }
+    return res
+  }
+
+  public async removeSubredditFromCustomFeed(
+    path: string,
+    subreddit: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    const targetKey = path.trim().replace(/^\/+|\/+$/g, '').toLowerCase()
+    const existing = (this.account.customFeeds ?? []).find(
+      (f) => f.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase() === targetKey
+    )
+    const res = await this.redditService.removeSubredditFromCustomFeed(path, subreddit, existing)
+    if (res.ok) {
+      const cleanSub = normalizeSubredditName(subreddit)
+      const nextFeeds = (this.account.customFeeds ?? []).map((f) => {
+        if (f.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase() !== targetKey) return f
+        const updated = { ...f, subreddits: f.subreddits.filter((s) => s !== cleanSub) }
+        if (
+          this.activeCustomFeed &&
+          this.activeCustomFeed.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase() === targetKey
+        ) {
+          this.activeCustomFeed = updated
+        }
+        return updated
+      })
+      this.account = { ...this.account, customFeeds: nextFeeds }
+      this.emitState()
+    }
+    return res
+  }
+
+  public async deleteCustomFeed(path: string): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.redditService.deleteCustomFeed(path)
+    if (res.ok) {
+      const targetKey = path.trim().replace(/^\/+|\/+$/g, '').toLowerCase()
+      const nextFeeds = (this.account.customFeeds ?? []).filter(
+        (f) => f.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase() !== targetKey
+      )
+      this.account = { ...this.account, customFeeds: nextFeeds }
+      if (
+        this.activeCustomFeed &&
+        this.activeCustomFeed.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase() === targetKey
+      ) {
+        this.navigateSection('home')
+        return res
+      }
+      this.emitState()
+    }
+    return res
+  }
+
+  public async setSubscription(
+    subreddit: string,
+    subscribe: boolean
+  ): Promise<{ ok: boolean; error?: string }> {
+    const cleanSub = normalizeSubredditName(subreddit)
+    const res = await this.redditService.setSubscription(cleanSub, subscribe)
+    if (res.ok && cleanSub) {
+      const subs = subscribe
+        ? Array.from(new Set([...this.account.subreddits, cleanSub])).sort((a, b) =>
+            a.localeCompare(b)
+          )
+        : this.account.subreddits.filter((s) => s !== cleanSub)
+      this.account = { ...this.account, subreddits: subs }
+      this.emitState()
+    }
+    return res
+  }
+
+  public async searchSubreddits(query: string): Promise<SubredditSuggestion[]> {
+    return this.redditService.searchSubreddits(query)
   }
 
   public async fetchThread(permalink: string, sort: CommentSort): Promise<ThreadResult> {

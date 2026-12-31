@@ -6,6 +6,7 @@ import type {
   FeedSort,
   RedditCustomFeed,
   RedgifsResolveResult,
+  SubredditSuggestion,
   ThreadResult
 } from '../core/reddit-types'
 import type { MrgaSettings } from '../core/settings-store'
@@ -65,6 +66,13 @@ export const IPC = {
   SAVE: 'mrga:save',
   SUBMIT_COMMENT: 'mrga:submit-comment',
   RESOLVE_REDGIFS: 'mrga:resolve-redgifs',
+  CREATE_CUSTOM_FEED: 'mrga:create-custom-feed',
+  UPDATE_CUSTOM_FEED: 'mrga:update-custom-feed',
+  ADD_CUSTOM_FEED_SUBREDDIT: 'mrga:add-custom-feed-subreddit',
+  REMOVE_CUSTOM_FEED_SUBREDDIT: 'mrga:remove-custom-feed-subreddit',
+  DELETE_CUSTOM_FEED: 'mrga:delete-custom-feed',
+  SET_SUBSCRIPTION: 'mrga:set-subscription',
+  SEARCH_SUBREDDITS: 'mrga:search-subreddits',
   // Preload -> Main internal events from modern WebContentsView
   REDDIT_OPEN_THREAD: 'mrga:reddit-open-thread',
   REDDIT_OPEN_EXTERNAL: 'mrga:reddit-open-external',
@@ -106,6 +114,29 @@ export interface MrgaBridge {
     text: string
   ) => Promise<{ ok: boolean; error?: string }>
   resolveRedgifs: (slug: string) => Promise<RedgifsResolveResult>
+  createCustomFeed: (
+    displayName: string,
+    subreddits: string[]
+  ) => Promise<{ ok: boolean; feed?: RedditCustomFeed; error?: string }>
+  updateCustomFeed: (
+    path: string,
+    displayName: string,
+    subreddits: string[]
+  ) => Promise<{ ok: boolean; feed?: RedditCustomFeed; error?: string }>
+  addSubredditToCustomFeed: (
+    path: string,
+    subreddit: string
+  ) => Promise<{ ok: boolean; error?: string }>
+  removeSubredditFromCustomFeed: (
+    path: string,
+    subreddit: string
+  ) => Promise<{ ok: boolean; error?: string }>
+  deleteCustomFeed: (path: string) => Promise<{ ok: boolean; error?: string }>
+  setSubscription: (
+    subreddit: string,
+    subscribe: boolean
+  ) => Promise<{ ok: boolean; error?: string }>
+  searchSubreddits: (query: string) => Promise<SubredditSuggestion[]>
 }
 
 declare global {

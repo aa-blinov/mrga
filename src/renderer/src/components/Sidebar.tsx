@@ -10,7 +10,9 @@ import {
   IconLayers,
   IconList,
   IconPin,
+  IconPlus,
   IconPopular,
+  IconSliders,
   IconUpvote
 } from './Icons'
 
@@ -25,6 +27,9 @@ export interface SidebarProps {
   onSelectSection: (section: NavSection) => void
   onSelectSubreddit: (subreddit: string) => void
   onSelectCustomFeed?: (feed: RedditCustomFeed) => void
+  onCreateCustomFeed?: () => void
+  onManageCustomFeed?: (feed: RedditCustomFeed) => void
+  onAddSubreddit?: () => void
   onToggleFavorite: (subreddit: string) => void
   onSignIn: () => void
 }
@@ -53,6 +58,9 @@ export function Sidebar({
   onSelectSection,
   onSelectSubreddit,
   onSelectCustomFeed,
+  onCreateCustomFeed,
+  onManageCustomFeed,
+  onAddSubreddit,
   onToggleFavorite,
   onSignIn
 }: SidebarProps) {
@@ -103,27 +111,58 @@ export function Sidebar({
             {PERSONAL_SECTIONS.map(renderSection)}
           </div>
 
-          {account.loggedIn && customFeeds.length > 0 && (
+          {account.loggedIn && !accountLoading && (
             <div className="mrga-nav-group">
-              <h2 className="mrga-nav-heading">Custom Feeds</h2>
-              {customFeeds.map((feed) => {
-                const isActive = activeCustomFeedPath === feed.path
-                return (
+              <div className="mrga-nav-heading-row">
+                <h2 className="mrga-nav-heading">Custom Feeds</h2>
+                {onCreateCustomFeed && (
                   <button
-                    key={feed.path}
                     type="button"
-                    className="mrga-nav-item"
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={() => onSelectCustomFeed?.(feed)}
+                    className="mrga-heading-action-btn"
+                    aria-label="Create custom feed"
+                    title="Create custom feed"
+                    onClick={onCreateCustomFeed}
                   >
-                    <IconLayers width={15} height={15} />
-                    <span className="mrga-nav-label">{feed.displayName}</span>
-                    {feed.subreddits.length > 0 && (
-                      <span className="mrga-nav-meta">{feed.subreddits.length}</span>
-                    )}
+                    <IconPlus width={13} height={13} />
                   </button>
-                )
-              })}
+                )}
+              </div>
+              {customFeeds.length === 0 ? (
+                <div className="mrga-sidebar-note">
+                  <p>No custom feeds yet.</p>
+                </div>
+              ) : (
+                customFeeds.map((feed) => {
+                  const isActive = activeCustomFeedPath === feed.path
+                  return (
+                    <div key={feed.path} className="mrga-nav-row">
+                      <button
+                        type="button"
+                        className="mrga-nav-item"
+                        aria-current={isActive ? 'page' : undefined}
+                        onClick={() => onSelectCustomFeed?.(feed)}
+                      >
+                        <IconLayers width={15} height={15} />
+                        <span className="mrga-nav-label">{feed.displayName}</span>
+                        {feed.subreddits.length > 0 && (
+                          <span className="mrga-nav-meta">{feed.subreddits.length}</span>
+                        )}
+                      </button>
+                      {onManageCustomFeed && (
+                        <button
+                          type="button"
+                          className="mrga-pin-btn"
+                          aria-label={`Manage ${feed.displayName}`}
+                          title={`Manage ${feed.displayName}`}
+                          onClick={() => onManageCustomFeed(feed)}
+                        >
+                          <IconSliders width={13} height={13} />
+                        </button>
+                      )}
+                    </div>
+                  )
+                })
+              )}
             </div>
           )}
 
@@ -160,7 +199,20 @@ export function Sidebar({
 
           {(accountLoading || account.loggedIn) && (
             <div className="mrga-nav-group">
-              <h2 className="mrga-nav-heading">Subreddits</h2>
+              <div className="mrga-nav-heading-row">
+                <h2 className="mrga-nav-heading">Subreddits</h2>
+                {account.loggedIn && !accountLoading && onAddSubreddit && (
+                  <button
+                    type="button"
+                    className="mrga-heading-action-btn"
+                    aria-label="Add subreddit"
+                    title="Add subreddit"
+                    onClick={onAddSubreddit}
+                  >
+                    <IconPlus width={13} height={13} />
+                  </button>
+                )}
+              </div>
               {accountLoading ? (
                 <div className="mrga-sidebar-note" role="status">
                   <p>Loading subscriptions from Reddit...</p>

@@ -91,6 +91,12 @@ export interface RedditCustomFeed {
   subreddits: string[]
 }
 
+export interface SubredditSuggestion {
+  name: string
+  title: string
+  subscribers: number
+}
+
 export interface FeedPageResult {
   items: RedditPost[]
   inboxItems?: RedditInboxItem[]

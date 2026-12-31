@@ -220,3 +220,33 @@ export function IconLayers(props: IconProps) {
     </svg>
   )
 }
+
+export function IconPlus(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <line x1="8" y1="3" x2="8" y2="13" />
+      <line x1="3" y1="8" x2="13" y2="8" />
+    </svg>
+  )
+}
+
+export function IconSliders(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <line x1="2.5" y1="5" x2="13.5" y2="5" />
+      <line x1="2.5" y1="11" x2="13.5" y2="11" />
+      <circle cx="5.75" cy="5" r="1.5" fill="var(--bg-sidebar)" />
+      <circle cx="10.25" cy="11" r="1.5" fill="var(--bg-sidebar)" />
+    </svg>
+  )
+}
+
+export function IconTrash(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="3 4.5 13 4.5" />
+      <path d="M5.5 4.5V3.25a.75.75 0 0 1 .75-.75h3.5a.75.75 0 0 1 .75.75V4.5" />
+      <path d="M4.25 4.5 4.85 12.75a1 1 0 0 0 1 .93h4.3a1 1 0 0 0 1-.93l.6-8.25" />
+    </svg>
+  )
+}

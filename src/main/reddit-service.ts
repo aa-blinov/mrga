@@ -2,9 +2,11 @@ import type { Session } from 'electron'
 import type { AccountSnapshot } from '../core/reddit-dom'
 import { parseOldRedditHtmlFeed } from '../core/reddit-html-parser'
 import {
+  buildCustomFeedSlug,
   parseCustomFeeds,
   parseFeedListing,
   parseInboxListing,
+  parseSubredditSearch,
   parseThreadResponse
 } from '../core/reddit-parser'
 import type {
@@ -12,8 +14,10 @@ import type {
   FeedPageResult,
   FeedSort,
   RedditCustomFeed,
+  SubredditSuggestion,
   ThreadResult
 } from '../core/reddit-types'
+import { normalizeSubredditName } from '../core/settings-store'
 import { isLoggedOutRedirectUrl, type NavSection } from '../core/url-router'
 
 export interface FetchFeedParams {
@@ -340,5 +344,246 @@ export class RedditService {
     const firstError = json?.json?.errors?.[0]
     if (firstError) return { ok: false, error: firstError[1] || firstError[0] }
     return { ok: true }
+  }
+
+  private normalizeMultiApiPath(rawPath: string): string {
+    return `/${rawPath.trim().replace(/^\/+|\/+$/g, '')}`
+  }
+
+  public async createCustomFeed(
+    username: string,
+    displayName: string,
+    subreddits: string[]
+  ): Promise<{ ok: boolean; feed?: RedditCustomFeed; error?: string }> {
+    const cleanName = displayName.trim()
+    if (!cleanName) return { ok: false, error: 'Feed name is required.' }
+    const uh = await this.ensureModhash()
+    if (!uh) return { ok: false, error: 'Sign in required to create custom feeds.' }
+
+    const slug = buildCustomFeedSlug(cleanName)
+    const cleanSubs = Array.from(
+      new Set(subreddits.map((s) => normalizeSubredditName(s)).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b))
+    const apiPath = `/user/${encodeURIComponent(username)}/m/${encodeURIComponent(slug)}`
+    const model = JSON.stringify({
+      display_name: cleanName,
+      subreddits: cleanSubs.map((name) => ({ name })),
+      visibility: 'private'
+    })
+    const body = new URLSearchParams({ model, uh })
+
+    try {
+      const res = await this.ses.fetch(`https://old.reddit.com/api/multi${apiPath}`, {
+        method: 'PUT',
+        headers: {
+          ...this.jsonHeaders(),
+          'X-Modhash': uh,
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: body.toString()
+      })
+      if (!res.ok) return { ok: false, error: `Reddit returned HTTP ${res.status}.` }
+      const parsed = parseCustomFeeds([await res.json()])[0]
+      const feed: RedditCustomFeed = parsed ?? {
+        name: slug,
+        displayName: cleanName,
+        path: `/user/${username}/m/${slug}/`,
+        subreddits: cleanSubs
+      }
+      return { ok: true, feed }
+    } catch {
+      return { ok: false, error: 'Could not create custom feed.' }
+    }
+  }
+
+  public async updateCustomFeed(
+    path: string,
+    displayName: string,
+    subreddits: string[]
+  ): Promise<{ ok: boolean; feed?: RedditCustomFeed; error?: string }> {
+    const cleanName = displayName.trim()
+    if (!cleanName) return { ok: false, error: 'Feed name is required.' }
+    const uh = await this.ensureModhash()
+    if (!uh) return { ok: false, error: 'Sign in required to update custom feeds.' }
+
+    const cleanPath = this.normalizeMultiApiPath(path)
+    const cleanSubs = Array.from(
+      new Set(subreddits.map((s) => normalizeSubredditName(s)).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b))
+    const model = JSON.stringify({
+      display_name: cleanName,
+      subreddits: cleanSubs.map((name) => ({ name }))
+    })
+    const body = new URLSearchParams({ model, uh })
+
+    try {
+      const res = await this.ses.fetch(`https://old.reddit.com/api/multi${cleanPath}`, {
+        method: 'PUT',
+        headers: {
+          ...this.jsonHeaders(),
+          'X-Modhash': uh,
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: body.toString()
+      })
+      if (!res.ok) return { ok: false, error: `Reddit returned HTTP ${res.status}.` }
+      const parsed = parseCustomFeeds([await res.json()])[0]
+      const feed: RedditCustomFeed = parsed ?? {
+        name: cleanPath.split('/').pop() || cleanName,
+        displayName: cleanName,
+        path: `${cleanPath}/`,
+        subreddits: cleanSubs
+      }
+      return { ok: true, feed }
+    } catch {
+      return { ok: false, error: 'Could not update custom feed.' }
+    }
+  }
+
+  public async addSubredditToCustomFeed(
+    path: string,
+    subreddit: string,
+    existingFeed?: RedditCustomFeed
+  ): Promise<{ ok: boolean; error?: string }> {
+    const cleanSub = normalizeSubredditName(subreddit)
+    if (!cleanSub) return { ok: false, error: 'Subreddit name is required.' }
+    const uh = await this.ensureModhash()
+    if (!uh) return { ok: false, error: 'Sign in required to edit custom feeds.' }
+
+    const cleanPath = this.normalizeMultiApiPath(path)
+    const body = new URLSearchParams({
+      model: JSON.stringify({ name: cleanSub }),
+      uh
+    })
+
+    try {
+      const res = await this.ses.fetch(
+        `https://old.reddit.com/api/multi${cleanPath}/r/${encodeURIComponent(cleanSub)}`,
+        {
+          method: 'PUT',
+          headers: {
+            ...this.jsonHeaders(),
+            'X-Modhash': uh,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
+        }
+      )
+      if (res.ok) return { ok: true }
+      if ((res.status === 403 || res.status === 405) && existingFeed) {
+        return this.updateCustomFeed(path, existingFeed.displayName, [
+          ...existingFeed.subreddits,
+          cleanSub
+        ])
+      }
+      return { ok: false, error: `Reddit returned HTTP ${res.status}.` }
+    } catch {
+      return { ok: false, error: 'Could not add subreddit to custom feed.' }
+    }
+  }
+
+  public async removeSubredditFromCustomFeed(
+    path: string,
+    subreddit: string,
+    existingFeed?: RedditCustomFeed
+  ): Promise<{ ok: boolean; error?: string }> {
+    const cleanSub = normalizeSubredditName(subreddit)
+    if (!cleanSub) return { ok: false, error: 'Subreddit name is required.' }
+    const uh = await this.ensureModhash()
+    if (!uh) return { ok: false, error: 'Sign in required to edit custom feeds.' }
+
+    const cleanPath = this.normalizeMultiApiPath(path)
+
+    try {
+      const res = await this.ses.fetch(
+        `https://old.reddit.com/api/multi${cleanPath}/r/${encodeURIComponent(cleanSub)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            ...this.jsonHeaders(),
+            'X-Modhash': uh
+          }
+        }
+      )
+      if (res.ok) return { ok: true }
+      if ((res.status === 403 || res.status === 405) && existingFeed) {
+        return this.updateCustomFeed(
+          path,
+          existingFeed.displayName,
+          existingFeed.subreddits.filter((s) => s !== cleanSub)
+        )
+      }
+      return { ok: false, error: `Reddit returned HTTP ${res.status}.` }
+    } catch {
+      return { ok: false, error: 'Could not remove subreddit from custom feed.' }
+    }
+  }
+
+  public async deleteCustomFeed(path: string): Promise<{ ok: boolean; error?: string }> {
+    const uh = await this.ensureModhash()
+    if (!uh) return { ok: false, error: 'Sign in required to delete custom feeds.' }
+    const cleanPath = this.normalizeMultiApiPath(path)
+
+    try {
+      const res = await this.ses.fetch(`https://old.reddit.com/api/multi${cleanPath}`, {
+        method: 'DELETE',
+        headers: {
+          ...this.jsonHeaders(),
+          'X-Modhash': uh
+        }
+      })
+      if (!res.ok) return { ok: false, error: `Reddit returned HTTP ${res.status}.` }
+      return { ok: true }
+    } catch {
+      return { ok: false, error: 'Could not delete custom feed.' }
+    }
+  }
+
+  public async setSubscription(
+    subreddit: string,
+    subscribe: boolean
+  ): Promise<{ ok: boolean; error?: string }> {
+    const cleanSub = normalizeSubredditName(subreddit)
+    if (!cleanSub) return { ok: false, error: 'Subreddit name is required.' }
+    const uh = await this.ensureModhash()
+    if (!uh) return { ok: false, error: 'Sign in required to manage subscriptions.' }
+
+    const body = new URLSearchParams({
+      action: subscribe ? 'sub' : 'unsub',
+      sr_name: cleanSub,
+      uh,
+      api_type: 'json'
+    })
+
+    try {
+      const res = await this.ses.fetch('https://old.reddit.com/api/subscribe', {
+        method: 'POST',
+        headers: {
+          ...this.jsonHeaders(),
+          'X-Modhash': uh,
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: body.toString()
+      })
+      if (!res.ok) return { ok: false, error: `Reddit returned HTTP ${res.status}.` }
+      return { ok: true }
+    } catch {
+      return { ok: false, error: 'Could not update subscription.' }
+    }
+  }
+
+  public async searchSubreddits(query: string): Promise<SubredditSuggestion[]> {
+    const q = query.trim().replace(/^\/?r\//i, '')
+    if (!q) return []
+    try {
+      const res = await this.ses.fetch(
+        `https://old.reddit.com/api/subreddit_autocomplete_v2.json?query=${encodeURIComponent(q)}&include_over_18=true&include_profiles=false&limit=8`,
+        { headers: this.jsonHeaders() }
+      )
+      if (!res.ok) return []
+      return parseSubredditSearch(await res.json())
+    } catch {
+      return []
+    }
   }
 }

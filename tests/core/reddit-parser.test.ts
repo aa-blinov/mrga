@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildCustomFeedSlug,
   formatCompactScore,
   formatRelativeTime,
+  isExternalDomain,
   parseCustomFeeds,
   parseFeedListing,
   parseInboxListing,
+  parseSubredditSearch,
   parseThreadResponse
 } from '@core/reddit-parser'
 
@@ -819,6 +822,86 @@ describe('reddit-parser', () => {
     it('returns empty array for non-array input', () => {
       expect(parseCustomFeeds(null)).toEqual([])
       expect(parseCustomFeeds({})).toEqual([])
+    })
+  })
+
+  describe('isExternalDomain', () => {
+    it('hides Reddit internal domains and keeps external link domains', () => {
+      expect(isExternalDomain('')).toBe(false)
+      expect(isExternalDomain('i.redd.it')).toBe(false)
+      expect(isExternalDomain('v.redd.it')).toBe(false)
+      expect(isExternalDomain('redd.it')).toBe(false)
+      expect(isExternalDomain('reddit.com')).toBe(false)
+      expect(isExternalDomain('old.reddit.com')).toBe(false)
+      expect(isExternalDomain('www.reddit.com')).toBe(false)
+      expect(isExternalDomain('self.ru_gamer')).toBe(false)
+      expect(isExternalDomain('github.com')).toBe(true)
+      expect(isExternalDomain('youtube.com')).toBe(true)
+      expect(isExternalDomain('v3.redgifs.com')).toBe(true)
+    })
+  })
+
+  describe('buildCustomFeedSlug', () => {
+    it('normalizes latin names, truncates to 50 chars, and hashes non-latin names', () => {
+      expect(buildCustomFeedSlug('Tech & AI')).toBe('tech_ai')
+      expect(buildCustomFeedSlug('  My-Feed 2026  ')).toBe('my_feed_2026')
+      expect(buildCustomFeedSlug('a'.repeat(80)).length).toBeLessThanOrEqual(50)
+      const cyrillicSlug = buildCustomFeedSlug('Новости')
+      expect(cyrillicSlug).toMatch(/^feed_[a-z0-9]+$/)
+      expect(cyrillicSlug.length).toBeLessThanOrEqual(50)
+    })
+  })
+
+  describe('parseSubredditSearch', () => {
+    it('parses t5 subreddit suggestions, skips user profiles, and deduplicates', () => {
+      const raw = {
+        data: {
+          children: [
+            {
+              kind: 't5',
+              data: {
+                display_name: 'rust',
+                title: 'The Rust Programming Language',
+                subscribers: 250000
+              }
+            },
+            {
+              kind: 't5',
+              data: {
+                display_name: 'Rust',
+                title: 'Duplicate case',
+                subscribers: 10
+              }
+            },
+            {
+              kind: 't5',
+              data: {
+                display_name: 'u_someuser',
+                title: 'Profile',
+                subscribers: 5
+              }
+            },
+            {
+              kind: 't5',
+              data: {
+                display_name: 'programming',
+                title: 'Computer Programming',
+                subscribers: 6000000
+              }
+            },
+            {
+              kind: 't3',
+              data: { display_name: 'ignored_post' }
+            }
+          ]
+        }
+      }
+
+      expect(parseSubredditSearch(raw)).toEqual([
+        { name: 'rust', title: 'The Rust Programming Language', subscribers: 250000 },
+        { name: 'programming', title: 'Computer Programming', subscribers: 6000000 }
+      ])
+      expect(parseSubredditSearch(null)).toEqual([])
     })
   })
 })

@@ -8,6 +8,7 @@ import type {
   RedditInboxItem,
   RedditMedia,
   RedditPost,
+  SubredditSuggestion,
   ThreadResult
 } from './reddit-types'
 
@@ -545,6 +546,61 @@ export function parseCustomFeeds(raw: unknown): RedditCustomFeed[] {
   }
 
   return feeds.sort((a, b) => a.displayName.localeCompare(b.displayName))
+}
+
+const INTERNAL_DOMAIN_RE = /^(?:(?:old|www|new|np|m)\.)?reddit\.com$/i
+
+export function isExternalDomain(domain: string): boolean {
+  const clean = domain.trim().toLowerCase()
+  if (!clean) return false
+  if (clean.startsWith('self.')) return false
+  if (INTERNAL_DOMAIN_RE.test(clean)) return false
+  if (clean === 'redd.it' || clean.endsWith('.redd.it')) return false
+  return true
+}
+
+export function buildCustomFeedSlug(displayName: string): string {
+  const trimmed = displayName.trim()
+  const latin = trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 50)
+  if (latin) return latin
+
+  let hash = 2166136261
+  for (let i = 0; i < trimmed.length; i += 1) {
+    hash ^= trimmed.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  const suffix = (hash >>> 0).toString(36)
+  return `feed_${suffix}`.slice(0, 50)
+}
+
+export function parseSubredditSearch(raw: unknown): SubredditSuggestion[] {
+  if (!isRecord(raw) || !isRecord(raw.data) || !Array.isArray(raw.data.children)) {
+    return []
+  }
+
+  const seen = new Set<string>()
+  const results: SubredditSuggestion[] = []
+  for (const child of raw.data.children) {
+    if (!isRecord(child) || child.kind !== 't5' || !isRecord(child.data)) continue
+    const data = child.data
+    const displayName = typeof data.display_name === 'string' ? data.display_name.trim() : ''
+    if (!displayName) continue
+    const lower = displayName.toLowerCase()
+    if (lower.startsWith('u_')) continue
+    if (seen.has(lower)) continue
+    seen.add(lower)
+
+    results.push({
+      name: lower,
+      title: typeof data.title === 'string' ? data.title.trim() : '',
+      subscribers: typeof data.subscribers === 'number' ? data.subscribers : 0
+    })
+  }
+  return results
 }
 
 export function formatRelativeTime(createdUtc: number, nowSec = Math.floor(Date.now() / 1000)): string {

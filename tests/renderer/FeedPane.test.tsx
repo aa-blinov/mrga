@@ -117,4 +117,59 @@ describe('FeedPane', () => {
     fireEvent.error(img!)
     expect(screen.queryByRole('button', { name: 'Preview Duet on Apple CarPlay' })).not.toBeInTheDocument()
   })
+
+  it('keeps compact meta clean by hiding author and internal reddit domains while showing them appropriately', () => {
+    const externalPost: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'ext1',
+      title: 'External GitHub link',
+      domain: 'github.com',
+      author: 'bob'
+    }
+
+    const { rerender } = render(<FeedPane {...baseProps} items={[SAMPLE_POST, externalPost]} density="compact" />)
+    expect(screen.queryByText('u/alice')).not.toBeInTheDocument()
+    expect(screen.queryByText('i.redd.it')).not.toBeInTheDocument()
+    expect(screen.getByText('github.com')).toBeInTheDocument()
+
+    rerender(<FeedPane {...baseProps} items={[SAMPLE_POST, externalPost]} density="cozy" />)
+    expect(screen.getByText('u/alice')).toBeInTheDocument()
+    expect(screen.queryByText('i.redd.it')).not.toBeInTheDocument()
+    expect(screen.getByText('github.com')).toBeInTheDocument()
+  })
+
+  it('renders header Manage and Join/Joined buttons when callbacks are supplied', async () => {
+    const user = userEvent.setup()
+    const onManageCustomFeed = vi.fn()
+    const onToggleSubscription = vi.fn()
+
+    const { rerender } = render(
+      <FeedPane
+        {...baseProps}
+        onManageCustomFeed={onManageCustomFeed}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Manage' }))
+    expect(onManageCustomFeed).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <FeedPane
+        {...baseProps}
+        subscriptionState={{ subreddit: 'rust', subscribed: false }}
+        onToggleSubscription={onToggleSubscription}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Join' }))
+    expect(onToggleSubscription).toHaveBeenCalledWith('rust', true)
+
+    rerender(
+      <FeedPane
+        {...baseProps}
+        subscriptionState={{ subreddit: 'rust', subscribed: true }}
+        onToggleSubscription={onToggleSubscription}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Joined' }))
+    expect(onToggleSubscription).toHaveBeenCalledWith('rust', false)
+  })
 })

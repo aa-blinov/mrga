@@ -18,6 +18,8 @@ import { DEFAULT_SETTINGS, type MrgaSettings } from '@core/settings-store'
 import type { NavSection } from '@core/url-router'
 import type { ShellStateSnapshot } from '@shared/ipc'
 import { AuthGate } from './components/AuthGate'
+import { AddSubredditModal } from './components/AddSubredditModal'
+import { CustomFeedModal } from './components/CustomFeedModal'
 import { FeedPane } from './components/FeedPane'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { SettingsDrawer } from './components/SettingsDrawer'
@@ -46,7 +48,13 @@ const INITIAL_STATE: ShellStateSnapshot = {
   platform: 'darwin'
 }
 
-type ActiveModal = 'none' | 'switcher' | 'settings' | 'shortcuts'
+type ActiveModal =
+  | 'none'
+  | 'switcher'
+  | 'settings'
+  | 'shortcuts'
+  | 'custom-feed'
+  | 'add-subreddit'
 
 function updateCommentInTree(
   comments: RedditComment[],
@@ -63,6 +71,8 @@ function updateCommentInTree(
 export function App() {
   const [state, setState] = useState<ShellStateSnapshot>(INITIAL_STATE)
   const [modal, setModal] = useState<ActiveModal>('none')
+  const [editingCustomFeedPath, setEditingCustomFeedPath] = useState<string | null>(null)
+  const [subBusy, setSubBusy] = useState(false)
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth)
   const [dragging, setDragging] = useState(false)
 
@@ -510,6 +520,93 @@ export function App() {
     state.activeSection !== 'upvoted' &&
     state.activeSection !== 'history'
 
+  const editingCustomFeed = useMemo<RedditCustomFeed | null>(() => {
+    if (!editingCustomFeedPath) return null
+    const target = editingCustomFeedPath.trim().replace(/^\/+|\/+$/g, '').toLowerCase()
+    return (
+      (state.account.customFeeds ?? []).find(
+        (f) => f.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase() === target
+      ) ?? null
+    )
+  }, [editingCustomFeedPath, state.account.customFeeds])
+
+  const activeSubscriptionState = useMemo(() => {
+    if (!state.activeSubreddit || !state.account.loggedIn) return null
+    const sub = state.activeSubreddit.toLowerCase()
+    return {
+      subreddit: sub,
+      subscribed: state.account.subreddits.some((s) => s.toLowerCase() === sub),
+      busy: subBusy
+    }
+  }, [state.activeSubreddit, state.account.loggedIn, state.account.subreddits, subBusy])
+
+  const handleToggleSubscription = useCallback(async (subreddit: string, subscribe: boolean) => {
+    const bridge = window.mrga
+    if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+    setSubBusy(true)
+    const res = await bridge.setSubscription(subreddit, subscribe)
+    setSubBusy(false)
+    return res
+  }, [])
+
+  const handleCreateCustomFeed = useCallback(
+    async (displayName: string, subreddits: string[]) => {
+      const bridge = window.mrga
+      if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+      const res = await bridge.createCustomFeed(displayName, subreddits)
+      if (res.ok && res.feed) {
+        handleSelectCustomFeed(res.feed)
+      }
+      return res
+    },
+    []
+  )
+
+  const handleUpdateCustomFeed = useCallback(
+    async (path: string, displayName: string, subreddits: string[]) => {
+      const bridge = window.mrga
+      if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+      const res = await bridge.updateCustomFeed(path, displayName, subreddits)
+      if (res.ok && stateRef.current.activeCustomFeed?.path === path) {
+        setFeedNonce((n) => n + 1)
+      }
+      return res
+    },
+    []
+  )
+
+  const handleAddSubToCustomFeed = useCallback(async (path: string, subreddit: string) => {
+    const bridge = window.mrga
+    if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+    const res = await bridge.addSubredditToCustomFeed(path, subreddit)
+    if (res.ok && stateRef.current.activeCustomFeed?.path === path) {
+      setFeedNonce((n) => n + 1)
+    }
+    return res
+  }, [])
+
+  const handleRemoveSubFromCustomFeed = useCallback(async (path: string, subreddit: string) => {
+    const bridge = window.mrga
+    if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+    const res = await bridge.removeSubredditFromCustomFeed(path, subreddit)
+    if (res.ok && stateRef.current.activeCustomFeed?.path === path) {
+      setFeedNonce((n) => n + 1)
+    }
+    return res
+  }, [])
+
+  const handleDeleteCustomFeed = useCallback(async (path: string) => {
+    const bridge = window.mrga
+    if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+    return bridge.deleteCustomFeed(path)
+  }, [])
+
+  const handleSearchSubreddits = useCallback(async (query: string) => {
+    const bridge = window.mrga
+    if (!bridge) return []
+    return bridge.searchSubreddits(query)
+  }, [])
+
   const feedPercent = useMemo(() => {
     const clamped = Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, state.settings.splitRatio))
     return `${(clamped * 100).toFixed(2)}%`
@@ -560,6 +657,15 @@ export function App() {
           onSelectSection={handleSelectSection}
           onSelectSubreddit={handleSelectSubreddit}
           onSelectCustomFeed={handleSelectCustomFeed}
+          onCreateCustomFeed={() => {
+            setEditingCustomFeedPath(null)
+            setModal('custom-feed')
+          }}
+          onManageCustomFeed={(feed) => {
+            setEditingCustomFeedPath(feed.path)
+            setModal('custom-feed')
+          }}
+          onAddSubreddit={() => setModal('add-subreddit')}
           onToggleFavorite={(sub) => window.mrga?.toggleFavorite(sub)}
           onSignIn={() => window.mrga?.openSignIn()}
         />
@@ -607,6 +713,18 @@ export function App() {
                       if (!item.contextUrl) return
                       window.mrga?.openThread(item.contextUrl, item.subject)
                       void loadThread(item.contextUrl, commentSort)
+                    }}
+                    onManageCustomFeed={
+                      state.activeCustomFeed
+                        ? () => {
+                            setEditingCustomFeedPath(state.activeCustomFeed!.path)
+                            setModal('custom-feed')
+                          }
+                        : undefined
+                    }
+                    subscriptionState={activeSubscriptionState}
+                    onToggleSubscription={(sub, subscribe) => {
+                      void handleToggleSubscription(sub, subscribe)
                     }}
                   />
                 </div>
@@ -702,6 +820,26 @@ export function App() {
       />
 
       <ShortcutsModal open={modal === 'shortcuts'} onClose={() => setModal('none')} />
+
+      <CustomFeedModal
+        open={modal === 'custom-feed'}
+        feed={editingCustomFeed}
+        onCreate={handleCreateCustomFeed}
+        onRename={handleUpdateCustomFeed}
+        onAddSubreddit={handleAddSubToCustomFeed}
+        onRemoveSubreddit={handleRemoveSubFromCustomFeed}
+        onDelete={handleDeleteCustomFeed}
+        onClose={() => setModal('none')}
+      />
+
+      <AddSubredditModal
+        open={modal === 'add-subreddit'}
+        subscribedSubreddits={state.account.subreddits}
+        onSearch={handleSearchSubreddits}
+        onSubscribe={handleToggleSubscription}
+        onOpenSubreddit={handleSelectSubreddit}
+        onClose={() => setModal('none')}
+      />
     </div>
   )
 }
