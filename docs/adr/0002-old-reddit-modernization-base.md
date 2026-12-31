@@ -22,3 +22,12 @@ Use **`old.reddit.com`** as the primary rendering base for both the Feed and Thr
 
 - Requires a strict URL classifier (`src/core/url-router.ts`) so login, OAuth, chat, gallery, and direct media URLs are never broken by blind redirects.
 - If Reddit ever deprecates `old.reddit.com`, the shell, layout bounds, settings, and network filter remain reusable while the DOM enhancer module would need a Shreddit adapter.
+
+## Amendment (2026-12-31)
+
+Live testing revealed that Reddit now redirects anonymous (logged-out) requests to `old.reddit.com/*` with `302 -> https://old.reddit.com/login/?reason=lor2&dest=...`, and `old.reddit.com/login/` returns `HTTP 403` on its own `/svc/shreddit/partial/.../login-step` fragment.
+
+To keep both anonymous browsing and sign-in working smoothly:
+- Strip `mrga/<version>` and `Electron/<version>` tokens from the session User-Agent (`sanitizeUserAgent`) so Reddit serves standard Chromium pages.
+- Detect `lor2` / auth redirects (`isAuthRedirectUrl`) and seamlessly fall back to modernized `www.reddit.com` (Shreddit) with matching Obsidian Studio / Editorial Paper CSS variables, hidden duplicate chrome, ad stripping, and split-pane click/keyboard wiring while logged out.
+- Route "Sign in" to `https://www.reddit.com/login/` (never `old.reddit.com/login/`), bootstrapping `www.reddit.com/` first if needed so the login form renders cleanly. Once sign-in completes, automatically upgrade the feed back to `old.reddit.com`.

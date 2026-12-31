@@ -537,3 +537,96 @@ button.save,
   background: var(--mrga-border-strong);
   border-radius: 4px;
 }
+
+/* Shreddit (www.reddit.com) logged-out fallback theme integration */
+html[data-mrga-theme='dark'] shreddit-app,
+html[data-mrga-theme='dark'] {
+  --color-neutral-background: #131416 !important;
+  --color-neutral-background-weak: #191b1e !important;
+  --color-neutral-background-strong: #191b1e !important;
+  --color-neutral-background-hover: #1d2025 !important;
+  --color-neutral-background-selected: #22252a !important;
+  --color-neutral-content: #eceeef !important;
+  --color-neutral-content-strong: #eceeef !important;
+  --color-neutral-content-weak: #9aa1a9 !important;
+  --color-neutral-border: #2b2f36 !important;
+  --color-neutral-border-weak: #2b2f36 !important;
+  --color-primary: #e06d3b !important;
+  --color-upvote-content: #e06d3b !important;
+  --color-downvote-content: #7ca8f8 !important;
+}
+
+html[data-mrga-theme='light'] shreddit-app,
+html[data-mrga-theme='light'] {
+  --color-neutral-background: #f7f4ee !important;
+  --color-neutral-background-weak: #efece4 !important;
+  --color-neutral-background-strong: #efece4 !important;
+  --color-neutral-background-hover: #e5dfd2 !important;
+  --color-neutral-background-selected: #eae4d8 !important;
+  --color-neutral-content: #1b1a18 !important;
+  --color-neutral-content-strong: #1b1a18 !important;
+  --color-neutral-content-weak: #5c5852 !important;
+  --color-neutral-border: #ddd7cc !important;
+  --color-neutral-border-weak: #ddd7cc !important;
+  --color-primary: #a63812 !important;
+  --color-upvote-content: #a63812 !important;
+  --color-downvote-content: #2557b8 !important;
+}
+
+reddit-header-large,
+#left-sidebar-container,
+#right-sidebar-container,
+left-nav-top-section,
+shreddit-ad-post,
+shreddit-comments-page-ad,
+shreddit-dynamic-ad-link,
+shreddit-feed-ad,
+pdp-right-rail,
+aside[aria-label*='Related'] {
+  display: none !important;
+}
+
+shreddit-app .grid-container,
+.subgrid-container,
+.main-container {
+  grid-template-columns: minmax(0, 1fr) !important;
+  max-width: none !important;
+  padding-top: 0 !important;
+  margin-top: 0 !important;
+}
+
+shreddit-app {
+  --shreddit-header-height: 0px !important;
+  background: var(--mrga-bg) !important;
+}
+
+shreddit-post {
+  position: relative !important;
+  display: block !important;
+  background: var(--mrga-bg) !important;
+  border-radius: 0 !important;
+  border-bottom: 1px solid var(--mrga-border) !important;
+  padding: 6px 10px !important;
+  margin: 0 !important;
+}
+
+html[data-mrga-density='cozy'] shreddit-post {
+  padding: 12px 14px !important;
+}
+
+shreddit-post.mrga-active-post,
+shreddit-post.mrga-kb-selected {
+  background: var(--mrga-elevated) !important;
+}
+
+shreddit-post.mrga-active-post::before,
+shreddit-post.mrga-kb-selected::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--mrga-accent);
+  z-index: 2;
+}

@@ -13,10 +13,13 @@ import {
   buildSectionUrl,
   buildSubredditUrl,
   classifyUrl,
+  isAuthRedirectUrl,
+  sanitizeUserAgent,
   toModernRedditUrl,
   toOldRedditUrl,
   type FeedSort,
-  type NavSection
+  type NavSection,
+  type RedditHost
 } from '../core/url-router'
 import { IPC, type ActiveThreadState, type ShellCommand, type ShellStateSnapshot } from '../shared/ipc'
 import { loadPersistedSettings, savePersistedSettings } from './settings-persistence'
@@ -51,10 +54,16 @@ export class ViewManager {
   private shellOverlayOpen = false
   private isNarrow = false
   private isDestroyed = false
+  private oldRedditRequiresAuth = false
+  private signingIn = false
+  private wwwBootstrapped = false
 
   constructor(win: BrowserWindow) {
     this.win = win
     this.settings = loadPersistedSettings()
+
+    const cleanUA = sanitizeUserAgent(this.partitionSession.getUserAgent())
+    this.partitionSession.setUserAgent(cleanUA)
 
     const redditPreload = join(__dirname, '../preload/reddit-preload.js')
     const basePrefs = {
@@ -117,6 +126,10 @@ export class ViewManager {
     return this.settings.theme === 'light' ? '#f7f4ee' : '#131416'
   }
 
+  private activeHost(): RedditHost {
+    return this.oldRedditRequiresAuth ? 'www.reddit.com' : 'old.reddit.com'
+  }
+
   private installNetworkFilter(): void {
     this.partitionSession.webRequest.onBeforeRequest((details, callback) => {
       if (shouldBlockRequest(details.url, this.settings.adBlockEnabled)) {
@@ -124,7 +137,7 @@ export class ViewManager {
         return
       }
 
-      if (details.resourceType === 'mainFrame') {
+      if (details.resourceType === 'mainFrame' && !this.oldRedditRequiresAuth) {
         const modernId = this.modernView.webContents.id
         if (details.webContentsId !== modernId) {
           const rewritten = toOldRedditUrl(details.url)
@@ -148,7 +161,8 @@ export class ViewManager {
           return { action: 'deny' }
         }
         if (kind === 'thread') {
-          this.openThread(toOldRedditUrl(url) ?? url, 'Reddit Thread')
+          const target = this.oldRedditRequiresAuth ? toModernRedditUrl(url) : (toOldRedditUrl(url) ?? url)
+          this.openThread(target, 'Reddit Thread')
           return { action: 'deny' }
         }
         return { action: 'allow' }
@@ -158,6 +172,49 @@ export class ViewManager {
     wireExternalPopups(this.feedView)
     wireExternalPopups(this.threadView)
     wireExternalPopups(this.modernView)
+
+    const handleFeedAuthRedirect = (url: string) => {
+      if (url.startsWith('https://www.reddit.com/') && !isAuthRedirectUrl(url)) {
+        this.wwwBootstrapped = true
+      }
+      if (!isAuthRedirectUrl(url)) return
+      if (this.oldRedditRequiresAuth) return
+      this.oldRedditRequiresAuth = true
+      const fallbackUrl = toModernRedditUrl(this.feedUrl)
+      this.feedUrl = fallbackUrl
+      this.feedView.webContents.loadURL(fallbackUrl).catch(() => undefined)
+      this.emitState()
+    }
+
+    this.feedView.webContents.on('will-redirect', (_event, url) => {
+      if (isAuthRedirectUrl(url)) {
+        handleFeedAuthRedirect(url)
+      }
+    })
+
+    this.feedView.webContents.on('did-navigate', (_event, url) => {
+      handleFeedAuthRedirect(url)
+    })
+
+    this.modernView.webContents.on('did-navigate', (_event, url) => {
+      if (url.startsWith('https://www.reddit.com/') && !isAuthRedirectUrl(url)) {
+        this.wwwBootstrapped = true
+      }
+      if (!this.signingIn) return
+      if (
+        classifyUrl(url) === 'feed' &&
+        !isAuthRedirectUrl(url) &&
+        !url.includes('js_challenge=1')
+      ) {
+        this.signingIn = false
+        this.oldRedditRequiresAuth = false
+        this.modernOverlayUrl = null
+        this.feedUrl = 'https://old.reddit.com/'
+        this.updateBounds()
+        this.emitState()
+        this.feedView.webContents.loadURL(this.feedUrl).catch(() => undefined)
+      }
+    })
 
     this.feedView.webContents.on('did-fail-load', (_event, errorCode) => {
       if (errorCode === -3) return
@@ -289,7 +346,7 @@ export class ViewManager {
     this.modernOverlayUrl = null
     this.activeSection = section
     this.activeSubreddit = null
-    this.feedUrl = buildSectionUrl(section, this.account.username)
+    this.feedUrl = buildSectionUrl(section, this.account.username, this.activeHost())
     this.feedView.webContents.loadURL(this.feedUrl).catch(() => undefined)
     this.updateBounds()
     this.emitState()
@@ -302,7 +359,11 @@ export class ViewManager {
     this.activeSubreddit = clean || null
     this.settings = recordRecentSubreddit(this.settings, clean)
     savePersistedSettings(this.settings)
-    this.feedUrl = buildSubredditUrl(clean, this.feedSort === 'hot' ? undefined : this.feedSort)
+    this.feedUrl = buildSubredditUrl(
+      clean,
+      this.feedSort === 'hot' ? undefined : this.feedSort,
+      this.activeHost()
+    )
     this.feedView.webContents.loadURL(this.feedUrl).catch(() => undefined)
     this.updateBounds()
     this.emitState()
@@ -312,7 +373,7 @@ export class ViewManager {
     this.modernOverlayUrl = null
     this.activeSection = null
     this.activeSubreddit = null
-    this.feedUrl = buildSubredditUrl(query)
+    this.feedUrl = buildSubredditUrl(query, undefined, this.activeHost())
     this.feedView.webContents.loadURL(this.feedUrl).catch(() => undefined)
     this.updateBounds()
     this.emitState()
@@ -321,7 +382,7 @@ export class ViewManager {
   public setSort(sort: FeedSort): void {
     this.feedSort = sort
     if (this.activeSubreddit) {
-      this.feedUrl = buildSubredditUrl(this.activeSubreddit, sort)
+      this.feedUrl = buildSubredditUrl(this.activeSubreddit, sort, this.activeHost())
       this.feedView.webContents.loadURL(this.feedUrl).catch(() => undefined)
     }
     this.emitState()
@@ -329,7 +390,9 @@ export class ViewManager {
 
   public openThread(url: string, title: string): void {
     this.modernOverlayUrl = null
-    const targetUrl = toOldRedditUrl(url) ?? url
+    const targetUrl = this.oldRedditRequiresAuth
+      ? toModernRedditUrl(url)
+      : (toOldRedditUrl(url) ?? url)
     this.thread = {
       url: targetUrl,
       title: title || 'Reddit Thread',
@@ -367,16 +430,33 @@ export class ViewManager {
   }
 
   public closeModern(): void {
+    this.signingIn = false
     this.modernOverlayUrl = null
     this.updateBounds()
     this.emitState()
   }
 
   public openSignIn(): void {
+    this.signingIn = true
     this.modernOverlayUrl = 'https://www.reddit.com/login/'
     this.updateBounds()
     this.emitState()
-    this.modernView.webContents.loadURL(this.modernOverlayUrl).catch(() => undefined)
+
+    const loadLogin = () => {
+      this.modernView.webContents.loadURL('https://www.reddit.com/login/').catch(() => undefined)
+    }
+
+    if (!this.wwwBootstrapped) {
+      this.modernView.webContents
+        .loadURL('https://www.reddit.com/')
+        .then(() => {
+          this.wwwBootstrapped = true
+          if (this.signingIn) loadLogin()
+        })
+        .catch(() => loadLogin())
+    } else {
+      loadLogin()
+    }
   }
 
   public refreshFeed(): void {

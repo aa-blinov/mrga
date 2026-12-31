@@ -4,6 +4,7 @@ import {
   enhanceCommentTree,
   extractAccountState,
   handleRedditKeydown,
+  shouldEnhanceUrl,
   wireFeedInteractions
 } from '../core/reddit-dom'
 import type { MrgaSettings } from '../core/settings-store'
@@ -58,10 +59,12 @@ function isRedditHost(): boolean {
 
 function initRedditEnhancements(): void {
   if (!isRedditHost()) return
+  if (!shouldEnhanceUrl(window.location.href)) return
+
   injectStyles()
 
   const host = window.location.hostname.toLowerCase()
-  if (host !== 'old.reddit.com') return
+  const isOldReddit = host === 'old.reddit.com'
 
   cleanupRedditDom(document, pane)
 
@@ -74,9 +77,25 @@ function initRedditEnhancements(): void {
         ipcRenderer.send(REDDIT_IPC.REDDIT_OPEN_EXTERNAL, url)
       }
     })
-    const snapshot = extractAccountState(document)
-    ipcRenderer.send(REDDIT_IPC.REDDIT_ACCOUNT_SNAPSHOT, snapshot)
-  } else {
+
+    if (isOldReddit) {
+      const snapshot = extractAccountState(document)
+      ipcRenderer.send(REDDIT_IPC.REDDIT_ACCOUNT_SNAPSHOT, snapshot)
+    } else {
+      ipcRenderer.send(REDDIT_IPC.REDDIT_ACCOUNT_SNAPSHOT, {
+        loggedIn: false,
+        username: null,
+        unreadCount: 0,
+        subreddits: []
+      })
+      if (document.body) {
+        const adObserver = new MutationObserver(() => {
+          cleanupRedditDom(document, pane)
+        })
+        adObserver.observe(document.body, { childList: true, subtree: true })
+      }
+    }
+  } else if (isOldReddit) {
     enhanceCommentTree(document)
     const commentArea = document.querySelector('.commentarea')
     if (commentArea) {
@@ -85,6 +104,11 @@ function initRedditEnhancements(): void {
       })
       observer.observe(commentArea, { childList: true, subtree: true })
     }
+  } else if (document.body) {
+    const adObserver = new MutationObserver(() => {
+      cleanupRedditDom(document, pane)
+    })
+    adObserver.observe(document.body, { childList: true, subtree: true })
   }
 
   window.addEventListener(
