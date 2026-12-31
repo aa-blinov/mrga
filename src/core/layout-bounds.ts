@@ -10,6 +10,7 @@ export interface LayoutInput {
   focusMode: boolean
   modernOverlayUrl: string | null
   shellOverlayOpen: boolean
+  authRequired?: boolean
   topBarHeight?: number
   sidebarWidth?: number
   splitterWidth?: number
@@ -89,6 +90,19 @@ export function computeLayoutBounds(input: LayoutInput): LayoutOutput {
         height: contentHeight,
         visible: true
       },
+      splitterX: 0,
+      splitterVisible: false,
+      isNarrow,
+      sidebarActualWidth,
+      detailHeaderRect: hiddenRect()
+    }
+  }
+
+  if (input.authRequired) {
+    return {
+      feed: hiddenRect(),
+      thread: hiddenRect(),
+      modern: hiddenRect(),
       splitterX: 0,
       splitterVisible: false,
       isNarrow,

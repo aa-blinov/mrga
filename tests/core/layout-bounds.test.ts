@@ -105,4 +105,22 @@ describe('layout-bounds', () => {
     expect(out.splitterVisible).toBe(false)
     expect(out.modern).toEqual({ x: 228, y: 44, width: 1172, height: 856, visible: true })
   })
+
+  it('hides all native views when authRequired is true and no modernOverlayUrl is open', () => {
+    const out = computeLayoutBounds(baseInput({ authRequired: true, modernOverlayUrl: null }))
+    expect(out.feed.visible).toBe(false)
+    expect(out.thread.visible).toBe(false)
+    expect(out.modern.visible).toBe(false)
+    expect(out.splitterVisible).toBe(false)
+    expect(out.detailHeaderRect.visible).toBe(false)
+  })
+
+  it('shows modern view when authRequired is true and sign-in overlay is active', () => {
+    const out = computeLayoutBounds(
+      baseInput({ authRequired: true, modernOverlayUrl: 'https://www.reddit.com/login/' })
+    )
+    expect(out.feed.visible).toBe(false)
+    expect(out.thread.visible).toBe(false)
+    expect(out.modern).toEqual({ x: 228, y: 44, width: 1172, height: 856, visible: true })
+  })
 })
