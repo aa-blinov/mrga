@@ -2,6 +2,7 @@ import type {
   CommentSort,
   FeedPageResult,
   RedditComment,
+  RedditCommentMedia,
   RedditInboxItem,
   RedditMedia,
   RedditPost,
@@ -12,6 +13,9 @@ const SENTINEL_THUMBNAILS = new Set(['', 'self', 'default', 'nsfw', 'spoiler', '
 const PREVIEW_FALLBACK_THUMBNAILS = new Set(['', 'default', 'image'])
 const IMAGE_EXT_RE = /\.(?:jpe?g|png|gif|webp)(?:$|\?)/i
 const REDDIT_CDN_HOST_RE = /^(?:[a-z0-9-]+\.)*(?:redditmedia\.com|redd\.it)$/i
+const COMMENT_IMAGE_HOST_RE = /^(?:i\.redd\.it|preview\.redd\.it|i\.imgur\.com|i\.giphy\.com|media\d*\.giphy\.com)$/i
+const COMMENT_EMBED_RE = /!\[(img|gif)\]\(([^)\s]+)\)/gi
+const MD_LINK_RE = /\[[^\]]+\]\((https?:\/\/[^)\s]+)\)/gi
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
@@ -191,6 +195,138 @@ export function parsePostData(data: Record<string, unknown>): RedditPost {
   }
 }
 
+function isCommentImageUrl(url: string): boolean {
+  if (IMAGE_EXT_RE.test(url)) return true
+  try {
+    const parsed = new URL(url)
+    return COMMENT_IMAGE_HOST_RE.test(parsed.hostname)
+  } catch {
+    return false
+  }
+}
+
+function parseCommentMedia(
+  data: Record<string, unknown>,
+  rawBody: string
+): { body: string; media: RedditCommentMedia[] } {
+  const metadataMap = new Map<string, RedditCommentMedia>()
+  const mediaMetadata = isRecord(data.media_metadata) ? data.media_metadata : null
+
+  if (mediaMetadata) {
+    for (const [key, entry] of Object.entries(mediaMetadata)) {
+      if (!isRecord(entry)) continue
+      const source = isRecord(entry.s) ? entry.s : null
+      const rawUrl =
+        source && typeof source.gif === 'string'
+          ? source.gif
+          : source && typeof source.u === 'string'
+            ? source.u
+            : typeof entry.ext === 'string'
+              ? entry.ext
+              : null
+      if (!rawUrl) continue
+      const url = normalizeExternalUrl(rawUrl)
+      if (!url) continue
+
+      const isGif =
+        entry.e === 'AnimatedImage' ||
+        Boolean(source && typeof source.gif === 'string') ||
+        /\.gif(?:$|\?)/i.test(url) ||
+        key.toLowerCase().startsWith('giphy|')
+
+      const item: RedditCommentMedia = {
+        id: key,
+        kind: isGif ? 'gif' : 'image',
+        url
+      }
+      if (source && typeof source.x === 'number') item.width = source.x
+      if (source && typeof source.y === 'number') item.height = source.y
+      metadataMap.set(key, item)
+    }
+  }
+
+  const media: RedditCommentMedia[] = []
+  const seenUrls = new Set<string>()
+  const addMedia = (item: RedditCommentMedia) => {
+    if (seenUrls.has(item.url)) return
+    seenUrls.add(item.url)
+    media.push(item)
+  }
+
+  const cleanedBody = rawBody.replace(COMMENT_EMBED_RE, (_full, kind: string, target: string) => {
+    const trimmedTarget = target.trim()
+    const parts = trimmedTarget.split('|')
+    const baseKey = parts.length >= 2 && parts[0].toLowerCase() === 'giphy' ? `${parts[0]}|${parts[1]}` : trimmedTarget
+    const metaItem = metadataMap.get(trimmedTarget) || metadataMap.get(baseKey)
+
+    if (metaItem) {
+      addMedia(metaItem)
+      return ''
+    }
+
+    if (parts.length >= 2 && parts[0].toLowerCase() === 'giphy' && parts[1]) {
+      const giphyId = parts[1]
+      addMedia({
+        id: `giphy|${giphyId}`,
+        kind: 'gif',
+        url: `https://media.giphy.com/media/${encodeURIComponent(giphyId)}/giphy.gif`
+      })
+      return ''
+    }
+
+    const normalized = normalizeExternalUrl(trimmedTarget)
+    if (normalized && isCommentImageUrl(normalized)) {
+      addMedia({
+        id: `embed-${media.length}`,
+        kind: kind.toLowerCase() === 'gif' || /\.gif(?:$|\?)/i.test(normalized) ? 'gif' : 'image',
+        url: normalized
+      })
+      return ''
+    }
+
+    return _full
+  })
+
+  for (const metaItem of metadataMap.values()) {
+    addMedia(metaItem)
+  }
+
+  let inlineIdx = 0
+  const keptLines: string[] = []
+  for (const line of cleanedBody.split('\n')) {
+    const trimmed = line.trim()
+    if (/^(?:https?:)?\/\//i.test(trimmed) && !/\s/.test(trimmed)) {
+      const normalized = normalizeExternalUrl(trimmed)
+      if (normalized && isCommentImageUrl(normalized)) {
+        addMedia({
+          id: `inline-${inlineIdx++}`,
+          kind: /\.gif(?:$|\?)/i.test(normalized) ? 'gif' : 'image',
+          url: normalized
+        })
+        continue
+      }
+    }
+
+    let match: RegExpExecArray | null
+    MD_LINK_RE.lastIndex = 0
+    while ((match = MD_LINK_RE.exec(line)) !== null) {
+      const normalized = normalizeExternalUrl(match[1])
+      if (normalized && isCommentImageUrl(normalized)) {
+        addMedia({
+          id: `inline-${inlineIdx++}`,
+          kind: /\.gif(?:$|\?)/i.test(normalized) ? 'gif' : 'image',
+          url: normalized
+        })
+      }
+    }
+
+    keptLines.push(line)
+  }
+
+  const body = keptLines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  return { body, media }
+}
+
 function parseCommentsListing(listing: unknown, fallbackDepth = 0): RedditComment[] {
   if (!isRecord(listing) || !isRecord(listing.data) || !Array.isArray(listing.data.children)) {
     return []
@@ -203,11 +339,14 @@ function parseCommentsListing(listing: unknown, fallbackDepth = 0): RedditCommen
     const id = typeof data.id === 'string' ? data.id : ''
     const depth = typeof data.depth === 'number' ? data.depth : fallbackDepth
     const likes = data.likes === true ? true : data.likes === false ? false : null
+    const rawBody = typeof data.body === 'string' ? data.body : ''
+    const parsedMedia = parseCommentMedia(data, rawBody)
+
     comments.push({
       id,
       fullname: typeof data.name === 'string' ? data.name : `t1_${id}`,
       author: typeof data.author === 'string' ? data.author : '[deleted]',
-      body: typeof data.body === 'string' ? data.body : '',
+      body: parsedMedia.body,
       score: typeof data.score === 'number' ? data.score : 0,
       likes,
       createdUtc: typeof data.created_utc === 'number' ? data.created_utc : 0,
@@ -215,6 +354,7 @@ function parseCommentsListing(listing: unknown, fallbackDepth = 0): RedditCommen
       distinguished: typeof data.distinguished === 'string' ? data.distinguished : null,
       depth,
       permalink: typeof data.permalink === 'string' ? data.permalink : '',
+      ...(parsedMedia.media.length > 0 ? { media: parsedMedia.media } : {}),
       replies: parseCommentsListing(data.replies, depth + 1)
     })
   }

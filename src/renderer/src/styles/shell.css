@@ -1448,12 +1448,21 @@ select {
 .mrga-comment-tree {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 16px;
+}
+
+.mrga-comment-tree > .mrga-comment + .mrga-comment {
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mrga-comment-tree > .mrga-comment + .mrga-comment > .mrga-thread-rail {
+  top: 18px;
 }
 
 .mrga-comment {
   position: relative;
-  padding-left: 16px;
+  padding-left: 18px;
 }
 
 .mrga-thread-rail {
@@ -1461,7 +1470,7 @@ select {
   left: 0;
   top: 2px;
   bottom: 0;
-  width: 12px;
+  width: 14px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1474,7 +1483,7 @@ select {
   top: 0;
   bottom: 0;
   width: 1px;
-  background: var(--border-strong);
+  background: var(--border-subtle);
   transition: background-color 120ms ease, width 120ms ease;
 }
 
@@ -1489,7 +1498,39 @@ select {
 .mrga-comment-inner {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 7px;
+}
+
+.mrga-comment-media-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.mrga-comment-media-btn {
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-sidebar);
+  overflow: hidden;
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.mrga-comment-media-img {
+  max-width: min(100%, 340px);
+  max-height: 280px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.mrga-comment-media-fallback {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .mrga-comment-meta {
@@ -1535,7 +1576,8 @@ select {
 .mrga-comment-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  padding-top: 2px;
 }
 
 .mrga-vote-inline {
@@ -1555,8 +1597,33 @@ select {
 .mrga-comment-children {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 6px;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.mrga-thread-pane.density-cozy .mrga-comment-tree {
+  gap: 20px;
+}
+
+.mrga-thread-pane.density-cozy .mrga-comment-tree > .mrga-comment + .mrga-comment {
+  padding-top: 20px;
+}
+
+.mrga-thread-pane.density-cozy .mrga-comment-tree > .mrga-comment + .mrga-comment > .mrga-thread-rail {
+  top: 22px;
+}
+
+.mrga-thread-pane.density-cozy .mrga-comment {
+  padding-left: 22px;
+}
+
+.mrga-thread-pane.density-cozy .mrga-comment-inner {
+  gap: 9px;
+}
+
+.mrga-thread-pane.density-cozy .mrga-comment-children {
+  gap: 18px;
+  margin-top: 14px;
 }
 
 /* Lightbox */

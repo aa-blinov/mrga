@@ -31,6 +31,14 @@ export interface RedditPost {
   media: RedditMedia
 }
 
+export interface RedditCommentMedia {
+  id: string
+  kind: 'image' | 'gif'
+  url: string
+  width?: number
+  height?: number
+}
+
 export interface RedditComment {
   id: string
   fullname: string
@@ -43,6 +51,7 @@ export interface RedditComment {
   distinguished: string | null
   depth: number
   permalink: string
+  media?: RedditCommentMedia[]
   replies: RedditComment[]
 }
 

@@ -442,6 +442,163 @@ describe('reddit-parser', () => {
       expect(thread.comments[0].replies).toHaveLength(1)
       expect(thread.comments[0].replies[0].isSubmitter).toBe(true)
     })
+
+    it('parses comment media_metadata images, giphy GIFs, standalone image URLs, and markdown image links', () => {
+      const raw = [
+        {
+          data: {
+            children: [
+              {
+                kind: 't3',
+                data: {
+                  id: 'p1',
+                  name: 't3_p1',
+                  title: 'Media thread',
+                  author: 'op',
+                  subreddit: 'pics',
+                  permalink: '/r/pics/comments/p1/media/',
+                  url: 'https://www.reddit.com/r/pics/comments/p1/media/',
+                  is_self: true
+                }
+              }
+            ]
+          }
+        },
+        {
+          data: {
+            children: [
+              {
+                kind: 't1',
+                data: {
+                  id: 'c_img',
+                  name: 't1_c_img',
+                  author: 'alice',
+                  body: 'Look at this\n\n![img](abc123)',
+                  score: 12,
+                  created_utc: 1700000100,
+                  depth: 0,
+                  permalink: '/r/pics/comments/p1/media/c_img/',
+                  media_metadata: {
+                    abc123: {
+                      e: 'Image',
+                      s: {
+                        u: 'https://preview.redd.it/abc123.png?width=640&amp;format=png&amp;s=1',
+                        x: 640,
+                        y: 480
+                      }
+                    }
+                  },
+                  replies: ''
+                }
+              },
+              {
+                kind: 't1',
+                data: {
+                  id: 'c_gif',
+                  name: 't1_c_gif',
+                  author: 'bob',
+                  body: '![gif](giphy|xyz789|downsized)',
+                  score: 8,
+                  created_utc: 1700000200,
+                  depth: 0,
+                  permalink: '/r/pics/comments/p1/media/c_gif/',
+                  media_metadata: {
+                    'giphy|xyz789': {
+                      e: 'AnimatedImage',
+                      s: {
+                        gif: 'https://i.giphy.com/media/xyz789/giphy.gif',
+                        x: 480,
+                        y: 270
+                      }
+                    }
+                  },
+                  replies: ''
+                }
+              },
+              {
+                kind: 't1',
+                data: {
+                  id: 'c_gif_fallback',
+                  name: 't1_c_gif_fallback',
+                  author: 'carol',
+                  body: '![gif](giphy|noMeta123|downsized)',
+                  score: 4,
+                  created_utc: 1700000300,
+                  depth: 0,
+                  permalink: '/r/pics/comments/p1/media/c_gif_fallback/',
+                  replies: ''
+                }
+              },
+              {
+                kind: 't1',
+                data: {
+                  id: 'c_links',
+                  name: 't1_c_links',
+                  author: 'dave',
+                  body: 'Check this out\nhttps://preview.redd.it/pic.png?width=640&amp;format=png\nhttps://i.redd.it/foo.jpg\n[see this](https://i.imgur.com/demo.gif)\nhttps://i.redd.it/foo.jpg',
+                  score: 5,
+                  created_utc: 1700000400,
+                  depth: 0,
+                  permalink: '/r/pics/comments/p1/media/c_links/',
+                  replies: ''
+                }
+              }
+            ]
+          }
+        }
+      ]
+
+      const thread = parseThreadResponse(raw, 'confidence')
+      expect(thread.comments[0].body).toBe('Look at this')
+      expect(thread.comments[0].media).toEqual([
+        {
+          id: 'abc123',
+          kind: 'image',
+          url: 'https://preview.redd.it/abc123.png?width=640&format=png&s=1',
+          width: 640,
+          height: 480
+        }
+      ])
+
+      expect(thread.comments[1].body).toBe('')
+      expect(thread.comments[1].media).toEqual([
+        {
+          id: 'giphy|xyz789',
+          kind: 'gif',
+          url: 'https://i.giphy.com/media/xyz789/giphy.gif',
+          width: 480,
+          height: 270
+        }
+      ])
+
+      expect(thread.comments[2].body).toBe('')
+      expect(thread.comments[2].media).toEqual([
+        {
+          id: 'giphy|noMeta123',
+          kind: 'gif',
+          url: 'https://media.giphy.com/media/noMeta123/giphy.gif'
+        }
+      ])
+
+      expect(thread.comments[3].body).toBe('Check this out\n[see this](https://i.imgur.com/demo.gif)')
+      expect(thread.comments[3].media).toEqual([
+        {
+          id: 'inline-0',
+          kind: 'image',
+          url: 'https://preview.redd.it/pic.png?width=640&format=png'
+        },
+        {
+          id: 'inline-1',
+          kind: 'image',
+          url: 'https://i.redd.it/foo.jpg'
+        },
+        {
+          id: 'inline-2',
+          kind: 'gif',
+          url: 'https://i.imgur.com/demo.gif'
+        }
+      ])
+    })
   })
 
   describe('format helpers', () => {

@@ -628,6 +628,7 @@ export function App() {
                     thread={activeThread}
                     status={threadStatus}
                     error={threadError}
+                    density={state.settings.density}
                     isNarrow={isNarrow}
                     focusMode={state.focusMode}
                     onToggleFocusMode={() => window.mrga?.toggleFocusMode()}

@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react'
 import { formatCompactScore, formatRelativeTime } from '@core/reddit-parser'
-import type { CommentSort, RedditComment, RedditPost, ThreadResult } from '@core/reddit-types'
+import type {
+  CommentSort,
+  RedditComment,
+  RedditCommentMedia,
+  RedditPost,
+  ThreadResult
+} from '@core/reddit-types'
+import type { DensityMode } from '@core/settings-store'
 import { IconArrowLeft, IconBookmark, IconClose, IconExpand, IconExternal, IconGlobe } from './Icons'
 import { MarkdownText } from './MarkdownText'
 
@@ -8,6 +15,7 @@ export interface ThreadPaneProps {
   thread: ThreadResult | null
   status: 'empty' | 'loading' | 'ready' | 'error'
   error: string | null
+  density?: DensityMode
   isNarrow: boolean
   focusMode: boolean
   onToggleFocusMode: () => void
@@ -37,14 +45,67 @@ function countDescendants(comment: RedditComment): number {
   return total
 }
 
+function CommentMediaItem({
+  item,
+  onOpenExternal,
+  onOpenLightbox
+}: {
+  item: RedditCommentMedia
+  onOpenExternal: (url: string) => void
+  onOpenLightbox: (url: string) => void
+}) {
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    setFailed(false)
+  }, [item.url])
+
+  if (failed) {
+    return (
+      <div className="mrga-comment-media-fallback">
+        <button type="button" className="mrga-btn" onClick={() => onOpenExternal(item.url)}>
+          Open media in browser
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      className="mrga-comment-media-btn"
+      aria-label={item.kind === 'gif' ? 'Open GIF fullscreen' : 'Open comment image fullscreen'}
+      onClick={() => onOpenLightbox(item.url)}
+    >
+      <img
+        src={item.url}
+        alt={item.kind === 'gif' ? 'Comment GIF' : 'Comment image'}
+        className="mrga-comment-media-img"
+        width={item.width}
+        height={item.height}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+      />
+    </button>
+  )
+}
+
 interface CommentNodeProps {
   comment: RedditComment
   onVoteComment: (comment: RedditComment, dir: 1 | 0 | -1) => void
   onSubmitComment: (parentFullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
   onOpenExternal: (url: string) => void
+  onOpenLightbox: (url: string) => void
 }
 
-function CommentNode({ comment, onVoteComment, onSubmitComment, onOpenExternal }: CommentNodeProps) {
+function CommentNode({
+  comment,
+  onVoteComment,
+  onSubmitComment,
+  onOpenExternal,
+  onOpenLightbox
+}: CommentNodeProps) {
   const [collapsed, setCollapsed] = useState(false)
   const [replyOpen, setReplyOpen] = useState(false)
   const [replyText, setReplyText] = useState('')
@@ -95,6 +156,19 @@ function CommentNode({ comment, onVoteComment, onSubmitComment, onOpenExternal }
         {!collapsed && (
           <>
             <MarkdownText text={comment.body} onOpenExternal={onOpenExternal} />
+
+            {comment.media && comment.media.length > 0 && (
+              <div className="mrga-comment-media-list">
+                {comment.media.map((item) => (
+                  <CommentMediaItem
+                    key={item.id}
+                    item={item}
+                    onOpenExternal={onOpenExternal}
+                    onOpenLightbox={onOpenLightbox}
+                  />
+                ))}
+              </div>
+            )}
 
             <div className="mrga-comment-actions">
               <button
@@ -166,6 +240,7 @@ function CommentNode({ comment, onVoteComment, onSubmitComment, onOpenExternal }
                     onVoteComment={onVoteComment}
                     onSubmitComment={onSubmitComment}
                     onOpenExternal={onOpenExternal}
+                    onOpenLightbox={onOpenLightbox}
                   />
                 ))}
               </div>
@@ -323,6 +398,7 @@ export function ThreadPane({
   thread,
   status,
   error,
+  density = 'compact',
   isNarrow,
   focusMode,
   onToggleFocusMode,
@@ -371,7 +447,7 @@ export function ThreadPane({
   }
 
   return (
-    <section className="mrga-thread-pane" aria-label="Post and comments reader">
+    <section className={`mrga-thread-pane density-${density}`} aria-label="Post and comments reader">
       <div className="mrga-pane-header">
         <div className="mrga-thread-header-left">
           {isNarrow && (post || status === 'loading' || status === 'error') && (
@@ -581,6 +657,7 @@ export function ThreadPane({
                       onVoteComment={onVoteComment}
                       onSubmitComment={onSubmitComment}
                       onOpenExternal={onOpenExternal}
+                      onOpenLightbox={setLightboxUrl}
                     />
                   ))}
                 </div>

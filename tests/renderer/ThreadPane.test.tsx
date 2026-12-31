@@ -158,4 +158,50 @@ describe('ThreadPane', () => {
     await user.click(fallbackBtn)
     expect(onOpenExternal).toHaveBeenCalledWith('https://i.redd.it/duet.jpg')
   })
+
+  it('renders comment media inline, opens lightbox on click, and shows fallback on error', async () => {
+    const user = userEvent.setup()
+    const onOpenExternal = vi.fn()
+    const commentsWithMedia: RedditComment[] = [
+      {
+        ...COMMENTS[0],
+        media: [
+          {
+            id: 'm1',
+            kind: 'image',
+            url: 'https://preview.redd.it/comment.jpg',
+            width: 400,
+            height: 300
+          }
+        ]
+      }
+    ]
+
+    render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: POST, comments: commentsWithMedia, sort: 'confidence' }}
+        onOpenExternal={onOpenExternal}
+      />
+    )
+
+    const img = screen.getByRole('img', { name: 'Comment image' })
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer')
+
+    await user.click(screen.getByRole('button', { name: 'Open comment image fullscreen' }))
+    expect(screen.getByRole('dialog', { name: 'Image preview' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Close image preview' }))
+    expect(screen.queryByRole('dialog', { name: 'Image preview' })).not.toBeInTheDocument()
+
+    fireEvent.error(img)
+    const fallbackBtn = screen.getByRole('button', { name: 'Open media in browser' })
+    await user.click(fallbackBtn)
+    expect(onOpenExternal).toHaveBeenCalledWith('https://preview.redd.it/comment.jpg')
+  })
+
+  it('applies density-cozy class when density is cozy', () => {
+    const { container } = render(<ThreadPane {...baseProps} density="cozy" />)
+    expect(container.querySelector('.mrga-thread-pane')).toHaveClass('density-cozy')
+  })
 })
