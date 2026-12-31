@@ -27,7 +27,7 @@ Use **`old.reddit.com`** as the primary rendering base for both the Feed and Thr
 
 Live testing revealed that Reddit now redirects anonymous (logged-out) requests to `old.reddit.com/*` with `302 -> https://old.reddit.com/login/?reason=lor2&dest=...`, and `old.reddit.com/login/` returns `HTTP 403` on its own `/svc/shreddit/partial/.../login-step` fragment.
 
-To keep both anonymous browsing and sign-in working smoothly:
+A silent fallback to `www.reddit.com` (Shreddit) looked misleading and broke the promise of a pure Old Reddit client. The updated Auth-First flow is:
 - Strip `mrga/<version>` and `Electron/<version>` tokens from the session User-Agent (`sanitizeUserAgent`) so Reddit serves standard Chromium pages.
-- Detect `lor2` / auth redirects (`isAuthRedirectUrl`) and seamlessly fall back to modernized `www.reddit.com` (Shreddit) with matching Obsidian Studio / Editorial Paper CSS variables, hidden duplicate chrome, ad stripping, and split-pane click/keyboard wiring while logged out.
-- Route "Sign in" to `https://www.reddit.com/login/` (never `old.reddit.com/login/`), bootstrapping `www.reddit.com/` first if needed so the login form renders cleanly. Once sign-in completes, automatically upgrade the feed back to `old.reddit.com`.
+- Intercept `lor2` / auth redirects (`isAuthRedirectUrl`), hide the native views, and display the React Shell **AuthGate** screen explaining why sign-in is required for `old.reddit.com`.
+- Route "Sign in with Reddit" through a clean two-stage bootstrap (`https://www.reddit.com/` -> `https://www.reddit.com/login/`, never `old.reddit.com/login/`). Once authentication completes and redirects away from auth routes, automatically close the login view and load authentic modernized `old.reddit.com`.
