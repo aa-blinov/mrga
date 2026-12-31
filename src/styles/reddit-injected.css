@@ -283,9 +283,16 @@ html[data-mrga-density='cozy'] .thing .title {
 
 .thing .tagline,
 .thing .tagline a,
-.thing .flat-list li a {
+.thing .flat-list li a,
+.comment .tagline,
+.comment .tagline a {
   color: var(--mrga-muted) !important;
   font-size: calc(11.5px * var(--mrga-font-scale)) !important;
+}
+
+.thing .tagline,
+.comment .tagline {
+  margin: 0 !important;
 }
 
 .thing .tagline a.subreddit {
@@ -294,14 +301,17 @@ html[data-mrga-density='cozy'] .thing .title {
 }
 
 .thing .flat-list.buttons {
-  margin-top: 3px !important;
+  list-style: none !important;
+  margin: 4px 0 0 0 !important;
   padding: 0 !important;
   display: flex !important;
   flex-wrap: wrap !important;
-  gap: 8px !important;
+  gap: 12px !important;
 }
 
 .thing .flat-list.buttons li {
+  list-style: none !important;
+  margin: 0 !important;
   padding: 0 !important;
 }
 
@@ -384,10 +394,18 @@ html[data-mrga-pane='thread'] #siteTable > .thing.link .title {
   background: transparent !important;
   color: var(--mrga-text) !important;
   border: 0 !important;
-  padding: 6px 0 !important;
+  padding: 3px 0 2px !important;
   max-width: 72ch !important;
   font-size: calc(13.5px * var(--mrga-font-scale)) !important;
-  line-height: 1.55 !important;
+  line-height: 1.5 !important;
+}
+
+.usertext-body .md p {
+  margin: 0 0 6px !important;
+}
+
+.usertext-body .md p:last-child {
+  margin-bottom: 0 !important;
 }
 
 .usertext-body .md blockquote {
