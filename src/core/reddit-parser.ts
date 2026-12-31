@@ -127,7 +127,29 @@ function parseThumbnail(data: Record<string, unknown>): string | null {
   return null
 }
 
-function resolveMedia(data: Record<string, unknown>): RedditMedia {
+export function deriveRedditVideoAudioUrls(videoUrl: string): string[] {
+  const match = videoUrl.match(/^https:\/\/v\.redd\.it\/([^/?#]+)\/([^/?#]+)/i)
+  if (!match) return []
+  const videoId = match[1]
+  const fileName = match[2]
+  const base = `https://v.redd.it/${videoId}/`
+  if (/^CMAF_/i.test(fileName)) {
+    return [
+      `${base}CMAF_AUDIO_128.mp4`,
+      `${base}CMAF_AUDIO_64.mp4`,
+      `${base}DASH_AUDIO_128.mp4`,
+      `${base}DASH_audio.mp4`
+    ]
+  }
+  return [
+    `${base}DASH_AUDIO_128.mp4`,
+    `${base}DASH_AUDIO_64.mp4`,
+    `${base}DASH_audio.mp4`,
+    `${base}CMAF_AUDIO_128.mp4`
+  ]
+}
+
+function resolveMedia(data: Record<string, unknown>, allowCrosspost = true): RedditMedia {
   const galleryData = isRecord(data.gallery_data) ? data.gallery_data : null
   const mediaMetadata = isRecord(data.media_metadata) ? data.media_metadata : null
   if (galleryData && mediaMetadata && Array.isArray(galleryData.items)) {
@@ -219,7 +241,9 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
       : null) ??
     oembedThumbUrl
 
-  const redditVideo = secureMedia && isRecord(secureMedia.reddit_video) ? secureMedia.reddit_video : null
+  const redditVideo =
+    (secureMedia && isRecord(secureMedia.reddit_video) ? secureMedia.reddit_video : null) ??
+    (mediaObj && isRecord(mediaObj.reddit_video) ? mediaObj.reddit_video : null)
   const pickPositive = (...vals: unknown[]): number | undefined => {
     for (const v of vals) {
       if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v
@@ -230,14 +254,30 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
   const previewH = pickPositive(previewSource?.height, oembed?.thumbnail_height, oembed?.height)
 
   if (redditVideo && typeof redditVideo.fallback_url === 'string') {
+    const videoUrl = unescapeUrl(redditVideo.fallback_url)
     const width = pickPositive(redditVideo.width, previewW)
     const height = pickPositive(redditVideo.height, previewH)
+    const hasAudio = redditVideo.has_audio !== false && !Boolean(redditVideo.is_gif)
+    const audioUrls = hasAudio ? deriveRedditVideoAudioUrls(videoUrl) : []
     return {
       kind: 'video',
-      url: unescapeUrl(redditVideo.fallback_url),
+      url: videoUrl,
       posterUrl,
+      hasAudio,
+      ...(audioUrls.length > 0 ? { audioUrls } : {}),
       ...(width !== undefined ? { width } : {}),
       ...(height !== undefined ? { height } : {})
+    }
+  }
+
+  if (
+    allowCrosspost &&
+    Array.isArray(data.crosspost_parent_list) &&
+    isRecord(data.crosspost_parent_list[0])
+  ) {
+    const parentMedia = resolveMedia(data.crosspost_parent_list[0], false)
+    if (parentMedia.kind !== 'none' && parentMedia.kind !== 'link') {
+      return parentMedia
     }
   }
 

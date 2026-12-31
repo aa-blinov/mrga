@@ -192,7 +192,9 @@ describe('ThreadPane', () => {
     expect(screen.getByRole('dialog', { name: 'Image preview' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Close image preview' }))
-    expect(screen.queryByRole('dialog', { name: 'Image preview' })).not.toBeInTheDocument()
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Image preview' })).not.toBeInTheDocument()
+    })
 
     fireEvent.error(img)
     const fallbackBtn = screen.getByRole('button', { name: 'Open media in browser' })
@@ -515,5 +517,42 @@ describe('ThreadPane', () => {
     await user.click(screen.getByRole('button', { name: /show more comments \(5 remaining\)/i }))
     expect(screen.getByText('Comment body 44')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /show more comments/i })).not.toBeInTheDocument()
+  })
+
+  it('copies canonical post link and does not render duplicate Open link button for media posts', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText }
+    })
+
+    const videoPost: RedditPost = {
+      ...POST,
+      isSelf: false,
+      domain: 'v.redd.it',
+      url: 'https://v.redd.it/k1vpud15vtai1',
+      media: {
+        kind: 'video',
+        url: 'https://v.redd.it/k1vpud15vtai1/CMAF_720.mp4?source=fallback',
+        hasAudio: true,
+        audioUrls: ['https://v.redd.it/k1vpud15vtai1/CMAF_AUDIO_128.mp4']
+      }
+    }
+
+    render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: videoPost, comments: [], sort: 'confidence' }}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: 'Open link' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open in browser' })).toBeInTheDocument()
+
+    const copyBtn = screen.getByRole('button', { name: 'Copy post link' })
+    await user.click(copyBtn)
+    expect(writeText).toHaveBeenCalledWith('https://www.reddit.com/r/ClaudeDuet/comments/p1/duet/')
+    expect(screen.getByRole('button', { name: 'Link copied' })).toHaveTextContent('Copied')
   })
 })

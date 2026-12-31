@@ -80,7 +80,7 @@ export function popFeedHistory(stack: FeedLocation[]): {
 
 export function resolveBackTarget(
   stack: FeedLocation[],
-  current: FeedLocation
+  _current?: FeedLocation
 ): {
   target: FeedLocation | null
   rest: FeedLocation[]
@@ -89,12 +89,6 @@ export function resolveBackTarget(
     return {
       target: stack[stack.length - 1],
       rest: stack.slice(0, -1)
-    }
-  }
-  if (current.kind !== 'section') {
-    return {
-      target: { kind: 'section', section: 'home', label: 'Home' },
-      rest: []
     }
   }
   return { target: null, rest: [] }

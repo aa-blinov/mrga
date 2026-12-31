@@ -315,3 +315,21 @@ export function IconExitFullscreen(props: IconProps) {
     </svg>
   )
 }
+
+export function IconLink(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M6.75 9.25 9.25 6.75" />
+      <path d="M9.6 8.6 11.4 6.8a2.3 2.3 0 0 0-3.25-3.25L6.35 5.35" />
+      <path d="M6.4 7.4 4.6 9.2a2.3 2.3 0 0 0 3.25 3.25l1.8-1.8" />
+    </svg>
+  )
+}
+
+export function IconCheck(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="3.25 8.5 6.5 11.75 12.75 4.75" />
+    </svg>
+  )
+}

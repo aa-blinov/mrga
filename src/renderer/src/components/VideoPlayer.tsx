@@ -10,6 +10,7 @@ import {
 
 export interface VideoPlayerProps {
   src: string
+  audioUrls?: string[]
   poster?: string
   initialMuted?: boolean
   audioDisabled?: boolean
@@ -39,6 +40,7 @@ export function formatVideoTime(seconds: number): string {
 
 export const VideoPlayer = memo(function VideoPlayer({
   src,
+  audioUrls,
   poster,
   initialMuted = false,
   audioDisabled = false,
@@ -52,6 +54,7 @@ export const VideoPlayer = memo(function VideoPlayer({
 }: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const audioRef = useRef<HTMLAudioElement>(null)
   const hideTimerRef = useRef<number | null>(null)
   const pendingSeekRef = useRef<number | null>(null)
   const prevSrcRef = useRef(src)
@@ -61,6 +64,8 @@ export const VideoPlayer = memo(function VideoPlayer({
     typeof document !== 'undefined' ? document.hidden : false
   )
   const [inView, setInView] = useState(true)
+  const [audioIdx, setAudioIdx] = useState(0)
+  const [audioFailed, setAudioFailed] = useState(false)
 
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -107,9 +112,22 @@ export const VideoPlayer = memo(function VideoPlayer({
     return () => clearHideTimer()
   }, [clearHideTimer, hoveringControls, playing])
 
+  const audioUrlsKey = audioUrls?.join('|') ?? ''
+  const activeAudioUrl =
+    !audioDisabled && audioUrls && audioUrls.length > 0 && !audioFailed
+      ? audioUrls[audioIdx]
+      : undefined
+  const effectiveAudioDisabled =
+    audioDisabled || (Boolean(audioUrls && audioUrls.length > 0) && audioFailed)
+
   useEffect(() => {
-    if (audioDisabled) setMuted(true)
-  }, [audioDisabled])
+    setAudioIdx(0)
+    setAudioFailed(false)
+  }, [src, audioUrlsKey])
+
+  useEffect(() => {
+    if (effectiveAudioDisabled) setMuted(true)
+  }, [effectiveAudioDisabled])
 
   useEffect(() => {
     setMediaReady(false)
@@ -144,38 +162,107 @@ export const VideoPlayer = memo(function VideoPlayer({
 
   const shouldSuspend = pausedExternally || docHidden || !inView
 
+  const syncAudioToVideo = useCallback(
+    (forcePlay = false) => {
+      const video = videoRef.current
+      const audio = audioRef.current
+      if (!video || !audio || !activeAudioUrl) return
+      audio.muted = effectiveAudioDisabled ? true : muted
+      audio.volume = volume
+      audio.playbackRate = playbackRate
+      if (Math.abs(audio.currentTime - video.currentTime) > 0.25) {
+        try {
+          audio.currentTime = video.currentTime
+        } catch {
+          // Ignore seek errors before audio metadata is ready
+        }
+      }
+      if ((forcePlay || !video.paused) && !shouldSuspend) {
+        audio.play()?.catch?.(() => undefined)
+      } else {
+        audio.pause()
+      }
+    },
+    [activeAudioUrl, effectiveAudioDisabled, muted, playbackRate, shouldSuspend, volume]
+  )
+
   useEffect(() => {
     const video = videoRef.current
+    const audio = audioRef.current
     if (!video) return
     if (shouldSuspend) {
       if (!video.paused) {
         autoPausedRef.current = true
         video.pause()
       }
+      audio?.pause()
     } else if (autoPausedRef.current) {
       autoPausedRef.current = false
       video.play()?.catch?.(() => undefined)
-    }
-  }, [shouldSuspend])
-
-  useEffect(() => {
-    const video = videoRef.current
-    return () => {
-      if (video) {
-        video.pause()
-        video.removeAttribute('src')
-        video.load()
+      if (audio && activeAudioUrl) {
+        audio.play()?.catch?.(() => undefined)
       }
     }
-  }, [])
+  }, [activeAudioUrl, shouldSuspend])
+
+  // Restore src on mount/remount so React StrictMode double-effect cycles do not leave
+  // the video element permanently stripped of its source after the simulated cleanup.
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+    if (video.getAttribute('src') !== src) {
+      video.setAttribute('src', src)
+      video.load()
+    }
+    if (video.readyState >= 2) {
+      setMediaReady(true)
+    }
+    if (autoPlay && !shouldSuspend && video.paused) {
+      video.play()?.catch?.(() => undefined)
+    }
+    return () => {
+      video.pause()
+      video.removeAttribute('src')
+      video.load()
+    }
+  }, [src])
+
+  useEffect(() => {
+    const audio = audioRef.current
+    if (!audio || !activeAudioUrl) return
+    if (audio.getAttribute('src') !== activeAudioUrl) {
+      audio.setAttribute('src', activeAudioUrl)
+      audio.load()
+    }
+    const video = videoRef.current
+    if (video && !video.paused && !shouldSuspend) {
+      try {
+        audio.currentTime = video.currentTime
+      } catch {
+        // Ignore seek before metadata
+      }
+      audio.play()?.catch?.(() => undefined)
+    }
+    return () => {
+      audio.pause()
+      audio.removeAttribute('src')
+      audio.load()
+    }
+  }, [activeAudioUrl])
 
   useEffect(() => {
     const video = videoRef.current
     if (!video) return
-    video.muted = audioDisabled ? true : muted
+    video.muted = effectiveAudioDisabled ? true : muted
     video.volume = volume
     video.playbackRate = playbackRate
-  }, [audioDisabled, muted, playbackRate, src, volume])
+    const audio = audioRef.current
+    if (audio && activeAudioUrl) {
+      audio.muted = effectiveAudioDisabled ? true : muted
+      audio.volume = volume
+      audio.playbackRate = playbackRate
+    }
+  }, [activeAudioUrl, effectiveAudioDisabled, muted, playbackRate, src, volume])
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -198,14 +285,14 @@ export const VideoPlayer = memo(function VideoPlayer({
   }, [playing, revealControls])
 
   const toggleMute = useCallback(() => {
-    if (audioDisabled) return
+    if (effectiveAudioDisabled) return
     setMuted((prev) => {
       const next = !prev
       if (!next && volume === 0) setVolume(0.8)
       return next
     })
     revealControls()
-  }, [audioDisabled, revealControls, volume])
+  }, [effectiveAudioDisabled, revealControls, volume])
 
   const cycleSpeed = useCallback(() => {
     setPlaybackRate((prev) => {
@@ -232,6 +319,13 @@ export const VideoPlayer = memo(function VideoPlayer({
     setCurrentTime(next)
     if (videoRef.current) {
       videoRef.current.currentTime = next
+    }
+    if (audioRef.current && activeAudioUrl) {
+      try {
+        audioRef.current.currentTime = next
+      } catch {
+        // Ignore seek before metadata
+      }
     }
     revealControls()
   }
@@ -262,6 +356,13 @@ export const VideoPlayer = memo(function VideoPlayer({
       if (videoRef.current) {
         const next = Math.max(0, videoRef.current.currentTime - 5)
         videoRef.current.currentTime = next
+        if (audioRef.current && activeAudioUrl) {
+          try {
+            audioRef.current.currentTime = next
+          } catch {
+            // Ignore seek before metadata
+          }
+        }
         setCurrentTime(next)
       }
       revealControls()
@@ -271,6 +372,13 @@ export const VideoPlayer = memo(function VideoPlayer({
         const max = duration || videoRef.current.duration || 0
         const next = max > 0 ? Math.min(max, videoRef.current.currentTime + 5) : videoRef.current.currentTime + 5
         videoRef.current.currentTime = next
+        if (audioRef.current && activeAudioUrl) {
+          try {
+            audioRef.current.currentTime = next
+          } catch {
+            // Ignore seek before metadata
+          }
+        }
         setCurrentTime(next)
       }
       revealControls()
@@ -308,12 +416,38 @@ export const VideoPlayer = memo(function VideoPlayer({
         autoPlay={autoPlay && !shouldSuspend}
         preload="metadata"
         playsInline
-        muted={audioDisabled ? true : muted}
-        className={`mrga-media-video${mediaReady ? ' is-loaded' : ''}`}
+        muted={effectiveAudioDisabled ? true : muted}
+        className={`mrga-media-video${mediaReady || Boolean(poster) ? ' is-loaded' : ''}`}
         onClick={togglePlay}
         onDoubleClick={toggleFullscreen}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
+        onPlay={() => {
+          setPlaying(true)
+          syncAudioToVideo(true)
+        }}
+        onPlaying={() => {
+          setMediaReady(true)
+          setPlaying(true)
+          syncAudioToVideo(true)
+        }}
+        onPause={() => {
+          setPlaying(false)
+          audioRef.current?.pause()
+        }}
+        onWaiting={() => {
+          audioRef.current?.pause()
+        }}
+        onSeeked={() => {
+          if (videoRef.current && audioRef.current && activeAudioUrl) {
+            try {
+              audioRef.current.currentTime = videoRef.current.currentTime
+            } catch {
+              // Ignore seek before metadata
+            }
+          }
+        }}
+        onEnded={() => {
+          audioRef.current?.pause()
+        }}
         onLoadedData={() => setMediaReady(true)}
         onCanPlay={() => setMediaReady(true)}
         onLoadedMetadata={(event) => {
@@ -329,7 +463,7 @@ export const VideoPlayer = memo(function VideoPlayer({
             }
           }
           if (autoPlay && !shouldSuspend && pendingSeekRef.current === null) {
-            video.muted = audioDisabled ? true : muted
+            video.muted = effectiveAudioDisabled ? true : muted
             video.playbackRate = playbackRate
           }
         }}
@@ -352,6 +486,20 @@ export const VideoPlayer = memo(function VideoPlayer({
             const nextBuf = video.buffered.end(video.buffered.length - 1)
             setBufferedEnd((prev) => (Math.abs(prev - nextBuf) >= 0.5 ? nextBuf : prev))
           }
+          const audio = audioRef.current
+          if (
+            audio &&
+            activeAudioUrl &&
+            !video.paused &&
+            !audio.paused &&
+            Math.abs(audio.currentTime - video.currentTime) > 0.3
+          ) {
+            try {
+              audio.currentTime = video.currentTime
+            } catch {
+              // Ignore sync drift errors before audio metadata is loaded
+            }
+          }
         }}
         onProgress={(event) => {
           const video = event.currentTarget
@@ -361,6 +509,26 @@ export const VideoPlayer = memo(function VideoPlayer({
         }}
         onError={onError}
       />
+
+      {activeAudioUrl && (
+        <audio
+          ref={audioRef}
+          src={activeAudioUrl}
+          loop={loop}
+          preload="metadata"
+          muted={effectiveAudioDisabled ? true : muted}
+          onLoadedMetadata={() => {
+            syncAudioToVideo(false)
+          }}
+          onError={() => {
+            if (audioUrls && audioIdx + 1 < audioUrls.length) {
+              setAudioIdx((idx) => idx + 1)
+            } else {
+              setAudioFailed(true)
+            }
+          }}
+        />
+      )}
 
       {!playing && (
         <button
@@ -422,18 +590,18 @@ export const VideoPlayer = memo(function VideoPlayer({
               <button
                 type="button"
                 className="mrga-player-btn"
-                disabled={audioDisabled}
-                title={audioDisabled ? 'No audio track' : muted ? 'Unmute' : 'Mute'}
-                aria-label={audioDisabled ? 'No audio track' : muted ? 'Unmute' : 'Mute'}
+                disabled={effectiveAudioDisabled}
+                title={effectiveAudioDisabled ? 'No audio track' : muted ? 'Unmute' : 'Mute'}
+                aria-label={effectiveAudioDisabled ? 'No audio track' : muted ? 'Unmute' : 'Mute'}
                 onClick={toggleMute}
               >
-                {audioDisabled || muted || volume === 0 ? (
+                {effectiveAudioDisabled || muted || volume === 0 ? (
                   <IconVolumeOff width={15} height={15} />
                 ) : (
                   <IconVolume width={15} height={15} />
                 )}
               </button>
-              {!audioDisabled && (
+              {!effectiveAudioDisabled && (
                 <input
                   type="range"
                   className="mrga-player-volume-range"

@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -172,5 +173,59 @@ describe('VideoPlayer', () => {
     unmount()
     expect(video.hasAttribute('src')).toBe(false)
     expect(loadMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps video src intact under React StrictMode double-effect cycle', () => {
+    const loadMock = vi.fn()
+    Object.defineProperty(HTMLMediaElement.prototype, 'load', {
+      configurable: true,
+      value: loadMock
+    })
+
+    const { container } = render(
+      <StrictMode>
+        <VideoPlayer
+          src="https://v.redd.it/k1vpud15vtai1/CMAF_720.mp4?source=fallback"
+          autoPlay={false}
+        />
+      </StrictMode>
+    )
+    const video = container.querySelector('video.mrga-media-video') as HTMLVideoElement
+    expect(video).toHaveAttribute(
+      'src',
+      'https://v.redd.it/k1vpud15vtai1/CMAF_720.mp4?source=fallback'
+    )
+  })
+
+  it('renders synchronized companion audio track and cascades fallback URLs on error', async () => {
+    const loadMock = vi.fn()
+    Object.defineProperty(HTMLMediaElement.prototype, 'load', {
+      configurable: true,
+      value: loadMock
+    })
+
+    const { container } = render(
+      <VideoPlayer
+        src="https://v.redd.it/k1vpud15vtai1/CMAF_720.mp4?source=fallback"
+        audioUrls={[
+          'https://v.redd.it/k1vpud15vtai1/CMAF_AUDIO_128.mp4',
+          'https://v.redd.it/k1vpud15vtai1/CMAF_AUDIO_64.mp4'
+        ]}
+        autoPlay={false}
+      />
+    )
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    expect(audio).not.toBeNull()
+    expect(audio).toHaveAttribute('src', 'https://v.redd.it/k1vpud15vtai1/CMAF_AUDIO_128.mp4')
+
+    fireEvent.error(audio)
+    expect(container.querySelector('audio')).toHaveAttribute(
+      'src',
+      'https://v.redd.it/k1vpud15vtai1/CMAF_AUDIO_64.mp4'
+    )
+
+    fireEvent.error(container.querySelector('audio')!)
+    expect(container.querySelector('audio')).toBeNull()
+    expect(screen.getByRole('button', { name: 'No audio track' })).toBeDisabled()
   })
 })

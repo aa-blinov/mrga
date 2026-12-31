@@ -15,7 +15,16 @@ import type {
   ThreadResult
 } from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
-import { IconArrowLeft, IconBookmark, IconClose, IconExpand, IconExternal } from './Icons'
+import { useAnimatedPresence } from '../hooks/useAnimatedPresence'
+import {
+  IconArrowLeft,
+  IconBookmark,
+  IconCheck,
+  IconClose,
+  IconExpand,
+  IconExternal,
+  IconLink
+} from './Icons'
 import { MarkdownText } from './MarkdownText'
 import { VideoPlayer } from './VideoPlayer'
 
@@ -434,7 +443,8 @@ function VideoMediaPlayer({
   const audioDisabled = Boolean(
     active &&
       active.kind === 'video' &&
-      ((active.source === 'reddit' && media.redgifsSlug) ||
+      ((active.source === 'reddit' && Boolean(media.redgifsSlug)) ||
+        (active.source === 'reddit' && !media.redgifsSlug && media.hasAudio === false) ||
         (active.source === 'redgifs' && resolved?.ok && resolved.hasAudio === false))
   )
 
@@ -472,6 +482,7 @@ function VideoMediaPlayer({
         {active.kind === 'video' ? (
           <VideoPlayer
             src={active.url}
+            audioUrls={active.source === 'reddit' && !media.redgifsSlug ? media.audioUrls : undefined}
             poster={posterUrl}
             initialMuted={active.muted}
             audioDisabled={audioDisabled}
@@ -683,6 +694,13 @@ export function ThreadPane({
   const [commentError, setCommentError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [lightbox, setLightbox] = useState<{ url: string; fallbackUrl?: string } | null>(null)
+  const [lastLightbox, setLastLightbox] = useState<{ url: string; fallbackUrl?: string } | null>(null)
+  const { mounted: lightboxMounted, state: lightboxState } = useAnimatedPresence(
+    Boolean(lightbox),
+    140
+  )
+  const [copiedLink, setCopiedLink] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
   const [pmReplyText, setPmReplyText] = useState('')
   const [pmReplyError, setPmReplyError] = useState<string | null>(null)
   const [pmReplySent, setPmReplySent] = useState(false)
@@ -691,6 +709,7 @@ export function ThreadPane({
 
   const post = thread?.post ?? null
   const fullPermalink = post ? `https://old.reddit.com${post.permalink}` : null
+  const sharePermalink = post ? `https://www.reddit.com${post.permalink}` : null
 
   useEffect(() => {
     setVisibleTopCount(COMMENTS_BATCH_SIZE)
@@ -700,7 +719,20 @@ export function ThreadPane({
     setLightbox(null)
     setCommentText('')
     setCommentError(null)
+    setCopiedLink(false)
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
   }, [post?.id])
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     setPmReplyText('')
@@ -721,8 +753,46 @@ export function ThreadPane({
   }, [lightbox])
 
   const openLightbox = useCallback((url: string, fallbackUrl?: string) => {
-    setLightbox({ url, fallbackUrl })
+    const next = { url, fallbackUrl }
+    setLastLightbox(next)
+    setLightbox(next)
   }, [])
+
+  const handleCopyLink = useCallback(async () => {
+    if (!sharePermalink) return
+    let copied = false
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(sharePermalink)
+        copied = true
+      } catch {
+        copied = false
+      }
+    }
+    if (!copied) {
+      const area = document.createElement('textarea')
+      area.value = sharePermalink
+      area.setAttribute('readonly', '')
+      area.style.position = 'absolute'
+      area.style.left = '-9999px'
+      document.body.appendChild(area)
+      area.select()
+      try {
+        copied = document.execCommand('copy')
+      } catch {
+        copied = false
+      }
+      document.body.removeChild(area)
+    }
+    if (copied) {
+      setCopiedLink(true)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null
+        setCopiedLink(false)
+      }, 1600)
+    }
+  }, [sharePermalink])
 
   const handleTopComment = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -952,15 +1022,15 @@ export function ThreadPane({
                   <span>{post.saved ? 'Saved' : 'Save'}</span>
                 </button>
 
-                {!post.isSelf && post.url && post.media.kind !== 'link' && (
-                  <button
-                    type="button"
-                    className="mrga-btn"
-                    onClick={() => onOpenExternal(post.url)}
-                  >
-                    Open link
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="mrga-btn"
+                  aria-label={copiedLink ? 'Link copied' : 'Copy post link'}
+                  onClick={() => void handleCopyLink()}
+                >
+                  {copiedLink ? <IconCheck width={14} height={14} /> : <IconLink width={14} height={14} />}
+                  <span>{copiedLink ? 'Copied' : 'Copy link'}</span>
+                </button>
               </div>
             </header>
 
@@ -1065,9 +1135,10 @@ export function ThreadPane({
         )}
       </div>
 
-      {lightbox && (
+      {lightboxMounted && lastLightbox && (
         <div
           className="mrga-lightbox"
+          data-state={lightboxState}
           role="dialog"
           aria-modal="true"
           aria-label="Image preview"
@@ -1084,14 +1155,16 @@ export function ThreadPane({
             <IconClose />
           </button>
           <img
-            src={lightbox.url}
+            src={lastLightbox.url}
             alt={post?.title || 'Preview'}
             decoding="async"
             className="mrga-lightbox-img"
             referrerPolicy="no-referrer"
             onError={() => {
-              if (lightbox.fallbackUrl && lightbox.fallbackUrl !== lightbox.url) {
-                setLightbox({ url: lightbox.fallbackUrl })
+              if (lastLightbox.fallbackUrl && lastLightbox.fallbackUrl !== lastLightbox.url) {
+                const next = { url: lastLightbox.fallbackUrl }
+                setLastLightbox(next)
+                setLightbox((prev) => (prev ? next : prev))
               }
             }}
           />

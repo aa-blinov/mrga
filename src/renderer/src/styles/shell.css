@@ -870,6 +870,15 @@ select {
   animation: mrga-drawer-out 150ms ease-in forwards;
 }
 
+/* Prevent double-dark backdrop stacking when switching directly between overlays. */
+body:has(.mrga-modal-backdrop:not([data-state='closing']), .mrga-drawer-backdrop:not([data-state='closing']))
+  .mrga-modal-backdrop[data-state='closing'],
+body:has(.mrga-modal-backdrop:not([data-state='closing']), .mrga-drawer-backdrop:not([data-state='closing']))
+  .mrga-drawer-backdrop[data-state='closing'] {
+  background: transparent;
+  animation: none;
+}
+
 .mrga-drawer .mrga-modal-body {
   flex: 1 1 0;
   min-height: 0;
@@ -2184,6 +2193,10 @@ select {
   padding: 28px;
   z-index: 80;
   animation: mrga-backdrop-in 140ms ease-out forwards;
+}
+
+.mrga-lightbox[data-state='closing'] {
+  animation: mrga-backdrop-out 140ms ease-in forwards;
 }
 
 .mrga-lightbox-close {

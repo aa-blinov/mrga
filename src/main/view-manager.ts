@@ -1,8 +1,7 @@
 import { BrowserWindow, WebContentsView, session, shell } from 'electron'
 import {
   computeLayoutBounds,
-  computeResponsiveSidebarWidth,
-  DEFAULT_SIDEBAR_WIDTH
+  computeResponsiveSidebarWidth
 } from '../core/layout-bounds'
 import { shouldBlockRequest } from '../core/network-filter'
 import type { AccountSnapshot } from '../core/reddit-dom'
@@ -286,8 +285,10 @@ export class ViewManager {
       this.updateBounds()
       return
     }
-    const startWidth = fromCollapsed ? 0 : DEFAULT_SIDEBAR_WIDTH
-    const endWidth = toCollapsed ? 0 : DEFAULT_SIDEBAR_WIDTH
+    const [windowWidth, windowHeight] = this.win.getContentSize()
+    const targetSidebarWidth = computeResponsiveSidebarWidth(windowWidth, windowHeight)
+    const startWidth = fromCollapsed ? 0 : targetSidebarWidth
+    const endWidth = toCollapsed ? 0 : targetSidebarWidth
     const durationMs = 180
     const startedAt = Date.now()
 

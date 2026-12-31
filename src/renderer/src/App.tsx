@@ -618,20 +618,21 @@ export function App() {
   }, [dragging, updateSettings])
 
   const handleSelectSection = useCallback(
-    (section: NavSection) => {
+    (section: NavSection, options?: { asRoot?: boolean }) => {
       const next: FeedLocation = {
         kind: 'section',
         section,
         label: section
       }
-      recordHistoryBeforeNavigate(next)
+      if (options?.asRoot) setFeedHistory([])
+      else recordHistoryBeforeNavigate(next)
       applyFeedLocation(next)
     },
     [applyFeedLocation, recordHistoryBeforeNavigate]
   )
 
   const handleSelectSubreddit = useCallback(
-    (subreddit: string) => {
+    (subreddit: string, options?: { asRoot?: boolean }) => {
       setModal('none')
       const clean = subreddit.trim().replace(/^\/?r\//i, '').toLowerCase()
       const next: FeedLocation = {
@@ -639,21 +640,23 @@ export function App() {
         subreddit: clean,
         label: `r/${clean}`
       }
-      recordHistoryBeforeNavigate(next)
+      if (options?.asRoot) setFeedHistory([])
+      else recordHistoryBeforeNavigate(next)
       applyFeedLocation(next)
     },
     [applyFeedLocation, recordHistoryBeforeNavigate]
   )
 
   const handleSelectCustomFeed = useCallback(
-    (feed: RedditCustomFeed) => {
+    (feed: RedditCustomFeed, options?: { asRoot?: boolean }) => {
       setModal('none')
       const next: FeedLocation = {
         kind: 'custom-feed',
         feed,
         label: feed.displayName || feed.name
       }
-      recordHistoryBeforeNavigate(next)
+      if (options?.asRoot) setFeedHistory([])
+      else recordHistoryBeforeNavigate(next)
       applyFeedLocation(next)
     },
     [applyFeedLocation, recordHistoryBeforeNavigate]
@@ -970,9 +973,9 @@ export function App() {
           favorites={state.settings.favorites}
           account={state.account}
           accountLoading={state.accountLoading}
-          onSelectSection={handleSelectSection}
-          onSelectSubreddit={handleSelectSubreddit}
-          onSelectCustomFeed={handleSelectCustomFeed}
+          onSelectSection={(section) => handleSelectSection(section, { asRoot: true })}
+          onSelectSubreddit={(sub) => handleSelectSubreddit(sub, { asRoot: true })}
+          onSelectCustomFeed={(feed) => handleSelectCustomFeed(feed, { asRoot: true })}
           onCreateCustomFeed={() => {
             setEditingCustomFeedPath(null)
             setModal('custom-feed')

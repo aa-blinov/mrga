@@ -3,6 +3,7 @@ import {
   buildCustomFeedSlug,
   computeFittedBox,
   computeMediaAspectRatio,
+  deriveRedditVideoAudioUrls,
   formatCompactScore,
   formatRelativeTime,
   isExternalDomain,
@@ -166,7 +167,14 @@ describe('reddit-parser', () => {
       expect(result.items[1].media).toEqual({
         kind: 'video',
         url: 'https://v.redd.it/clip/DASH_720.mp4',
-        posterUrl: 'https://preview.redd.it/poster.jpg'
+        posterUrl: 'https://preview.redd.it/poster.jpg',
+        hasAudio: true,
+        audioUrls: [
+          'https://v.redd.it/clip/DASH_AUDIO_128.mp4',
+          'https://v.redd.it/clip/DASH_AUDIO_64.mp4',
+          'https://v.redd.it/clip/DASH_audio.mp4',
+          'https://v.redd.it/clip/CMAF_AUDIO_128.mp4'
+        ]
       })
     })
 
@@ -985,6 +993,13 @@ describe('reddit-parser', () => {
         kind: 'video',
         url: 'https://v.redd.it/clip/DASH_720.mp4',
         posterUrl: undefined,
+        hasAudio: true,
+        audioUrls: [
+          'https://v.redd.it/clip/DASH_AUDIO_128.mp4',
+          'https://v.redd.it/clip/DASH_AUDIO_64.mp4',
+          'https://v.redd.it/clip/DASH_audio.mp4',
+          'https://v.redd.it/clip/CMAF_AUDIO_128.mp4'
+        ],
         width: 1280,
         height: 720
       })
@@ -1206,6 +1221,13 @@ describe('reddit-parser', () => {
         kind: 'video',
         url: 'https://v.redd.it/vp/DASH_720.mp4',
         posterUrl: 'https://preview.redd.it/poster-960.jpg',
+        hasAudio: true,
+        audioUrls: [
+          'https://v.redd.it/vp/DASH_AUDIO_128.mp4',
+          'https://v.redd.it/vp/DASH_AUDIO_64.mp4',
+          'https://v.redd.it/vp/DASH_audio.mp4',
+          'https://v.redd.it/vp/CMAF_AUDIO_128.mp4'
+        ],
         width: 1920,
         height: 1080
       })
@@ -1306,6 +1328,133 @@ describe('reddit-parser', () => {
       const next = [makePost('2'), makePost('4'), makePost('5')]
       const merged = mergeFeedPosts(prev, next, 4)
       expect(merged.map((p) => p.id)).toEqual(['2', '3', '4', '5'])
+    })
+  })
+
+  describe('reddit_video audio and crosspost media', () => {
+    it('derives CMAF and DASH companion audio URLs for v.redd.it videos only', () => {
+      expect(
+        deriveRedditVideoAudioUrls('https://v.redd.it/k1vpud15vtai1/CMAF_720.mp4?source=fallback')
+      ).toEqual([
+        'https://v.redd.it/k1vpud15vtai1/CMAF_AUDIO_128.mp4',
+        'https://v.redd.it/k1vpud15vtai1/CMAF_AUDIO_64.mp4',
+        'https://v.redd.it/k1vpud15vtai1/DASH_AUDIO_128.mp4',
+        'https://v.redd.it/k1vpud15vtai1/DASH_audio.mp4'
+      ])
+      expect(
+        deriveRedditVideoAudioUrls('https://v.redd.it/abc123/DASH_720.mp4?source=fallback')
+      ).toEqual([
+        'https://v.redd.it/abc123/DASH_AUDIO_128.mp4',
+        'https://v.redd.it/abc123/DASH_AUDIO_64.mp4',
+        'https://v.redd.it/abc123/DASH_audio.mp4',
+        'https://v.redd.it/abc123/CMAF_AUDIO_128.mp4'
+      ])
+      expect(deriveRedditVideoAudioUrls('https://media.redgifs.com/Clip-hd.mp4')).toEqual([])
+    })
+
+    it('populates audioUrls on v.redd.it posts with audio, omits for silent/gif, and reads crosspost video', () => {
+      const listing = parseFeedListing(
+        {
+          data: {
+            children: [
+              {
+                kind: 't3',
+                data: {
+                  id: 'vid_audio',
+                  name: 't3_vid_audio',
+                  title: 'With audio',
+                  author: 'a',
+                  subreddit: 'KafkaFPS',
+                  domain: 'v.redd.it',
+                  permalink: '/r/KafkaFPS/comments/vid_audio/a/',
+                  url: 'https://v.redd.it/vid1',
+                  secure_media: {
+                    reddit_video: {
+                      fallback_url: 'https://v.redd.it/vid1/CMAF_720.mp4?source=fallback',
+                      width: 720,
+                      height: 1280,
+                      has_audio: true,
+                      is_gif: false
+                    }
+                  }
+                }
+              },
+              {
+                kind: 't3',
+                data: {
+                  id: 'vid_gif',
+                  name: 't3_vid_gif',
+                  title: 'Silent gif',
+                  author: 'b',
+                  subreddit: 'gifs',
+                  domain: 'v.redd.it',
+                  permalink: '/r/gifs/comments/vid_gif/b/',
+                  url: 'https://v.redd.it/vid2',
+                  media: {
+                    reddit_video: {
+                      fallback_url: 'https://v.redd.it/vid2/CMAF_480.mp4?source=fallback',
+                      has_audio: true,
+                      is_gif: true
+                    }
+                  }
+                }
+              },
+              {
+                kind: 't3',
+                data: {
+                  id: 'xpost',
+                  name: 't3_xpost',
+                  title: 'Crossposted video',
+                  author: 'c',
+                  subreddit: 'memes',
+                  domain: 'v.redd.it',
+                  permalink: '/r/memes/comments/xpost/c/',
+                  url: 'https://v.redd.it/vid3',
+                  crosspost_parent_list: [
+                    {
+                      secure_media: {
+                        reddit_video: {
+                          fallback_url: 'https://v.redd.it/vid3/DASH_720.mp4?source=fallback',
+                          has_audio: true,
+                          is_gif: false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        'Test'
+      )
+
+      expect(listing.items[0].media).toMatchObject({
+        kind: 'video',
+        hasAudio: true,
+        audioUrls: [
+          'https://v.redd.it/vid1/CMAF_AUDIO_128.mp4',
+          'https://v.redd.it/vid1/CMAF_AUDIO_64.mp4',
+          'https://v.redd.it/vid1/DASH_AUDIO_128.mp4',
+          'https://v.redd.it/vid1/DASH_audio.mp4'
+        ]
+      })
+      expect(listing.items[1].media).toMatchObject({
+        kind: 'video',
+        hasAudio: false
+      })
+      expect(listing.items[1].media.kind === 'video' && listing.items[1].media.audioUrls).toBeUndefined()
+      expect(listing.items[2].media).toMatchObject({
+        kind: 'video',
+        url: 'https://v.redd.it/vid3/DASH_720.mp4?source=fallback',
+        hasAudio: true,
+        audioUrls: [
+          'https://v.redd.it/vid3/DASH_AUDIO_128.mp4',
+          'https://v.redd.it/vid3/DASH_AUDIO_64.mp4',
+          'https://v.redd.it/vid3/DASH_audio.mp4',
+          'https://v.redd.it/vid3/CMAF_AUDIO_128.mp4'
+        ]
+      })
     })
   })
 })

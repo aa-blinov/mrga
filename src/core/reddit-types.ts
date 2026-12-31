@@ -19,6 +19,7 @@ export type RedditMedia =
       fallbackUrl?: string
       fallbackGifUrl?: string
       hasAudio?: boolean
+      audioUrls?: string[]
     }
   | { kind: 'link'; url: string; domain: string }
 

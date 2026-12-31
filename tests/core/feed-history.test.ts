@@ -82,26 +82,15 @@ describe('feed-history', () => {
     expect(popFeedHistory([home, rust])).toEqual({ previous: rust, rest: [home] })
   })
 
-  it('falls back to Home when drilled down with an empty history stack', () => {
-    const home: FeedLocation = { kind: 'section', section: 'home', label: 'Home' }
+  it('pops strictly from history stack and returns null when already at a root', () => {
     const popular: FeedLocation = { kind: 'section', section: 'popular', label: 'Popular' }
     const localLlama: FeedLocation = {
       kind: 'subreddit',
       subreddit: 'localllama',
       label: 'r/localllama'
     }
-    const multi: FeedLocation = {
-      kind: 'custom-feed',
-      feed: { name: 'dev', displayName: 'Dev', path: '/user/a/m/dev/', subreddits: ['rust'] },
-      label: 'Dev'
-    }
-    const search: FeedLocation = { kind: 'search', query: 'electron', label: 'Search: electron' }
 
     expect(resolveBackTarget([popular], localLlama)).toEqual({ target: popular, rest: [] })
-    expect(resolveBackTarget([], localLlama)).toEqual({ target: home, rest: [] })
-    expect(resolveBackTarget([], multi)).toEqual({ target: home, rest: [] })
-    expect(resolveBackTarget([], search)).toEqual({ target: home, rest: [] })
-    expect(resolveBackTarget([], home)).toEqual({ target: null, rest: [] })
-    expect(resolveBackTarget([], popular)).toEqual({ target: null, rest: [] })
+    expect(resolveBackTarget([], localLlama)).toEqual({ target: null, rest: [] })
   })
 })

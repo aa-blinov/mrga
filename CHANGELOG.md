@@ -4,6 +4,20 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-12-31
+
+### Fixed
+
+- Fixed `VideoPlayer` showing an empty black stage in React `<StrictMode>` / dev mode by restoring `src` on remount instead of leaving the element stripped after cleanup.
+- Added synchronized companion audio track playback (`CMAF_AUDIO_128.mp4` / `CMAF_AUDIO_64.mp4` / `DASH_AUDIO_128.mp4` / `DASH_audio.mp4`) for `v.redd.it` videos and recursive `crosspost_parent_list` media parsing.
+- Removed the duplicate `Open link` button from post actions (keeping the single `Open in browser` icon button in the thread header).
+- Treated every Sidebar item as a top-level root (clearing drill-down history) so the Back button appears only when drilling into a subreddit, custom feed, or search from the feed or Quick Switcher.
+- Fixed responsive sidebar animation width on 2K/4K displays when `modernView` is visible, added smooth Lightbox fade-out, and prevented double-dark backdrop stacking when switching directly between overlays.
+
+### Added
+
+- `Copy link` button in the post action bar to copy the canonical shareable Reddit URL with inline `Copied` confirmation.
+
 ## [1.0.1] - 2026-12-31
 
 ### Fixed
