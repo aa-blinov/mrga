@@ -25,6 +25,15 @@ let mainWindow: BrowserWindow | null = null
 let viewManager: ViewManager | null = null
 let ipcRegistered = false
 let headerFilterRegistered = false
+let rendererCrashTimestamps: number[] = []
+
+process.on('uncaughtException', (err) => {
+  console.error('[mrga:main] uncaughtException:', err)
+})
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[mrga:main] unhandledRejection:', reason)
+})
 
 const isSmokeRun = Boolean(process.env.MRGA_SMOKE_SCREENSHOT)
 const gotSingleInstanceLock = isSmokeRun ? true : app.requestSingleInstanceLock()
@@ -258,6 +267,25 @@ function createWindow(): void {
 
   viewManager = new ViewManager(mainWindow)
 
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    if (details.reason === 'clean-exit') return
+    console.error(`[mrga:renderer] gone: reason=${details.reason} exitCode=${details.exitCode}`)
+    const now = Date.now()
+    rendererCrashTimestamps = rendererCrashTimestamps.filter((ts) => now - ts < 60_000)
+    if (rendererCrashTimestamps.length >= 3) {
+      console.error('[mrga:renderer] crash loop detected; skipping auto-reload')
+      return
+    }
+    rendererCrashTimestamps.push(now)
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.reload()
+    }
+  })
+
+  mainWindow.on('unresponsive', () => {
+    console.error('[mrga:renderer] window became unresponsive')
+  })
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     viewManager?.openExternal(url)
     return { action: 'deny' }
@@ -367,6 +395,16 @@ if (gotSingleInstanceLock) {
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
+  })
+
+  app.on('child-process-gone', (_event, details) => {
+    console.error(
+      `[mrga:child] gone: type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`
+    )
+  })
+
+  app.on('before-quit', () => {
+    viewManager?.flushSettingsSave()
   })
 
   app.on('window-all-closed', () => {

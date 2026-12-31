@@ -52,6 +52,8 @@ const COMMENT_SORTS: Array<{ id: CommentSort; label: string }> = [
   { id: 'controversial', label: 'Controversial' }
 ]
 
+const COMMENTS_BATCH_SIZE = 40
+
 function countDescendants(comment: RedditComment): number {
   let total = 0
   for (const child of comment.replies) {
@@ -150,7 +152,7 @@ const CommentNode = memo(function CommentNode({
   const [replyError, setReplyError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
-  const hiddenCount = countDescendants(comment)
+  const hiddenCount = collapsed ? countDescendants(comment) : 0
 
   const handleReplySubmit = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -685,9 +687,14 @@ export function ThreadPane({
   const [pmReplyError, setPmReplyError] = useState<string | null>(null)
   const [pmReplySent, setPmReplySent] = useState(false)
   const [pmSubmitting, setPmSubmitting] = useState(false)
+  const [visibleTopCount, setVisibleTopCount] = useState(COMMENTS_BATCH_SIZE)
 
   const post = thread?.post ?? null
   const fullPermalink = post ? `https://old.reddit.com${post.permalink}` : null
+
+  useEffect(() => {
+    setVisibleTopCount(COMMENTS_BATCH_SIZE)
+  }, [post?.id, thread?.sort])
 
   useEffect(() => {
     setLightbox(null)
@@ -1030,7 +1037,7 @@ export function ThreadPane({
                 <p className="mrga-field-help">No comments yet.</p>
               ) : (
                 <div className="mrga-comment-tree">
-                  {thread.comments.map((comment) => (
+                  {thread.comments.slice(0, visibleTopCount).map((comment) => (
                     <CommentNode
                       key={comment.id}
                       comment={comment}
@@ -1040,6 +1047,17 @@ export function ThreadPane({
                       onOpenLightbox={openLightbox}
                     />
                   ))}
+                  {visibleTopCount < thread.comments.length && (
+                    <div className="mrga-state-actions">
+                      <button
+                        type="button"
+                        className="mrga-btn"
+                        onClick={() => setVisibleTopCount((prev) => prev + COMMENTS_BATCH_SIZE)}
+                      >
+                        Show more comments ({thread.comments.length - visibleTopCount} remaining)
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </section>

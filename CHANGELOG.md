@@ -4,6 +4,26 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-31
+
+### Fixed
+
+- Active post highlight no longer appears duplicated while a newly clicked post is loading; keyboard focus cursor now uses a distinct subtle rail style.
+- macOS unsigned packages now force `NSAppTransportSecurity.NSAllowsArbitraryLoads` to `false` in `Contents/Info.plist` and apply a valid ad-hoc signature seal via `scripts/after-pack.cjs` so `codesign --verify --deep --strict` passes on Apple Silicon.
+- Excluded TypeScript incremental build caches (`out/tsc-*/*.tsbuildinfo`) from `app.asar`.
+
+### Added
+
+- Feed navigation history with a Back button in the feed header, `Cmd+[` / `Alt+Left` shortcuts, and hardware mouse Back button support.
+- React `ErrorBoundary` around both the app shell and the thread reader pane with `Try again` / `Reload app` recovery and automatic reset when switching posts.
+- Electron main-process crash and hang guards (`uncaughtException`, `unhandledRejection`, `child-process-gone`, `unresponsive`, and bounded `render-process-gone` auto-reload).
+
+### Performance
+
+- Debounced settings persistence (`settings.json`) and moved splitter drag IPC emission to `pointerup`, eliminating synchronous disk writes on every pointer frame.
+- Added `AbortController` cancellation for superseded feed and thread requests in `ViewManager` / `RedditService`.
+- Capped appended feed list memory (`MAX_FEED_POSTS = 250`), rendered top-level comments in batches of `40` with a `Show more comments` button, and computed hidden descendant counts only for collapsed branches.
+
 ## [1.0.0] - 2026-12-31
 
 ### Added

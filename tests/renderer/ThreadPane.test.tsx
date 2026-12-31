@@ -483,4 +483,37 @@ describe('ThreadPane', () => {
     await user.click(screen.getByRole('button', { name: 'Close thread' }))
     expect(onCloseThread).toHaveBeenCalledTimes(1)
   })
+
+  it('renders top-level comments in batches of 40 and expands on demand', async () => {
+    const user = userEvent.setup()
+    const manyComments: RedditComment[] = Array.from({ length: 45 }, (_, idx) => ({
+      id: `mc-${idx}`,
+      fullname: `t1_mc-${idx}`,
+      author: `user_${idx}`,
+      body: `Comment body ${idx}`,
+      score: 100 - idx,
+      likes: null,
+      createdUtc: Math.floor(Date.now() / 1000) - idx * 60,
+      isSubmitter: false,
+      distinguished: null,
+      depth: 0,
+      permalink: `/r/ClaudeDuet/comments/p1/duet/mc-${idx}/`,
+      replies: []
+    }))
+
+    render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: POST, comments: manyComments, sort: 'confidence' }}
+      />
+    )
+
+    expect(screen.getByText('Comment body 0')).toBeInTheDocument()
+    expect(screen.getByText('Comment body 39')).toBeInTheDocument()
+    expect(screen.queryByText('Comment body 40')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /show more comments \(5 remaining\)/i }))
+    expect(screen.getByText('Comment body 44')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /show more comments/i })).not.toBeInTheDocument()
+  })
 })

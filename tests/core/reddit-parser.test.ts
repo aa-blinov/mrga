@@ -6,6 +6,8 @@ import {
   formatCompactScore,
   formatRelativeTime,
   isExternalDomain,
+  MAX_FEED_POSTS,
+  mergeFeedPosts,
   parseCustomFeeds,
   parseFeedListing,
   parseInboxListing,
@@ -1271,6 +1273,39 @@ describe('reddit-parser', () => {
           height: 1800
         }
       ])
+    })
+  })
+
+  describe('mergeFeedPosts', () => {
+    const makePost = (id: string) => ({
+      id,
+      fullname: `t3_${id}`,
+      title: `Post ${id}`,
+      author: 'alice',
+      subreddit: 'rust',
+      domain: 'self.rust',
+      permalink: `/r/rust/comments/${id}/p/`,
+      url: `https://old.reddit.com/r/rust/comments/${id}/p/`,
+      score: 1,
+      likes: null,
+      numComments: 0,
+      createdUtc: 1700000000,
+      thumbnailUrl: null,
+      flairText: null,
+      isSelf: true,
+      selftext: '',
+      saved: false,
+      stickied: false,
+      over18: false,
+      media: { kind: 'none' as const }
+    })
+
+    it('deduplicates appended posts and caps total list size to maxItems', () => {
+      expect(MAX_FEED_POSTS).toBe(250)
+      const prev = [makePost('1'), makePost('2'), makePost('3')]
+      const next = [makePost('2'), makePost('4'), makePost('5')]
+      const merged = mergeFeedPosts(prev, next, 4)
+      expect(merged.map((p) => p.id)).toEqual(['2', '3', '4', '5'])
     })
   })
 })

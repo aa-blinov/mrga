@@ -185,4 +185,30 @@ describe('ViewManager lazy modernView and leak cleanup', () => {
 
     vm.dispose()
   })
+
+  it('debounces rapid updateSettings disk writes and flushes pending changes on dispose', async () => {
+    vi.useFakeTimers()
+    try {
+      const { savePersistedSettings } = await import('../../src/main/settings-persistence')
+      const win = createMockWindow()
+      const vm = new ViewManager(win)
+
+      vm.updateSettings({ splitRatio: 0.35 })
+      vm.updateSettings({ splitRatio: 0.4 })
+      vm.updateSettings({ splitRatio: 0.45 })
+      expect(savePersistedSettings).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(350)
+      expect(savePersistedSettings).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(savePersistedSettings).mock.calls[0][0].splitRatio).toBe(0.45)
+
+      vm.updateSettings({ fontScale: 1.2 })
+      expect(savePersistedSettings).toHaveBeenCalledTimes(1)
+      vm.dispose()
+      expect(savePersistedSettings).toHaveBeenCalledTimes(2)
+      expect(vi.mocked(savePersistedSettings).mock.calls[1][0].fontScale).toBe(1.2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

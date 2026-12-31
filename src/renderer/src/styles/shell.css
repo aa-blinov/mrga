@@ -258,6 +258,12 @@ select {
   min-width: 0;
 }
 
+.mrga-pane-back-btn {
+  width: calc(26px * var(--ui-scale));
+  height: calc(26px * var(--ui-scale));
+  flex: 0 0 auto;
+}
+
 .mrga-nav-heading-row {
   display: flex;
   align-items: center;
@@ -1237,13 +1243,11 @@ select {
   background: var(--bg-hover);
 }
 
-.mrga-post-row.is-active,
-.mrga-post-row.is-kb-selected {
+.mrga-post-row.is-active {
   background: var(--bg-elevated);
 }
 
-.mrga-post-row.is-active::before,
-.mrga-post-row.is-kb-selected::before {
+.mrga-post-row.is-active::before {
   content: '';
   position: absolute;
   left: 0;
@@ -1251,6 +1255,21 @@ select {
   bottom: 0;
   width: 2px;
   background: var(--accent);
+}
+
+/* Keep keyboard cursor distinct from the actively opened post during switching. */
+.mrga-post-row.is-kb-selected:not(.is-active) {
+  background: var(--bg-hover);
+}
+
+.mrga-post-row.is-kb-selected:not(.is-active)::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--border-strong);
 }
 
 .mrga-vote-col {
@@ -1375,8 +1394,7 @@ select {
   font-weight: 500;
 }
 
-.mrga-post-row.is-active .mrga-flair,
-.mrga-post-row.is-kb-selected .mrga-flair {
+.mrga-post-row.is-active .mrga-flair {
   background: var(--bg-canvas);
 }
 

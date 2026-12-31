@@ -1,6 +1,7 @@
 appId: app.mrga.desktop
 productName: MRGA
 copyright: "Copyright © 2026 Alexander Blinov"
+afterPack: scripts/after-pack.cjs
 asar: true
 compression: maximum
 electronLanguages:
@@ -13,6 +14,8 @@ directories:
   output: dist
 files:
   - out/**/*
+  - "!out/tsc-*/**"
+  - "!**/*.tsbuildinfo"
   - package.json
   - build/icon.png
   - "!node_modules/**/*"

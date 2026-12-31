@@ -2,6 +2,7 @@ import { Fragment, memo, useEffect, useState, type ReactNode } from 'react'
 import { formatCompactScore, formatRelativeTime, isExternalDomain } from '@core/reddit-parser'
 import type { FeedSort, InboxFilter, RedditInboxItem, RedditPost } from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
+import { IconArrowLeft } from './Icons'
 import { MarkdownText } from './MarkdownText'
 
 const noopExternal = () => undefined
@@ -38,6 +39,8 @@ export interface FeedPaneProps {
   onManageCustomFeed?: () => void
   subscriptionState?: { subreddit: string; subscribed: boolean; busy?: boolean } | null
   onToggleSubscription?: (subreddit: string, subscribe: boolean) => void
+  backLabel?: string | null
+  onGoBack?: () => void
 }
 
 const SORT_OPTIONS: Array<{ id: FeedSort; label: string }> = [
@@ -234,7 +237,9 @@ export function FeedPane({
   onMarkAllInboxRead,
   onManageCustomFeed,
   subscriptionState = null,
-  onToggleSubscription
+  onToggleSubscription,
+  backLabel = null,
+  onGoBack
 }: FeedPaneProps) {
   const isEmpty = isInbox ? inboxItems.length === 0 : items.length === 0
   const hasUnread = inboxUnreadCount > 0 || inboxItems.some((m) => m.isNew)
@@ -244,6 +249,17 @@ export function FeedPane({
     <section className={`mrga-feed-pane density-${density}`} aria-label={`${sourceTitle} feed`}>
       <div className="mrga-pane-header">
         <div className="mrga-pane-header-title-group">
+          {onGoBack && (
+            <button
+              type="button"
+              className="mrga-icon-btn mrga-pane-back-btn"
+              aria-label={backLabel ? `Back to ${backLabel}` : 'Back'}
+              title={backLabel ? `Back to ${backLabel} (Cmd+[ / Alt+Left)` : 'Back'}
+              onClick={onGoBack}
+            >
+              <IconArrowLeft width={15} height={15} />
+            </button>
+          )}
           <h2 className="mrga-pane-title">{sourceTitle}</h2>
           {isInbox && onOpenNotifications && (
             <button type="button" className="mrga-btn mrga-btn-sm" onClick={onOpenNotifications}>

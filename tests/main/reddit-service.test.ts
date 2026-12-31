@@ -175,4 +175,24 @@ describe('RedditService resilience', () => {
       { name: 'homelab', title: 'Welcome to your homelab', subscribers: 1200000 }
     ])
   })
+
+  it('cancels in-flight fetchThread immediately when external AbortSignal aborts and cleans listener', async () => {
+    const ext = new AbortController()
+    const removeSpy = vi.spyOn(ext.signal, 'removeEventListener')
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('Aborted')
+          err.name = 'AbortError'
+          reject(err)
+        })
+      })
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const pending = svc.fetchThread('/r/rust/comments/abc/test/', 'confidence', ext.signal)
+    ext.abort()
+    await expect(pending).rejects.toThrow(/aborted/i)
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function))
+  })
 })

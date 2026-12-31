@@ -46,7 +46,7 @@ describe('app-security', () => {
 
     expect(pkg.name).toBe('mrga')
     expect(pkg.productName).toBe('MRGA')
-    expect(pkg.version).toBe('1.0.0')
+    expect(pkg.version).toBe('1.0.1')
     expect(pkg.license).toBe('MIT')
     expect(pkg.author?.name).toBe('Alexander Blinov')
     expect(pkg.author?.email).toBe('148046819+aa-blinov@users.noreply.github.com')
@@ -62,10 +62,13 @@ describe('app-security', () => {
     expect(builderYml).toContain('NSAllowsArbitraryLoads: false')
     expect(builderYml).toContain('ITSAppUsesNonExemptEncryption: false')
     expect(builderYml).toContain('hardenedRuntime: true')
+    expect(builderYml).toContain('afterPack: scripts/after-pack.cjs')
+    expect(builderYml).toContain('!out/tsc-*/**')
     expect(builderYml).toContain('syncDesktopName: true')
     expect(builderYml).not.toContain('hello@mrga.app')
     expect(builderYml).not.toContain('github.com/mrga-app')
 
+    expect(existsSync(resolve(ROOT, 'scripts/after-pack.cjs'))).toBe(true)
     expect(existsSync(entitlementsPath)).toBe(true)
     expect(existsSync(resolve(ROOT, 'LICENSE'))).toBe(true)
     expect(existsSync(resolve(ROOT, 'README.md'))).toBe(true)

@@ -80,6 +80,10 @@ export class ViewManager {
   private animatedSidebarWidth: number | null = null
   private sidebarAnimTimer: ReturnType<typeof setInterval> | null = null
   private signInCheckTimer: ReturnType<typeof setTimeout> | null = null
+  private settingsSaveTimer: ReturnType<typeof setTimeout> | null = null
+  private settingsDirty = false
+  private activeFeedAbort: AbortController | null = null
+  private activeThreadAbort: AbortController | null = null
   private cookieListener:
     | ((event: Electron.Event, cookie: Electron.Cookie, cause: string, removed: boolean) => void)
     | null = null
@@ -341,20 +345,57 @@ export class ViewManager {
     }
   }
 
+  private scheduleSettingsSave(delayMs = 350): void {
+    this.settingsDirty = true
+    if (this.settingsSaveTimer) clearTimeout(this.settingsSaveTimer)
+    this.settingsSaveTimer = setTimeout(() => {
+      this.settingsSaveTimer = null
+      if (!this.settingsDirty) return
+      this.settingsDirty = false
+      savePersistedSettings(this.settings)
+    }, delayMs)
+  }
+
+  public flushSettingsSave(): void {
+    if (this.settingsSaveTimer) {
+      clearTimeout(this.settingsSaveTimer)
+      this.settingsSaveTimer = null
+    }
+    if (!this.settingsDirty) return
+    this.settingsDirty = false
+    savePersistedSettings(this.settings)
+  }
+
   public async fetchFeed(params?: {
     after?: string | null
     inboxFilter?: InboxFilter
   }): Promise<FeedPageResult> {
-    const result = await this.redditService.fetchFeed({
-      section: this.activeSection,
-      subreddit: this.activeSubreddit,
-      customFeed: this.activeCustomFeed,
-      query: this.activeQuery,
-      sort: this.feedSort,
-      after: params?.after ?? null,
-      inboxFilter: params?.inboxFilter,
-      username: this.account.username
-    })
+    let controller: AbortController | null = null
+    if (!params?.after) {
+      this.activeFeedAbort?.abort()
+      controller = new AbortController()
+      this.activeFeedAbort = controller
+    }
+    let result: FeedPageResult
+    try {
+      result = await this.redditService.fetchFeed(
+        {
+          section: this.activeSection,
+          subreddit: this.activeSubreddit,
+          customFeed: this.activeCustomFeed,
+          query: this.activeQuery,
+          sort: this.feedSort,
+          after: params?.after ?? null,
+          inboxFilter: params?.inboxFilter,
+          username: this.account.username
+        },
+        controller?.signal
+      )
+    } finally {
+      if (controller && this.activeFeedAbort === controller) {
+        this.activeFeedAbort = null
+      }
+    }
     if (result.authRequired) {
       this.authRequired = true
       this.updateBounds()
@@ -545,7 +586,16 @@ export class ViewManager {
   }
 
   public async fetchThread(permalink: string, sort: CommentSort): Promise<ThreadResult> {
-    return this.redditService.fetchThread(permalink, sort)
+    this.activeThreadAbort?.abort()
+    const controller = new AbortController()
+    this.activeThreadAbort = controller
+    try {
+      return await this.redditService.fetchThread(permalink, sort, controller.signal)
+    } finally {
+      if (this.activeThreadAbort === controller) {
+        this.activeThreadAbort = null
+      }
+    }
   }
 
   public async vote(fullname: string, dir: 1 | 0 | -1): Promise<{ ok: boolean }> {
@@ -586,7 +636,7 @@ export class ViewManager {
     const clean = subreddit.trim().replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '').toLowerCase()
     this.activeSubreddit = clean || null
     this.settings = recordRecentSubreddit(this.settings, clean)
-    savePersistedSettings(this.settings)
+    this.scheduleSettingsSave()
     this.feedUrl = buildSubredditUrl(
       clean,
       this.feedSort === 'best' ? undefined : this.feedSort,
@@ -847,7 +897,7 @@ export class ViewManager {
   public updateSettings(partial: Partial<MrgaSettings>): void {
     const prevCollapsed = this.settings.sidebarCollapsed
     this.settings = sanitizeSettings({ ...this.settings, ...partial })
-    savePersistedSettings(this.settings)
+    this.scheduleSettingsSave()
 
     const bg = this.themeBg()
     this.win.setBackgroundColor(bg)
@@ -868,7 +918,7 @@ export class ViewManager {
 
   public toggleFavorite(subreddit: string): void {
     this.settings = toggleFavorite(this.settings, subreddit)
-    savePersistedSettings(this.settings)
+    this.scheduleSettingsSave()
     this.emitState()
   }
 
@@ -892,6 +942,11 @@ export class ViewManager {
 
   public dispose(): void {
     this.isDestroyed = true
+    this.flushSettingsSave()
+    this.activeFeedAbort?.abort()
+    this.activeFeedAbort = null
+    this.activeThreadAbort?.abort()
+    this.activeThreadAbort = null
     this.stopSidebarAnimation()
     if (this.signInCheckTimer) {
       clearTimeout(this.signInCheckTimer)

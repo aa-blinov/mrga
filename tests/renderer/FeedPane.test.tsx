@@ -276,4 +276,42 @@ describe('FeedPane', () => {
     await user.click(screen.getByRole('button', { name: 'Read' }))
     expect(onOpenInboxContext).toHaveBeenCalledWith(pm)
   })
+
+  it('keeps active post distinct from keyboard-selected cursor row', () => {
+    const secondPost: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'p2',
+      fullname: 't3_p2',
+      title: 'Second post'
+    }
+    const { container } = render(
+      <FeedPane
+        {...baseProps}
+        items={[SAMPLE_POST, secondPost]}
+        activePostId="p1"
+        selectedPostId="p2"
+      />
+    )
+
+    const activeRows = container.querySelectorAll('.mrga-post-row.is-active')
+    expect(activeRows).toHaveLength(1)
+    expect(activeRows[0]).toHaveAttribute('data-post-id', 'p1')
+
+    const kbRows = container.querySelectorAll('.mrga-post-row.is-kb-selected')
+    expect(kbRows).toHaveLength(1)
+    expect(kbRows[0]).toHaveAttribute('data-post-id', 'p2')
+    expect(kbRows[0]).not.toHaveClass('is-active')
+  })
+
+  it('shows Back button when onGoBack is provided and hides it otherwise', async () => {
+    const user = userEvent.setup()
+    const onGoBack = vi.fn()
+    const { rerender } = render(<FeedPane {...baseProps} />)
+    expect(screen.queryByRole('button', { name: /back/i })).not.toBeInTheDocument()
+
+    rerender(<FeedPane {...baseProps} sourceTitle="r/rust" backLabel="Home" onGoBack={onGoBack} />)
+    const btn = screen.getByRole('button', { name: 'Back to Home' })
+    await user.click(btn)
+    expect(onGoBack).toHaveBeenCalledTimes(1)
+  })
 })

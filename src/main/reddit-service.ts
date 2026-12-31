@@ -65,7 +65,8 @@ export class RedditService {
   private async fetchWithTimeout(
     url: string,
     init: RequestInit,
-    timeoutMs = 10000
+    timeoutMs = 10000,
+    externalSignal?: AbortSignal
   ): Promise<Response> {
     const debug = process.env.MRGA_DEBUG_FETCH === '1'
     const started = Date.now()
@@ -73,6 +74,14 @@ export class RedditService {
       console.error(`[mrga-fetch] START ${url}`)
     }
     const controller = new AbortController()
+    const onExternalAbort = () => controller.abort(externalSignal?.reason)
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort(externalSignal.reason)
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+      }
+    }
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
       const res = await this.ses.fetch(url, { ...init, signal: controller.signal })
@@ -89,6 +98,9 @@ export class RedditService {
       throw err
     } finally {
       clearTimeout(timer)
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort)
+      }
     }
   }
 
@@ -183,11 +195,16 @@ export class RedditService {
     }
   }
 
-  private async fetchHtmlFeed(url: string, sourceTitle: string): Promise<FeedPageResult> {
+  private async fetchHtmlFeed(
+    url: string,
+    sourceTitle: string,
+    externalSignal?: AbortSignal
+  ): Promise<FeedPageResult> {
     let res: Response
     try {
-      res = await this.fetchWithTimeout(url, { headers: this.htmlHeaders() }, 10000)
+      res = await this.fetchWithTimeout(url, { headers: this.htmlHeaders() }, 10000, externalSignal)
     } catch (err) {
+      if (externalSignal?.aborted) throw err
       if (err instanceof Error && err.name === 'AbortError') {
         throw new Error(`Timed out loading ${sourceTitle} from old.reddit.com.`)
       }
@@ -206,7 +223,10 @@ export class RedditService {
     return parseOldRedditHtmlFeed(html, sourceTitle)
   }
 
-  public async fetchFeed(params: FetchFeedParams): Promise<FeedPageResult> {
+  public async fetchFeed(
+    params: FetchFeedParams,
+    externalSignal?: AbortSignal
+  ): Promise<FeedPageResult> {
     const { section, subreddit, customFeed, query, sort, after, inboxFilter, username } = params
 
     if (query && query.trim()) {
@@ -220,7 +240,8 @@ export class RedditService {
         const res = await this.fetchWithTimeout(
           jsonSearchUrl,
           { headers: this.jsonHeaders() },
-          10000
+          10000,
+          externalSignal
         )
         if (res.status === 401 || isLoggedOutRedirectUrl(res.url)) {
           return { items: [], after: null, sourceTitle, authRequired: true }
@@ -232,13 +253,14 @@ export class RedditService {
           throw new Error(`Reddit returned HTTP ${res.status} while loading ${sourceTitle}.`)
         }
       } catch (err) {
+        if (externalSignal?.aborted) throw err
         if (err instanceof Error && err.message.startsWith('Reddit returned HTTP')) {
           throw err
         }
         // Fall back to HTML search on timeout or transient JSON error
       }
       const url = appendAfter(`https://old.reddit.com/search/?q=${encodeURIComponent(q)}`, after)
-      return this.fetchHtmlFeed(url, sourceTitle)
+      return this.fetchHtmlFeed(url, sourceTitle, externalSignal)
     }
 
     if (section === 'inbox') {
@@ -249,8 +271,9 @@ export class RedditService {
       const url = appendAfter(base, after)
       let res: Response
       try {
-        res = await this.fetchWithTimeout(url, { headers: this.jsonHeaders() }, 10000)
+        res = await this.fetchWithTimeout(url, { headers: this.jsonHeaders() }, 10000, externalSignal)
       } catch (err) {
+        if (externalSignal?.aborted) throw err
         if (err instanceof Error && err.name === 'AbortError') {
           throw new Error('Timed out loading Inbox from old.reddit.com.')
         }
@@ -338,7 +361,12 @@ export class RedditService {
     if (jsonUrl) {
       const target = appendAfter(jsonUrl, after)
       try {
-        const res = await this.fetchWithTimeout(target, { headers: this.jsonHeaders() }, 10000)
+        const res = await this.fetchWithTimeout(
+          target,
+          { headers: this.jsonHeaders() },
+          10000,
+          externalSignal
+        )
         if (res.status === 401 || isLoggedOutRedirectUrl(res.url)) {
           return { items: [], after: null, sourceTitle, authRequired: true }
         }
@@ -349,6 +377,7 @@ export class RedditService {
           throw new Error(`Reddit returned HTTP ${res.status} while loading ${sourceTitle}.`)
         }
       } catch (err) {
+        if (externalSignal?.aborted) throw err
         if (err instanceof Error && err.message.startsWith('Reddit returned HTTP')) {
           throw err
         }
@@ -356,10 +385,14 @@ export class RedditService {
       }
     }
 
-    return this.fetchHtmlFeed(appendAfter(htmlUrl, after), sourceTitle)
+    return this.fetchHtmlFeed(appendAfter(htmlUrl, after), sourceTitle, externalSignal)
   }
 
-  public async fetchThread(permalink: string, sort: CommentSort): Promise<ThreadResult> {
+  public async fetchThread(
+    permalink: string,
+    sort: CommentSort,
+    externalSignal?: AbortSignal
+  ): Promise<ThreadResult> {
     const cleanPath = permalink
       .replace(/^https?:\/\/[^/]+/i, '')
       .split('?')[0]
@@ -370,8 +403,9 @@ export class RedditService {
     const url = `https://old.reddit.com${cleanPath.startsWith('/') ? '' : '/'}${cleanPath}.json?raw_json=1&sort=${encodeURIComponent(sort)}&limit=200`
     let res: Response
     try {
-      res = await this.fetchWithTimeout(url, { headers: this.jsonHeaders() }, 10000)
+      res = await this.fetchWithTimeout(url, { headers: this.jsonHeaders() }, 10000, externalSignal)
     } catch (err) {
+      if (externalSignal?.aborted) throw err
       if (err instanceof Error && err.name === 'AbortError') {
         throw new Error('Timed out loading thread from old.reddit.com.')
       }

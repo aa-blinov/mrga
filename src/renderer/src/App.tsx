@@ -15,12 +15,20 @@ import type {
   RedditPost,
   ThreadResult
 } from '@core/reddit-types'
+import {
+  getCurrentFeedLocation,
+  pushFeedHistory,
+  resolveBackTarget,
+  type FeedLocation
+} from '@core/feed-history'
+import { mergeFeedPosts } from '@core/reddit-parser'
 import { DEFAULT_SETTINGS, type MrgaSettings } from '@core/settings-store'
 import type { NavSection } from '@core/url-router'
 import type { ShellStateSnapshot } from '@shared/ipc'
 import { AuthGate } from './components/AuthGate'
 import { AddSubredditModal } from './components/AddSubredditModal'
 import { CustomFeedModal } from './components/CustomFeedModal'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { FeedPane } from './components/FeedPane'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { SettingsDrawer } from './components/SettingsDrawer'
@@ -87,6 +95,8 @@ export function App() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [feedError, setFeedError] = useState<string | null>(null)
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null)
+  const [activePostId, setActivePostId] = useState<string | null>(null)
+  const [feedHistory, setFeedHistory] = useState<FeedLocation[]>([])
   const [feedNonce, setFeedNonce] = useState(0)
 
   // Structured Thread state
@@ -116,6 +126,9 @@ export function App() {
   activeInboxItemRef.current = activeInboxItem
   const afterRef = useRef(after)
   afterRef.current = after
+  const feedHistoryRef = useRef(feedHistory)
+  feedHistoryRef.current = feedHistory
+  const dragSplitRatioRef = useRef<number | null>(null)
   const feedReqIdRef = useRef(0)
   const threadReqIdRef = useRef(0)
 
@@ -155,8 +168,7 @@ export function App() {
         setInboxItems([])
         setPosts((prev) => {
           if (!isAppend) return res.items
-          const seen = new Set(prev.map((p) => p.id))
-          return [...prev, ...res.items.filter((p) => !seen.has(p.id))]
+          return mergeFeedPosts(prev, res.items)
         })
       }
       setFeedError(null)
@@ -199,6 +211,7 @@ export function App() {
           )
           setCommentsLoading(false)
         } else {
+          setActivePostId(res.post.id)
           setActiveThread(res)
           setThreadStatus('ready')
         }
@@ -219,6 +232,7 @@ export function App() {
 
   const openPost = useCallback(
     (post: RedditPost) => {
+      setActivePostId(post.id)
       setSelectedPostId(post.id)
       setActiveInboxItem(null)
       window.mrga?.openThread(post.permalink, post.title)
@@ -229,6 +243,7 @@ export function App() {
 
   const closeThread = useCallback(() => {
     threadReqIdRef.current += 1
+    setActivePostId(null)
     setActivePermalink(null)
     setActiveThread(null)
     setActiveInboxItem(null)
@@ -404,6 +419,69 @@ export function App() {
     [commentSort, loadThread]
   )
 
+  const recordHistoryBeforeNavigate = useCallback((next: FeedLocation) => {
+    const current = getCurrentFeedLocation(stateRef.current)
+    setFeedHistory((prev) => pushFeedHistory(prev, current, next))
+  }, [])
+
+  const applyFeedLocation = useCallback((loc: FeedLocation) => {
+    if (loc.kind === 'section') {
+      if (loc.section !== 'inbox') setActiveInboxItem(null)
+      setState((prev) => ({
+        ...prev,
+        activeSection: loc.section,
+        activeSubreddit: null,
+        activeCustomFeed: null,
+        activeQuery: null,
+        modernOverlayUrl: null
+      }))
+      window.mrga?.navigateSection(loc.section)
+    } else if (loc.kind === 'subreddit') {
+      setActiveInboxItem(null)
+      setState((prev) => ({
+        ...prev,
+        activeSection: null,
+        activeSubreddit: loc.subreddit.toLowerCase(),
+        activeCustomFeed: null,
+        activeQuery: null,
+        modernOverlayUrl: null
+      }))
+      window.mrga?.navigateSubreddit(loc.subreddit)
+    } else if (loc.kind === 'custom-feed') {
+      setActiveInboxItem(null)
+      setState((prev) => ({
+        ...prev,
+        activeSection: null,
+        activeSubreddit: null,
+        activeCustomFeed: loc.feed,
+        activeQuery: null,
+        modernOverlayUrl: null
+      }))
+      window.mrga?.navigateCustomFeed(loc.feed)
+    } else {
+      setActiveInboxItem(null)
+      setState((prev) => ({
+        ...prev,
+        activeSection: null,
+        activeSubreddit: null,
+        activeCustomFeed: null,
+        activeQuery: loc.query,
+        modernOverlayUrl: null
+      }))
+      window.mrga?.navigateQuery(loc.query)
+    }
+  }, [])
+
+  const handleGoBack = useCallback(() => {
+    const { target, rest } = resolveBackTarget(
+      feedHistoryRef.current,
+      getCurrentFeedLocation(stateRef.current)
+    )
+    if (!target) return
+    setFeedHistory(rest)
+    applyFeedLocation(target)
+  }, [applyFeedLocation])
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
@@ -427,6 +505,15 @@ export function App() {
       if ((event.metaKey || event.ctrlKey) && event.key === '\\') {
         event.preventDefault()
         window.mrga?.toggleFocusMode()
+        return
+      }
+      if (!editable && ((event.metaKey && event.key === '[') || (event.altKey && event.key === 'ArrowLeft'))) {
+        if (
+          resolveBackTarget(feedHistoryRef.current, getCurrentFeedLocation(stateRef.current)).target
+        ) {
+          event.preventDefault()
+          handleGoBack()
+        }
         return
       }
       if (editable || event.metaKey || event.ctrlKey || event.altKey) return
@@ -485,8 +572,22 @@ export function App() {
       }
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [closeThread, handleSavePost, handleVotePost, openPost, updateSettings])
+    const onMouseUp = (event: MouseEvent) => {
+      if (
+        event.button === 3 &&
+        modalRef.current === 'none' &&
+        resolveBackTarget(feedHistoryRef.current, getCurrentFeedLocation(stateRef.current)).target
+      ) {
+        event.preventDefault()
+        handleGoBack()
+      }
+    }
+    window.addEventListener('mouseup', onMouseUp)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('mouseup', onMouseUp)
+    }
+  }, [closeThread, handleGoBack, handleSavePost, handleVotePost, openPost, updateSettings])
 
   useEffect(() => {
     if (!dragging) return
@@ -497,9 +598,17 @@ export function App() {
       if (usable <= 0) return
       const ratio = (event.clientX - rect.left) / usable
       const clamped = Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, Number(ratio.toFixed(3))))
-      updateSettings({ splitRatio: clamped })
+      dragSplitRatioRef.current = clamped
+      setState((prev) => ({ ...prev, settings: { ...prev.settings, splitRatio: clamped } }))
     }
-    const onUp = () => setDragging(false)
+    const onUp = () => {
+      setDragging(false)
+      if (dragSplitRatioRef.current !== null) {
+        const finalRatio = dragSplitRatioRef.current
+        dragSplitRatioRef.current = null
+        updateSettings({ splitRatio: finalRatio })
+      }
+    }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     return () => {
@@ -508,60 +617,61 @@ export function App() {
     }
   }, [dragging, updateSettings])
 
-  const handleSelectSection = useCallback((section: NavSection) => {
-    if (section !== 'inbox') setActiveInboxItem(null)
-    setState((prev) => ({
-      ...prev,
-      activeSection: section,
-      activeSubreddit: null,
-      activeCustomFeed: null,
-      activeQuery: null,
-      modernOverlayUrl: null
-    }))
-    window.mrga?.navigateSection(section)
-  }, [])
+  const handleSelectSection = useCallback(
+    (section: NavSection) => {
+      const next: FeedLocation = {
+        kind: 'section',
+        section,
+        label: section
+      }
+      recordHistoryBeforeNavigate(next)
+      applyFeedLocation(next)
+    },
+    [applyFeedLocation, recordHistoryBeforeNavigate]
+  )
 
-  const handleSelectSubreddit = useCallback((subreddit: string) => {
-    setModal('none')
-    setActiveInboxItem(null)
-    setState((prev) => ({
-      ...prev,
-      activeSection: null,
-      activeSubreddit: subreddit.toLowerCase(),
-      activeCustomFeed: null,
-      activeQuery: null,
-      modernOverlayUrl: null
-    }))
-    window.mrga?.navigateSubreddit(subreddit)
-  }, [])
+  const handleSelectSubreddit = useCallback(
+    (subreddit: string) => {
+      setModal('none')
+      const clean = subreddit.trim().replace(/^\/?r\//i, '').toLowerCase()
+      const next: FeedLocation = {
+        kind: 'subreddit',
+        subreddit: clean,
+        label: `r/${clean}`
+      }
+      recordHistoryBeforeNavigate(next)
+      applyFeedLocation(next)
+    },
+    [applyFeedLocation, recordHistoryBeforeNavigate]
+  )
 
-  const handleSelectCustomFeed = useCallback((feed: RedditCustomFeed) => {
-    setModal('none')
-    setActiveInboxItem(null)
-    setState((prev) => ({
-      ...prev,
-      activeSection: null,
-      activeSubreddit: null,
-      activeCustomFeed: feed,
-      activeQuery: null,
-      modernOverlayUrl: null
-    }))
-    window.mrga?.navigateCustomFeed(feed)
-  }, [])
+  const handleSelectCustomFeed = useCallback(
+    (feed: RedditCustomFeed) => {
+      setModal('none')
+      const next: FeedLocation = {
+        kind: 'custom-feed',
+        feed,
+        label: feed.displayName || feed.name
+      }
+      recordHistoryBeforeNavigate(next)
+      applyFeedLocation(next)
+    },
+    [applyFeedLocation, recordHistoryBeforeNavigate]
+  )
 
-  const handleSearch = useCallback((query: string) => {
-    setModal('none')
-    setActiveInboxItem(null)
-    setState((prev) => ({
-      ...prev,
-      activeSection: null,
-      activeSubreddit: null,
-      activeCustomFeed: null,
-      activeQuery: query,
-      modernOverlayUrl: null
-    }))
-    window.mrga?.navigateQuery(query)
-  }, [])
+  const handleSearch = useCallback(
+    (query: string) => {
+      setModal('none')
+      const next: FeedLocation = {
+        kind: 'search',
+        query,
+        label: `Search: ${query}`
+      }
+      recordHistoryBeforeNavigate(next)
+      applyFeedLocation(next)
+    },
+    [applyFeedLocation, recordHistoryBeforeNavigate]
+  )
 
   const isInbox = state.activeSection === 'inbox' && !state.activeSubreddit && !state.activeQuery
   const showSortBar =
@@ -746,6 +856,7 @@ export function App() {
         void loadThread(item.contextUrl, commentSort)
       } else {
         threadReqIdRef.current += 1
+        setActivePostId(null)
         setActivePermalink(null)
         setActiveThread(null)
         setThreadStatus('empty')
@@ -829,6 +940,8 @@ export function App() {
   const showThreadPane = showNativeSplit && (!isNarrow || hasDetailOpen)
   const showSplitter = showFeedPane && showThreadPane && !isNarrow
 
+  const backTarget = resolveBackTarget(feedHistory, getCurrentFeedLocation(state)).target
+
   return (
     <div className={`mrga-app platform-${state.platform}`} data-theme={state.settings.theme}>
       <TopBar
@@ -900,7 +1013,7 @@ export function App() {
                     loading={state.accountLoading || feedLoading}
                     loadingMore={loadingMore}
                     error={feedError}
-                    activePostId={activeThread?.post.id ?? null}
+                    activePostId={activePostId}
                     activeInboxId={activeInboxItem?.id ?? null}
                     selectedPostId={selectedPostId}
                     hasMore={Boolean(after)}
@@ -921,6 +1034,8 @@ export function App() {
                     onManageCustomFeed={handleManageActiveCustomFeed}
                     subscriptionState={activeSubscriptionState}
                     onToggleSubscription={handleToggleSubscriptionVoid}
+                    backLabel={backTarget?.label ?? null}
+                    onGoBack={backTarget ? handleGoBack : undefined}
                   />
                 </div>
               )}
@@ -958,31 +1073,36 @@ export function App() {
 
               {showThreadPane && (
                 <div className="mrga-split-thread">
-                  <ThreadPane
-                    thread={activeThread}
-                    inboxItem={activeInboxItem}
-                    status={threadStatus}
-                    error={threadError}
-                    commentsLoading={commentsLoading}
-                    commentsError={commentsError}
-                    onRetryComments={handleRetryComments}
-                    density={state.settings.density}
-                    isNarrow={isNarrow}
-                    focusMode={state.focusMode}
-                    mediaPaused={mediaPaused}
-                    onToggleFocusMode={handleToggleFocusMode}
-                    onOpenExternal={handleOpenExternal}
-                    onOpenModern={handleOpenModern}
-                    onCloseThread={closeThread}
-                    onRetry={handleRetryThread}
-                    onChangeCommentSort={handleChangeCommentSort}
-                    onVotePost={handleVoteActivePost}
-                    onSavePost={handleSaveActivePost}
-                    onVoteComment={handleVoteComment}
-                    onSubmitComment={handleSubmitComment}
-                    onMarkInboxItemRead={handleMarkInboxItemReadVoid}
-                    onResolveRedgifs={handleResolveRedgifs}
-                  />
+                  <ErrorBoundary
+                    scope="pane"
+                    resetKey={activePermalink ?? activeInboxItem?.id ?? 'empty'}
+                  >
+                    <ThreadPane
+                      thread={activeThread}
+                      inboxItem={activeInboxItem}
+                      status={threadStatus}
+                      error={threadError}
+                      commentsLoading={commentsLoading}
+                      commentsError={commentsError}
+                      onRetryComments={handleRetryComments}
+                      density={state.settings.density}
+                      isNarrow={isNarrow}
+                      focusMode={state.focusMode}
+                      mediaPaused={mediaPaused}
+                      onToggleFocusMode={handleToggleFocusMode}
+                      onOpenExternal={handleOpenExternal}
+                      onOpenModern={handleOpenModern}
+                      onCloseThread={closeThread}
+                      onRetry={handleRetryThread}
+                      onChangeCommentSort={handleChangeCommentSort}
+                      onVotePost={handleVoteActivePost}
+                      onSavePost={handleSaveActivePost}
+                      onVoteComment={handleVoteComment}
+                      onSubmitComment={handleSubmitComment}
+                      onMarkInboxItemRead={handleMarkInboxItemReadVoid}
+                      onResolveRedgifs={handleResolveRedgifs}
+                    />
+                  </ErrorBoundary>
                 </div>
               )}
             </div>

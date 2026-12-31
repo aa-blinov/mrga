@@ -750,6 +750,19 @@ export function formatRelativeTime(createdUtc: number, nowSec = Math.floor(Date.
   return `${Math.floor(diff / 31536000)}y ago`
 }
 
+export const MAX_FEED_POSTS = 250
+
+export function mergeFeedPosts(
+  prev: RedditPost[],
+  next: RedditPost[],
+  maxItems = MAX_FEED_POSTS
+): RedditPost[] {
+  const seen = new Set(prev.map((p) => p.id))
+  const merged = [...prev, ...next.filter((p) => !seen.has(p.id))]
+  if (merged.length <= maxItems) return merged
+  return merged.slice(merged.length - maxItems)
+}
+
 export function formatCompactScore(score: number): string {
   const abs = Math.abs(score)
   if (abs < 1000) return String(score)
