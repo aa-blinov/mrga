@@ -17,6 +17,9 @@ export interface ThreadPaneProps {
   thread: ThreadResult | null
   status: 'empty' | 'loading' | 'ready' | 'error'
   error: string | null
+  commentsLoading?: boolean
+  commentsError?: string | null
+  onRetryComments?: () => void
   density?: DensityMode
   isNarrow: boolean
   focusMode: boolean
@@ -567,6 +570,9 @@ export function ThreadPane({
   thread,
   status,
   error,
+  commentsLoading = false,
+  commentsError = null,
+  onRetryComments,
   density = 'compact',
   isNarrow,
   focusMode,
@@ -821,7 +827,20 @@ export function ThreadPane({
                 </div>
               </form>
 
-              {thread.comments.length === 0 ? (
+              {commentsLoading ? (
+                <div className="mrga-comments-status" role="status">
+                  Loading comments...
+                </div>
+              ) : commentsError ? (
+                <div className="mrga-comments-status" role="alert">
+                  <p>{commentsError}</p>
+                  {onRetryComments && (
+                    <button type="button" className="mrga-btn" onClick={onRetryComments}>
+                      Retry
+                    </button>
+                  )}
+                </div>
+              ) : thread.comments.length === 0 ? (
                 <p className="mrga-field-help">No comments yet.</p>
               ) : (
                 <div className="mrga-comment-tree">

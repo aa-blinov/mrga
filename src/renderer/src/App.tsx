@@ -92,6 +92,8 @@ export function App() {
   const [activeThread, setActiveThread] = useState<ThreadResult | null>(null)
   const [threadStatus, setThreadStatus] = useState<'empty' | 'loading' | 'ready' | 'error'>('empty')
   const [threadError, setThreadError] = useState<string | null>(null)
+  const [commentsLoading, setCommentsLoading] = useState(false)
+  const [commentsError, setCommentsError] = useState<string | null>(null)
   const [commentSort, setCommentSort] = useState<CommentSort>('confidence')
 
   const mainRef = useRef<HTMLElement>(null)
@@ -157,25 +159,51 @@ export function App() {
     }
   }, [])
 
-  const loadThread = useCallback(async (permalink: string, sort: CommentSort) => {
-    const bridge = window.mrga
-    if (!bridge) return
-    const reqId = ++threadReqIdRef.current
-    setActivePermalink(permalink)
-    setThreadStatus('loading')
-    setThreadError(null)
+  const loadThread = useCallback(
+    async (permalink: string, sort: CommentSort, opts?: { commentsOnly?: boolean }) => {
+      const bridge = window.mrga
+      if (!bridge) return
+      const reqId = ++threadReqIdRef.current
+      const commentsOnly = Boolean(opts?.commentsOnly)
+      setActivePermalink(permalink)
 
-    try {
-      const res = await bridge.fetchThread(permalink, sort)
-      if (reqId !== threadReqIdRef.current) return
-      setActiveThread(res)
-      setThreadStatus('ready')
-    } catch (err) {
-      if (reqId !== threadReqIdRef.current) return
-      setThreadError(err instanceof Error ? err.message : 'Failed to load thread.')
-      setThreadStatus('error')
-    }
-  }, [])
+      if (commentsOnly) {
+        setCommentsLoading(true)
+        setCommentsError(null)
+        setActiveThread((prev) => (prev ? { ...prev, sort } : prev))
+      } else {
+        setThreadStatus('loading')
+        setThreadError(null)
+        setCommentsLoading(false)
+        setCommentsError(null)
+      }
+
+      try {
+        const res = await bridge.fetchThread(permalink, sort)
+        if (reqId !== threadReqIdRef.current) return
+        if (commentsOnly) {
+          setActiveThread((prev) =>
+            prev ? { ...prev, comments: res.comments, sort: res.sort } : res
+          )
+          setCommentsLoading(false)
+        } else {
+          setActiveThread(res)
+          setThreadStatus('ready')
+        }
+      } catch (err) {
+        if (reqId !== threadReqIdRef.current) return
+        const msg = err instanceof Error ? err.message : 'Failed to load comments.'
+        if (commentsOnly) {
+          setCommentsError(msg)
+          setCommentsLoading(false)
+        } else {
+          setThreadError(err instanceof Error ? err.message : 'Failed to load thread.')
+          setThreadStatus('error')
+        }
+      }
+    },
+    []
+  )
 
   const openPost = useCallback(
     (post: RedditPost) => {
@@ -192,6 +220,8 @@ export function App() {
     setActiveThread(null)
     setThreadStatus('empty')
     setThreadError(null)
+    setCommentsLoading(false)
+    setCommentsError(null)
     window.mrga?.closeThread()
   }, [])
 
@@ -349,7 +379,7 @@ export function App() {
       if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
       const res = await bridge.submitComment(parentFullname, text)
       if (res.ok && activePermalinkRef.current) {
-        void loadThread(activePermalinkRef.current, commentSort)
+        void loadThread(activePermalinkRef.current, commentSort, { commentsOnly: true })
       }
       return res
     },
@@ -767,6 +797,13 @@ export function App() {
                     thread={activeThread}
                     status={threadStatus}
                     error={threadError}
+                    commentsLoading={commentsLoading}
+                    commentsError={commentsError}
+                    onRetryComments={() => {
+                      if (activePermalink) {
+                        void loadThread(activePermalink, commentSort, { commentsOnly: true })
+                      }
+                    }}
                     density={state.settings.density}
                     isNarrow={isNarrow}
                     focusMode={state.focusMode}
@@ -779,7 +816,9 @@ export function App() {
                     }}
                     onChangeCommentSort={(sort) => {
                       setCommentSort(sort)
-                      if (activePermalink) void loadThread(activePermalink, sort)
+                      if (activePermalink) {
+                        void loadThread(activePermalink, sort, { commentsOnly: true })
+                      }
                     }}
                     onVotePost={(dir) => {
                       if (activeThread) void handleVotePost(activeThread.post, dir)

@@ -307,4 +307,45 @@ describe('ThreadPane', () => {
     expect(gifImg).toHaveAttribute('src', 'https://preview.redd.it/blocked.gif')
     expect(screen.getByText(/RedGIFs unavailable/i)).toBeInTheDocument()
   })
+
+  it('keeps post header, body, and media mounted while comments reload or fail', async () => {
+    const user = userEvent.setup()
+    const onRetryComments = vi.fn()
+    const imagePost: RedditPost = {
+      ...POST,
+      isSelf: false,
+      url: 'https://i.redd.it/duet.jpg',
+      media: { kind: 'image', url: 'https://i.redd.it/duet.jpg', width: 1200, height: 800 }
+    }
+
+    const { rerender } = render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: imagePost, comments: COMMENTS, sort: 'top' }}
+        commentsLoading={true}
+      />
+    )
+
+    expect(screen.getByRole('heading', { name: 'Duet on CarPlay' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Duet on CarPlay' })).toBeInTheDocument()
+    expect(screen.getByText(/First paragraph here/i)).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/loading comments/i)
+    expect(screen.queryByText('Top-level insight')).not.toBeInTheDocument()
+
+    rerender(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: imagePost, comments: COMMENTS, sort: 'top' }}
+        commentsLoading={false}
+        commentsError="Could not load comments."
+        onRetryComments={onRetryComments}
+      />
+    )
+
+    expect(screen.getByRole('heading', { name: 'Duet on CarPlay' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Duet on CarPlay' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load comments.')
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onRetryComments).toHaveBeenCalledTimes(1)
+  })
 })

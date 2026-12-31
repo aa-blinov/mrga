@@ -1792,6 +1792,22 @@ select {
   border-top: 1px solid var(--border-subtle);
 }
 
+.mrga-comments-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 12px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.mrga-comments-status p {
+  margin: 0;
+}
+
 .mrga-comments-header {
   display: flex;
   align-items: center;
