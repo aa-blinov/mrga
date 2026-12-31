@@ -14,11 +14,11 @@
   --border-strong: #c9d1dc;
   --ink: #0b0d10;
   --ink-soft: #4a5562;
-  --brand-action: #c81e1e;
-  --brand-action-hover: #a61717;
-  --brand-link: #b01818;
-  --brand-soft: #fdecec;
-  --stage-border: #f0dcdc;
+  --brand-action: #b8471c;
+  --brand-action-hover: #9c3a15;
+  --brand-link: #a63d16;
+  --brand-soft: #fff1ea;
+  --stage-border: #f0dfd6;
   --dark-btn: #0f1419;
   --dark-btn-hover: #27313b;
   --green-ink: #0a6b4b;
@@ -391,7 +391,7 @@ code {
   padding: 40px 36px 28px;
   border-radius: var(--radius-stage);
   border: 1px solid var(--stage-border);
-  background: linear-gradient(135deg, #fdf2f2 0%, #fff4ee 52%, #fbeef0 100%);
+  background: linear-gradient(135deg, #fff2eb 0%, #fff5ec 52%, #fdefe8 100%);
 }
 
 .desktop-figure {

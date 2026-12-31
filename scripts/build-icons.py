@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-REPO_ROOT = Path("/Users/justcomex/Documents/pet/mrga")
+REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_DIR = REPO_ROOT / "build"
 
 
@@ -57,11 +57,11 @@ def build_squircle_icon(source_path: Path) -> Image.Image:
     shadow.putalpha(shadow_alpha)
     canvas = Image.alpha_composite(canvas, shadow)
 
-    # Paste masked red emblem
+    # Paste masked squircle emblem
     emblem = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
     emblem.paste(inner, (margin, margin), mask)
 
-    # Subtle crisp rim highlight so the crimson edge reads cleanly on dark docks
+    # Subtle crisp rim highlight so the dark tile reads cleanly on dark docks
     rim_hi = Image.new("RGBA", (inner_size * ss, inner_size * ss), (0, 0, 0, 0))
     rdraw = ImageDraw.Draw(rim_hi)
     rdraw.rounded_rectangle(
@@ -131,8 +131,8 @@ def build_dmg_background(scale: int) -> Image.Image:
         b = int(28 - 7 * t)
         draw.line([(0, y), (w, y)], fill=(r, g, b, 255))
 
-    # Slim crimson MAGA accent bar across the top
-    draw.rectangle([0, 0, w, 5 * scale], fill=(200, 30, 30, 255))
+    # Slim terracotta-orange accent bar across the top
+    draw.rectangle([0, 0, w, 5 * scale], fill=(224, 109, 59, 255))
 
     # Subtle hairline border panel
     draw.rounded_rectangle(
@@ -178,7 +178,7 @@ def build_dmg_background(scale: int) -> Image.Image:
     ax1 = 268 * scale
     ax2 = 392 * scale
     stroke = max(2, 3 * scale)
-    arrow_color = (200, 30, 30, 255)
+    arrow_color = (224, 109, 59, 255)
     draw.line([(ax1, cy), (ax2 - 8 * scale, cy)], fill=arrow_color, width=stroke)
     head = [
         (ax2, cy),
@@ -201,18 +201,18 @@ def build_nsis_sidebar(icon_1024: Image.Image) -> Image.Image:
     img = Image.new("RGB", (w, h), (19, 20, 22))
     draw = ImageDraw.Draw(img)
 
-    # Vertical crimson-to-obsidian gradient
+    # Vertical terracotta-to-obsidian gradient
     for y in range(h):
         t = y / (h - 1)
         if t < 0.55:
             p = t / 0.55
-            r = int(185 - 120 * p)
-            g = int(26 - 6 * p)
-            b = int(26 - 2 * p)
+            r = int(180 - 124 * p)
+            g = int(74 - 42 * p)
+            b = int(34 - 10 * p)
         else:
             p = (t - 0.55) / 0.45
-            r = int(65 - 46 * p)
-            g = int(20)
+            r = int(56 - 37 * p)
+            g = int(32 - 12 * p)
             b = int(24 - 2 * p)
         draw.line([(0, y), (w, y)], fill=(r, g, b))
 
@@ -244,8 +244,8 @@ def build_nsis_sidebar(icon_1024: Image.Image) -> Image.Image:
     line2 = "Great Again"
     b1 = draw.textbbox((0, 0), line1, font=sub_font)
     b2 = draw.textbbox((0, 0), line2, font=sub_font)
-    draw.text(((w - (b1[2] - b1[0])) // 2, 198), line1, fill=(215, 200, 200), font=sub_font)
-    draw.text(((w - (b2[2] - b2[0])) // 2, 212), line2, fill=(215, 200, 200), font=sub_font)
+    draw.text(((w - (b1[2] - b1[0])) // 2, 198), line1, fill=(218, 205, 196), font=sub_font)
+    draw.text(((w - (b2[2] - b2[0])) // 2, 212), line2, fill=(218, 205, 196), font=sub_font)
 
     return img
 
@@ -254,7 +254,7 @@ def build_nsis_header(icon_1024: Image.Image) -> Image.Image:
     w, h = 150, 57
     img = Image.new("RGB", (w, h), (19, 20, 22))
     draw = ImageDraw.Draw(img)
-    draw.rectangle([0, 0, w, 3], fill=(200, 30, 30))
+    draw.rectangle([0, 0, w, 3], fill=(224, 109, 59))
     draw.line([(0, h - 1), (w, h - 1)], fill=(43, 47, 54))
 
     small_icon = icon_1024.resize((40, 40), Image.Resampling.LANCZOS)
