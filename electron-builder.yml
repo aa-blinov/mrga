@@ -1,0 +1,22 @@
+appId: app.mrga.desktop
+productName: MRGA
+directories:
+  buildResources: build
+  output: dist
+files:
+  - out/**/*
+  - package.json
+mac:
+  category: public.app-category.social-networking
+  target:
+    - dmg
+    - zip
+win:
+  target:
+    - nsis
+    - portable
+linux:
+  category: Network
+  target:
+    - AppImage
+    - deb
