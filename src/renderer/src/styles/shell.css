@@ -415,6 +415,13 @@ select {
   white-space: nowrap;
 }
 
+.mrga-nav-meta {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
 .mrga-badge-count {
   padding: 1px 6px;
   font-size: 11px;
@@ -846,29 +853,61 @@ select {
   accent-color: var(--accent);
 }
 
-.mrga-shortcut-table {
-  width: 100%;
-  border-collapse: collapse;
+.mrga-shortcut-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.mrga-shortcut-table th,
-.mrga-shortcut-table td {
-  padding: 7px 4px;
-  text-align: left;
-  border-bottom: 1px solid var(--border-subtle);
+.mrga-shortcut-group + .mrga-shortcut-group {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 12px;
 }
 
-.mrga-shortcut-table th {
-  font-size: 11px;
+.mrga-shortcut-group-title {
+  margin: 0 0 6px;
+  font-size: 10.5px;
   font-weight: 600;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--text-secondary);
 }
 
-.mrga-shortcut-table td:last-child {
-  text-align: right;
-  white-space: nowrap;
+.mrga-shortcut-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.mrga-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mrga-shortcut-row:last-child {
+  border-bottom: 0;
+}
+
+.mrga-shortcut-action {
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.mrga-shortcut-keys {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.mrga-kbd-sep {
+  font-size: 11px;
+  color: var(--text-secondary);
 }
 
 .mrga-modern-banner {

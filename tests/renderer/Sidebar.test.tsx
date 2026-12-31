@@ -87,4 +87,32 @@ describe('Sidebar', () => {
     expect(scrollRegion?.contains(screen.getByRole('heading', { name: 'Favorites' }))).toBe(true)
     expect(scrollRegion?.contains(screen.getByRole('heading', { name: 'Subreddits' }))).toBe(true)
   })
+
+  it('renders custom feeds, marks active custom feed, and handles selection', async () => {
+    const user = userEvent.setup()
+    const onSelectCustomFeed = vi.fn()
+    const customFeed = {
+      name: 'ai',
+      displayName: 'AI Research',
+      path: '/user/alice/m/ai/',
+      subreddits: ['localllama', 'machinelearning']
+    }
+
+    render(
+      <Sidebar
+        {...baseProps}
+        account={{ ...baseProps.account, customFeeds: [customFeed] }}
+        activeCustomFeedPath={customFeed.path}
+        onSelectCustomFeed={onSelectCustomFeed}
+      />
+    )
+
+    expect(screen.getByRole('heading', { name: 'Custom Feeds' })).toBeInTheDocument()
+    const feedBtn = screen.getByRole('button', { name: /AI Research/i })
+    expect(feedBtn).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'Home' })).not.toHaveAttribute('aria-current')
+
+    await user.click(feedBtn)
+    expect(onSelectCustomFeed).toHaveBeenCalledWith(customFeed)
+  })
 })

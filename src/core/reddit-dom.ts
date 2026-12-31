@@ -1,3 +1,4 @@
+import type { RedditCustomFeed } from './reddit-types'
 import { normalizeSubredditName } from './settings-store'
 import { classifyUrl, toOldRedditUrl } from './url-router'
 
@@ -6,6 +7,7 @@ export interface AccountSnapshot {
   username: string | null
   unreadCount: number
   subreddits: string[]
+  customFeeds?: RedditCustomFeed[]
 }
 
 export interface FeedInteractionCallbacks {

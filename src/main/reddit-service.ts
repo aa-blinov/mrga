@@ -1,13 +1,25 @@
 import type { Session } from 'electron'
 import type { AccountSnapshot } from '../core/reddit-dom'
 import { parseOldRedditHtmlFeed } from '../core/reddit-html-parser'
-import { parseFeedListing, parseInboxListing, parseThreadResponse } from '../core/reddit-parser'
-import type { CommentSort, FeedPageResult, FeedSort, ThreadResult } from '../core/reddit-types'
+import {
+  parseCustomFeeds,
+  parseFeedListing,
+  parseInboxListing,
+  parseThreadResponse
+} from '../core/reddit-parser'
+import type {
+  CommentSort,
+  FeedPageResult,
+  FeedSort,
+  RedditCustomFeed,
+  ThreadResult
+} from '../core/reddit-types'
 import { isLoggedOutRedirectUrl, type NavSection } from '../core/url-router'
 
 export interface FetchFeedParams {
   section: NavSection | null
   subreddit: string | null
+  customFeed?: RedditCustomFeed | null
   query: string | null
   sort: FeedSort
   after?: string | null
@@ -70,17 +82,33 @@ export class RedditService {
       this.modhash = typeof meData?.data?.modhash === 'string' ? meData.data.modhash : this.modhash
 
       const subsSet = new Set<string>()
-      const subsRes = await this.ses.fetch(
-        'https://old.reddit.com/subreddits/mine/subscriber.json?limit=100',
-        { headers: this.jsonHeaders() }
-      )
-      if (subsRes.ok) {
+      let customFeeds: RedditCustomFeed[] = []
+      const [subsRes, multiRes] = await Promise.all([
+        this.ses
+          .fetch('https://old.reddit.com/subreddits/mine/subscriber.json?limit=100', {
+            headers: this.jsonHeaders()
+          })
+          .catch(() => null),
+        this.ses
+          .fetch('https://old.reddit.com/api/multi/mine.json?expand_srs=false', {
+            headers: this.jsonHeaders()
+          })
+          .catch(() => null)
+      ])
+      if (subsRes?.ok) {
         const subsData = (await subsRes.json()) as {
           data?: { children?: Array<{ data?: { display_name?: string } }> }
         }
         for (const child of subsData?.data?.children ?? []) {
           const name = child?.data?.display_name?.trim().toLowerCase()
           if (name) subsSet.add(name)
+        }
+      }
+      if (multiRes?.ok) {
+        try {
+          customFeeds = parseCustomFeeds(await multiRes.json())
+        } catch {
+          customFeeds = []
         }
       }
 
@@ -92,7 +120,8 @@ export class RedditService {
             typeof meData?.data?.inbox_count === 'number' && meData.data.inbox_count > 0
               ? meData.data.inbox_count
               : 0,
-          subreddits: Array.from(subsSet).sort((a, b) => a.localeCompare(b))
+          subreddits: Array.from(subsSet).sort((a, b) => a.localeCompare(b)),
+          customFeeds
         },
         modhash: this.modhash,
         authRequired: false
@@ -118,7 +147,7 @@ export class RedditService {
   }
 
   public async fetchFeed(params: FetchFeedParams): Promise<FeedPageResult> {
-    const { section, subreddit, query, sort, after, username } = params
+    const { section, subreddit, customFeed, query, sort, after, username } = params
 
     if (query && query.trim()) {
       const q = query.trim()
@@ -145,7 +174,20 @@ export class RedditService {
     let jsonUrl: string | null = null
     let htmlUrl = 'https://old.reddit.com/best/'
 
-    if (subreddit) {
+    if (customFeed) {
+      const cleanPath = `/${customFeed.path.trim().replace(/^\/+|\/+$/g, '')}`
+      sourceTitle = customFeed.displayName || customFeed.name
+      if (sort === 'top') {
+        jsonUrl = `https://old.reddit.com${cleanPath}/top/.json?t=week&limit=25&raw_json=1`
+        htmlUrl = `https://old.reddit.com${cleanPath}/top/?t=week`
+      } else if (sort === 'new' || sort === 'rising') {
+        jsonUrl = `https://old.reddit.com${cleanPath}/${sort}/.json?limit=25&raw_json=1`
+        htmlUrl = `https://old.reddit.com${cleanPath}/${sort}/`
+      } else {
+        jsonUrl = `https://old.reddit.com${cleanPath}/.json?limit=25&raw_json=1`
+        htmlUrl = `https://old.reddit.com${cleanPath}/`
+      }
+    } else if (subreddit) {
       const clean = subreddit.trim().replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '')
       sourceTitle = `r/${clean}`
       if (sort === 'top') {

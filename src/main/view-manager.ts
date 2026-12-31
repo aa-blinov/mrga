@@ -2,7 +2,13 @@ import { BrowserWindow, WebContentsView, session, shell } from 'electron'
 import { computeLayoutBounds, DEFAULT_SIDEBAR_WIDTH } from '../core/layout-bounds'
 import { shouldBlockRequest } from '../core/network-filter'
 import type { AccountSnapshot } from '../core/reddit-dom'
-import type { CommentSort, FeedPageResult, FeedSort, ThreadResult } from '../core/reddit-types'
+import type {
+  CommentSort,
+  FeedPageResult,
+  FeedSort,
+  RedditCustomFeed,
+  ThreadResult
+} from '../core/reddit-types'
 import {
   recordRecentSubreddit,
   sanitizeSettings,
@@ -43,6 +49,7 @@ export class ViewManager {
   private accountLoading = true
   private activeSection: NavSection | null = 'home'
   private activeSubreddit: string | null = null
+  private activeCustomFeed: RedditCustomFeed | null = null
   private activeQuery: string | null = null
   private feedSort: FeedSort = 'best'
   private feedUrl = 'https://old.reddit.com/best/'
@@ -181,6 +188,7 @@ export class ViewManager {
       accountLoading: this.accountLoading,
       activeSection: this.activeSection,
       activeSubreddit: this.activeSubreddit,
+      activeCustomFeed: this.activeCustomFeed,
       activeQuery: this.activeQuery,
       feedSort: this.feedSort,
       feedUrl: this.feedUrl,
@@ -279,6 +287,7 @@ export class ViewManager {
     const result = await this.redditService.fetchFeed({
       section: this.activeSection,
       subreddit: this.activeSubreddit,
+      customFeed: this.activeCustomFeed,
       query: this.activeQuery,
       sort: this.feedSort,
       after: params?.after ?? null,
@@ -316,6 +325,7 @@ export class ViewManager {
     this.modernOverlayUrl = null
     this.activeSection = section
     this.activeSubreddit = null
+    this.activeCustomFeed = null
     this.activeQuery = null
     this.feedUrl = buildSectionUrl(section, this.account.username, 'old.reddit.com')
     this.updateBounds()
@@ -326,6 +336,7 @@ export class ViewManager {
     this.signInStage = 'idle'
     this.modernOverlayUrl = null
     this.activeSection = null
+    this.activeCustomFeed = null
     this.activeQuery = null
     const clean = subreddit.trim().replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '').toLowerCase()
     this.activeSubreddit = clean || null
@@ -340,11 +351,25 @@ export class ViewManager {
     this.emitState()
   }
 
+  public navigateCustomFeed(feed: RedditCustomFeed): void {
+    this.signInStage = 'idle'
+    this.modernOverlayUrl = null
+    this.activeSection = null
+    this.activeSubreddit = null
+    this.activeQuery = null
+    const cleanPath = `/${feed.path.trim().replace(/^\/+|\/+$/g, '')}/`
+    this.activeCustomFeed = { ...feed, path: cleanPath }
+    this.feedUrl = `https://old.reddit.com${cleanPath}`
+    this.updateBounds()
+    this.emitState()
+  }
+
   public navigateQuery(query: string): void {
     this.signInStage = 'idle'
     this.modernOverlayUrl = null
     this.activeSection = null
     this.activeSubreddit = null
+    this.activeCustomFeed = null
     this.activeQuery = query.trim() || null
     this.feedUrl = buildSubredditUrl(query, undefined, 'old.reddit.com')
     this.updateBounds()

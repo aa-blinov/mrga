@@ -1,6 +1,12 @@
 import type { ThreadStatus } from '../core/layout-bounds'
 import type { AccountSnapshot } from '../core/reddit-dom'
-import type { CommentSort, FeedPageResult, FeedSort, ThreadResult } from '../core/reddit-types'
+import type {
+  CommentSort,
+  FeedPageResult,
+  FeedSort,
+  RedditCustomFeed,
+  ThreadResult
+} from '../core/reddit-types'
 import type { MrgaSettings } from '../core/settings-store'
 import type { NavSection } from '../core/url-router'
 
@@ -17,6 +23,7 @@ export interface ShellStateSnapshot {
   accountLoading: boolean
   activeSection: NavSection | null
   activeSubreddit: string | null
+  activeCustomFeed: RedditCustomFeed | null
   activeQuery: string | null
   feedSort: FeedSort
   feedUrl: string
@@ -35,6 +42,7 @@ export const IPC = {
   STATE_UPDATED: 'mrga:state-updated',
   NAVIGATE_SECTION: 'mrga:navigate-section',
   NAVIGATE_SUBREDDIT: 'mrga:navigate-subreddit',
+  NAVIGATE_CUSTOM_FEED: 'mrga:navigate-custom-feed',
   NAVIGATE_QUERY: 'mrga:navigate-query',
   SET_SORT: 'mrga:set-sort',
   OPEN_THREAD: 'mrga:open-thread',
@@ -72,6 +80,7 @@ export interface MrgaBridge {
   onShellCommand: (callback: (command: ShellCommand) => void) => () => void
   navigateSection: (section: NavSection) => Promise<void>
   navigateSubreddit: (subreddit: string) => Promise<void>
+  navigateCustomFeed: (feed: RedditCustomFeed) => Promise<void>
   navigateQuery: (query: string) => Promise<void>
   setSort: (sort: FeedSort) => Promise<void>
   openThread: (url: string, title: string) => Promise<void>

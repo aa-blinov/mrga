@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   formatCompactScore,
   formatRelativeTime,
+  parseCustomFeeds,
   parseFeedListing,
   parseInboxListing,
   parseThreadResponse
@@ -615,6 +616,68 @@ describe('reddit-parser', () => {
       expect(formatCompactScore(2450)).toBe('2.5k')
       expect(formatCompactScore(12000)).toBe('12k')
       expect(formatCompactScore(-14)).toBe('-14')
+    })
+  })
+
+  describe('parseCustomFeeds', () => {
+    it('parses, normalizes, deduplicates, and sorts LabeledMulti items', () => {
+      const raw = [
+        {
+          kind: 'LabeledMulti',
+          data: {
+            name: 'tech',
+            display_name: 'Tech News',
+            path: 'user/alice/m/tech',
+            subreddits: [{ name: 'rust' }, { name: 'programming' }, { name: 'rust' }]
+          }
+        },
+        {
+          kind: 'LabeledMulti',
+          data: {
+            name: 'ai',
+            display_name: 'AI Research',
+            path: '/user/alice/m/ai/',
+            subreddits: [{ name: 'LocalLLaMA' }]
+          }
+        },
+        {
+          kind: 'LabeledMulti',
+          data: {
+            name: 'ai_dup',
+            display_name: 'AI Duplicate',
+            path: '/user/alice/m/ai',
+            subreddits: []
+          }
+        },
+        {
+          kind: 'Other',
+          data: { name: 'ignored', path: '/user/alice/m/ignored/' }
+        },
+        {
+          kind: 'LabeledMulti',
+          data: { name: 'missing_path' }
+        }
+      ]
+
+      expect(parseCustomFeeds(raw)).toEqual([
+        {
+          name: 'ai',
+          displayName: 'AI Research',
+          path: '/user/alice/m/ai/',
+          subreddits: ['localllama']
+        },
+        {
+          name: 'tech',
+          displayName: 'Tech News',
+          path: '/user/alice/m/tech/',
+          subreddits: ['programming', 'rust']
+        }
+      ])
+    })
+
+    it('returns empty array for non-array input', () => {
+      expect(parseCustomFeeds(null)).toEqual([])
+      expect(parseCustomFeeds({})).toEqual([])
     })
   })
 })

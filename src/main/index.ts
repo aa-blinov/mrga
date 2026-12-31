@@ -2,7 +2,7 @@ import { writeFileSync } from 'fs'
 import { join } from 'path'
 import { app, BrowserWindow, ipcMain, Menu, type MenuItemConstructorOptions } from 'electron'
 import type { AccountSnapshot } from '../core/reddit-dom'
-import type { CommentSort, FeedSort } from '../core/reddit-types'
+import type { CommentSort, FeedSort, RedditCustomFeed } from '../core/reddit-types'
 import type { MrgaSettings } from '../core/settings-store'
 import type { NavSection } from '../core/url-router'
 import { IPC, type ShellCommand } from '../shared/ipc'
@@ -15,6 +15,9 @@ function registerIpcHandlers(vm: ViewManager): void {
   ipcMain.handle(IPC.GET_STATE, () => vm.getState())
   ipcMain.handle(IPC.NAVIGATE_SECTION, (_e, section: NavSection) => vm.navigateSection(section))
   ipcMain.handle(IPC.NAVIGATE_SUBREDDIT, (_e, sub: string) => vm.navigateSubreddit(sub))
+  ipcMain.handle(IPC.NAVIGATE_CUSTOM_FEED, (_e, feed: RedditCustomFeed) =>
+    vm.navigateCustomFeed(feed)
+  )
   ipcMain.handle(IPC.NAVIGATE_QUERY, (_e, query: string) => vm.navigateQuery(query))
   ipcMain.handle(IPC.SET_SORT, (_e, sort: FeedSort) => vm.setSort(sort))
   ipcMain.handle(IPC.OPEN_THREAD, (_e, url: string, title: string) => vm.openThread(url, title))

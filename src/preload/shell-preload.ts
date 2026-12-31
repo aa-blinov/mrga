@@ -19,6 +19,7 @@ const bridge: MrgaBridge = {
   },
   navigateSection: (section) => ipcRenderer.invoke(IPC.NAVIGATE_SECTION, section),
   navigateSubreddit: (subreddit) => ipcRenderer.invoke(IPC.NAVIGATE_SUBREDDIT, subreddit),
+  navigateCustomFeed: (feed) => ipcRenderer.invoke(IPC.NAVIGATE_CUSTOM_FEED, feed),
   navigateQuery: (query) => ipcRenderer.invoke(IPC.NAVIGATE_QUERY, query),
   setSort: (sort) => ipcRenderer.invoke(IPC.SET_SORT, sort),
   openThread: (url, title) => ipcRenderer.invoke(IPC.OPEN_THREAD, url, title),

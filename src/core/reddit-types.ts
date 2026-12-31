@@ -68,6 +68,13 @@ export interface RedditInboxItem {
   wasComment: boolean
 }
 
+export interface RedditCustomFeed {
+  name: string
+  displayName: string
+  path: string
+  subreddits: string[]
+}
+
 export interface FeedPageResult {
   items: RedditPost[]
   inboxItems?: RedditInboxItem[]

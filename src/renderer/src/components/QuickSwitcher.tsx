@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { RedditCustomFeed } from '@core/reddit-types'
 import { useAnimatedPresence } from '../hooks/useAnimatedPresence'
 import { IconClose } from './Icons'
 
@@ -6,23 +7,26 @@ export interface QuickSwitcherProps {
   open: boolean
   favorites: string[]
   subreddits: string[]
+  customFeeds?: RedditCustomFeed[]
   recentSubreddits: string[]
   onSelectSubreddit: (subreddit: string) => void
+  onSelectCustomFeed?: (feed: RedditCustomFeed) => void
   onSearch: (query: string) => void
   onClose: () => void
 }
 
-interface SwitcherItem {
-  name: string
-  meta: string
-}
+type SwitcherItem =
+  | { kind: 'subreddit'; key: string; label: string; name: string; meta: string }
+  | { kind: 'custom'; key: string; label: string; feed: RedditCustomFeed; meta: string }
 
 export function QuickSwitcher({
   open,
   favorites,
   subreddits,
+  customFeeds = [],
   recentSubreddits,
   onSelectSubreddit,
+  onSelectCustomFeed,
   onSearch,
   onClose
 }: QuickSwitcherProps) {
@@ -45,22 +49,47 @@ export function QuickSwitcher({
   }, [open, onClose])
 
   const items = useMemo<SwitcherItem[]>(() => {
-    const seen = new Set<string>()
+    const seenSubs = new Set<string>()
     const all: SwitcherItem[] = []
-    const push = (name: string, meta: string) => {
-      const normalized = name.trim().toLowerCase()
-      if (!normalized || seen.has(normalized)) return
-      seen.add(normalized)
-      all.push({ name: normalized, meta })
+    for (const feed of customFeeds) {
+      all.push({
+        kind: 'custom',
+        key: `multi:${feed.path}`,
+        label: feed.displayName,
+        feed,
+        meta: 'Custom feed'
+      })
     }
-    for (const sub of favorites) push(sub, 'Favorite')
-    for (const sub of recentSubreddits) push(sub, 'Recent')
-    for (const sub of subreddits) push(sub, 'Subscribed')
+    const pushSub = (name: string, meta: string) => {
+      const normalized = name.trim().toLowerCase()
+      if (!normalized || seenSubs.has(normalized)) return
+      seenSubs.add(normalized)
+      all.push({
+        kind: 'subreddit',
+        key: `sub:${normalized}`,
+        label: `r/${normalized}`,
+        name: normalized,
+        meta
+      })
+    }
+    for (const sub of favorites) pushSub(sub, 'Favorite')
+    for (const sub of recentSubreddits) pushSub(sub, 'Recent')
+    for (const sub of subreddits) pushSub(sub, 'Subscribed')
 
     const filter = query.trim().toLowerCase().replace(/^\/?r\//, '')
     if (!filter) return all.slice(0, 40)
-    return all.filter((item) => item.name.includes(filter)).slice(0, 40)
-  }, [favorites, recentSubreddits, subreddits, query])
+    return all
+      .filter((item) => {
+        if (item.kind === 'custom') {
+          return (
+            item.feed.displayName.toLowerCase().includes(filter) ||
+            item.feed.name.toLowerCase().includes(filter)
+          )
+        }
+        return item.name.includes(filter)
+      })
+      .slice(0, 40)
+  }, [customFeeds, favorites, recentSubreddits, subreddits, query])
 
   if (!mounted) return null
 
@@ -119,13 +148,17 @@ export function QuickSwitcher({
           {items.length > 0 ? (
             <ul className="mrga-option-list" aria-label="Matching subreddits">
               {items.map((item) => (
-                <li key={item.name}>
+                <li key={item.key}>
                   <button
                     type="button"
                     className="mrga-option-btn"
-                    onClick={() => onSelectSubreddit(item.name)}
+                    onClick={() =>
+                      item.kind === 'custom'
+                        ? onSelectCustomFeed?.(item.feed)
+                        : onSelectSubreddit(item.name)
+                    }
                   >
-                    <span>r/{item.name}</span>
+                    <span>{item.label}</span>
                     <span className="mrga-option-meta">{item.meta}</span>
                   </button>
                 </li>

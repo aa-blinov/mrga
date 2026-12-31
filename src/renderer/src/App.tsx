@@ -9,6 +9,7 @@ import type {
   CommentSort,
   FeedSort,
   RedditComment,
+  RedditCustomFeed,
   RedditInboxItem,
   RedditPost,
   ThreadResult
@@ -31,6 +32,7 @@ const INITIAL_STATE: ShellStateSnapshot = {
   accountLoading: true,
   activeSection: 'home',
   activeSubreddit: null,
+  activeCustomFeed: null,
   activeQuery: null,
   feedSort: 'best',
   feedUrl: 'https://old.reddit.com/best/',
@@ -255,6 +257,7 @@ export function App() {
     state.account.loggedIn,
     state.activeSection,
     state.activeSubreddit,
+    state.activeCustomFeed?.path,
     state.activeQuery,
     state.feedSort,
     state.modernOverlayUrl,
@@ -452,6 +455,7 @@ export function App() {
       ...prev,
       activeSection: section,
       activeSubreddit: null,
+      activeCustomFeed: null,
       activeQuery: null,
       modernOverlayUrl: null
     }))
@@ -464,10 +468,24 @@ export function App() {
       ...prev,
       activeSection: null,
       activeSubreddit: subreddit.toLowerCase(),
+      activeCustomFeed: null,
       activeQuery: null,
       modernOverlayUrl: null
     }))
     window.mrga?.navigateSubreddit(subreddit)
+  }
+
+  const handleSelectCustomFeed = (feed: RedditCustomFeed) => {
+    setModal('none')
+    setState((prev) => ({
+      ...prev,
+      activeSection: null,
+      activeSubreddit: null,
+      activeCustomFeed: feed,
+      activeQuery: null,
+      modernOverlayUrl: null
+    }))
+    window.mrga?.navigateCustomFeed(feed)
   }
 
   const handleSearch = (query: string) => {
@@ -476,6 +494,7 @@ export function App() {
       ...prev,
       activeSection: null,
       activeSubreddit: null,
+      activeCustomFeed: null,
       activeQuery: query,
       modernOverlayUrl: null
     }))
@@ -534,11 +553,13 @@ export function App() {
           collapsed={state.settings.sidebarCollapsed}
           activeSection={state.activeSection}
           activeSubreddit={state.activeSubreddit}
+          activeCustomFeedPath={state.activeCustomFeed?.path ?? null}
           favorites={state.settings.favorites}
           account={state.account}
           accountLoading={state.accountLoading}
           onSelectSection={handleSelectSection}
           onSelectSubreddit={handleSelectSubreddit}
+          onSelectCustomFeed={handleSelectCustomFeed}
           onToggleFavorite={(sub) => window.mrga?.toggleFavorite(sub)}
           onSignIn={() => window.mrga?.openSignIn()}
         />
@@ -662,8 +683,10 @@ export function App() {
         open={modal === 'switcher'}
         favorites={state.settings.favorites}
         subreddits={state.account.subreddits}
+        customFeeds={state.account.customFeeds ?? []}
         recentSubreddits={state.settings.recentSubreddits}
         onSelectSubreddit={handleSelectSubreddit}
+        onSelectCustomFeed={handleSelectCustomFeed}
         onSearch={handleSearch}
         onClose={() => setModal('none')}
       />

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { Fragment, useEffect } from 'react'
 import { useAnimatedPresence } from '../hooks/useAnimatedPresence'
 import { IconClose } from './Icons'
 
@@ -7,18 +7,44 @@ export interface ShortcutsModalProps {
   onClose: () => void
 }
 
-const SHORTCUTS: Array<{ action: string; keys: string }> = [
-  { action: 'Next post', keys: 'J' },
-  { action: 'Previous post', keys: 'K' },
-  { action: 'Open selected post', keys: 'Enter / O' },
-  { action: 'Upvote / Downvote selected post', keys: 'U / D' },
-  { action: 'Save selected post', keys: 'S' },
-  { action: 'Toggle media preview', keys: 'X' },
-  { action: 'Quick switcher', keys: 'Cmd/Ctrl+K or /' },
-  { action: 'Toggle sidebar', keys: 'Cmd/Ctrl+B' },
-  { action: 'Expand reading pane', keys: 'Cmd/Ctrl+\\' },
-  { action: 'Close dialog or thread', keys: 'Esc' },
-  { action: 'Open this help', keys: '?' }
+interface ShortcutRow {
+  action: string
+  keys: string[]
+  sep?: string
+}
+
+interface ShortcutGroup {
+  title: string
+  rows: ShortcutRow[]
+}
+
+const SHORTCUT_GROUPS: ShortcutGroup[] = [
+  {
+    title: 'Feed & Posts',
+    rows: [
+      { action: 'Next post', keys: ['J'] },
+      { action: 'Previous post', keys: ['K'] },
+      { action: 'Open selected post', keys: ['Enter', 'O'], sep: '/' },
+      { action: 'Upvote / Downvote selected post', keys: ['U', 'D'], sep: '/' },
+      { action: 'Save selected post', keys: ['S'] },
+      { action: 'Refresh feed', keys: ['Cmd/Ctrl+R'] }
+    ]
+  },
+  {
+    title: 'Navigation & Layout',
+    rows: [
+      { action: 'Quick switcher', keys: ['Cmd/Ctrl+K', '/'], sep: 'or' },
+      { action: 'Toggle sidebar', keys: ['Cmd/Ctrl+B'] },
+      { action: 'Expand reading pane', keys: ['Cmd/Ctrl+\\'] }
+    ]
+  },
+  {
+    title: 'Dialogs & Help',
+    rows: [
+      { action: 'Close dialog or thread', keys: ['Esc'] },
+      { action: 'Open this help', keys: ['?'] }
+    ]
+  }
 ]
 
 export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
@@ -61,24 +87,28 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         </div>
 
         <div className="mrga-modal-body">
-          <table className="mrga-shortcut-table">
-            <thead>
-              <tr>
-                <th>Action</th>
-                <th>Key</th>
-              </tr>
-            </thead>
-            <tbody>
-              {SHORTCUTS.map((row) => (
-                <tr key={row.action}>
-                  <td>{row.action}</td>
-                  <td>
-                    <span className="mrga-kbd">{row.keys}</span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="mrga-shortcut-groups">
+            {SHORTCUT_GROUPS.map((group) => (
+              <section key={group.title} className="mrga-shortcut-group">
+                <h3 className="mrga-shortcut-group-title">{group.title}</h3>
+                <ul className="mrga-shortcut-list">
+                  {group.rows.map((row) => (
+                    <li key={row.action} className="mrga-shortcut-row">
+                      <span className="mrga-shortcut-action">{row.action}</span>
+                      <span className="mrga-shortcut-keys">
+                        {row.keys.map((key, idx) => (
+                          <Fragment key={key}>
+                            {idx > 0 && row.sep && <span className="mrga-kbd-sep">{row.sep}</span>}
+                            <kbd className="mrga-kbd">{key}</kbd>
+                          </Fragment>
+                        ))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
         </div>
       </div>
     </div>

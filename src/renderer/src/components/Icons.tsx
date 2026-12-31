@@ -210,3 +210,13 @@ export function IconGlobe(props: IconProps) {
     </svg>
   )
 }
+
+export function IconLayers(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polygon points="8 2.25 13.75 5.25 8 8.25 2.25 5.25 8 2.25" />
+      <polyline points="2.25 8.25 8 11.25 13.75 8.25" />
+      <polyline points="2.25 11.25 8 14.25 13.75 11.25" />
+    </svg>
+  )
+}

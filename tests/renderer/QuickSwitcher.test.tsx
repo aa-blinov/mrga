@@ -50,4 +50,31 @@ describe('QuickSwitcher', () => {
     await user.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  it('filters and selects custom feeds', async () => {
+    const user = userEvent.setup()
+    const onSelectCustomFeed = vi.fn()
+    const customFeed = {
+      name: 'ai',
+      displayName: 'AI Research',
+      path: '/user/alice/m/ai/',
+      subreddits: ['localllama']
+    }
+
+    render(
+      <QuickSwitcher
+        {...props}
+        customFeeds={[customFeed]}
+        onSelectCustomFeed={onSelectCustomFeed}
+      />
+    )
+
+    const input = screen.getByLabelText(/jump to subreddit or search reddit/i)
+    await user.type(input, 'research')
+    const btn = screen.getByRole('button', { name: /AI Research/i })
+    expect(btn).toHaveTextContent(/Custom feed/i)
+
+    await user.click(btn)
+    expect(onSelectCustomFeed).toHaveBeenCalledWith(customFeed)
+  })
 })

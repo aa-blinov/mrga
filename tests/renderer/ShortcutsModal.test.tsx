@@ -10,8 +10,14 @@ describe('ShortcutsModal', () => {
     render(<ShortcutsModal open={true} onClose={onClose} />)
 
     expect(screen.getByRole('dialog', { name: /keyboard shortcuts/i })).toBeInTheDocument()
+    expect(screen.getByText('Feed & Posts')).toBeInTheDocument()
+    expect(screen.getByText('Navigation & Layout')).toBeInTheDocument()
+    expect(screen.getByText('Dialogs & Help')).toBeInTheDocument()
     expect(screen.getByText(/next post/i)).toBeInTheDocument()
     expect(screen.getByText(/quick switcher/i)).toBeInTheDocument()
+    expect(screen.getByText(/refresh feed/i)).toBeInTheDocument()
+    expect(screen.queryByText(/toggle media preview/i)).not.toBeInTheDocument()
+    expect(document.querySelectorAll('.mrga-shortcut-keys kbd.mrga-kbd').length).toBeGreaterThan(0)
 
     await user.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalledTimes(1)

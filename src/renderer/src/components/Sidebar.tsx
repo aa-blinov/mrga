@@ -1,11 +1,13 @@
 import { useEffect, useRef, type ReactElement } from 'react'
 import type { AccountSnapshot } from '@core/reddit-dom'
+import type { RedditCustomFeed } from '@core/reddit-types'
 import type { NavSection } from '@core/url-router'
 import {
   IconBookmark,
   IconHistory,
   IconHome,
   IconInbox,
+  IconLayers,
   IconList,
   IconPin,
   IconPopular,
@@ -16,11 +18,13 @@ export interface SidebarProps {
   collapsed: boolean
   activeSection: NavSection | null
   activeSubreddit: string | null
+  activeCustomFeedPath?: string | null
   favorites: string[]
   account: AccountSnapshot
   accountLoading: boolean
   onSelectSection: (section: NavSection) => void
   onSelectSubreddit: (subreddit: string) => void
+  onSelectCustomFeed?: (feed: RedditCustomFeed) => void
   onToggleFavorite: (subreddit: string) => void
   onSignIn: () => void
 }
@@ -42,16 +46,19 @@ export function Sidebar({
   collapsed,
   activeSection,
   activeSubreddit,
+  activeCustomFeedPath = null,
   favorites,
   account,
   accountLoading,
   onSelectSection,
   onSelectSubreddit,
+  onSelectCustomFeed,
   onToggleFavorite,
   onSignIn
 }: SidebarProps) {
   const navRef = useRef<HTMLElement>(null)
   const unpinnedSubreddits = account.subreddits.filter((sub) => !favorites.includes(sub))
+  const customFeeds = account.customFeeds ?? []
 
   useEffect(() => {
     if (navRef.current) {
@@ -60,7 +67,7 @@ export function Sidebar({
   }, [collapsed])
 
   const renderSection = (item: { id: NavSection; label: string; icon: () => ReactElement }) => {
-    const isActive = activeSection === item.id && !activeSubreddit
+    const isActive = activeSection === item.id && !activeSubreddit && !activeCustomFeedPath
     const showUnread = item.id === 'inbox' && account.unreadCount > 0
     return (
       <button
@@ -96,11 +103,35 @@ export function Sidebar({
             {PERSONAL_SECTIONS.map(renderSection)}
           </div>
 
+          {account.loggedIn && customFeeds.length > 0 && (
+            <div className="mrga-nav-group">
+              <h2 className="mrga-nav-heading">Custom Feeds</h2>
+              {customFeeds.map((feed) => {
+                const isActive = activeCustomFeedPath === feed.path
+                return (
+                  <button
+                    key={feed.path}
+                    type="button"
+                    className="mrga-nav-item"
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => onSelectCustomFeed?.(feed)}
+                  >
+                    <IconLayers width={15} height={15} />
+                    <span className="mrga-nav-label">{feed.displayName}</span>
+                    {feed.subreddits.length > 0 && (
+                      <span className="mrga-nav-meta">{feed.subreddits.length}</span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
           {favorites.length > 0 && (
             <div className="mrga-nav-group">
               <h2 className="mrga-nav-heading">Favorites</h2>
               {favorites.map((sub) => {
-                const isActive = activeSubreddit === sub
+                const isActive = activeSubreddit === sub && !activeCustomFeedPath
                 return (
                   <div key={sub} className="mrga-nav-row">
                     <button
@@ -144,7 +175,7 @@ export function Sidebar({
                 </div>
               ) : (
                 unpinnedSubreddits.map((sub) => {
-                  const isActive = activeSubreddit === sub
+                  const isActive = activeSubreddit === sub && !activeCustomFeedPath
                   return (
                     <div key={sub} className="mrga-nav-row">
                       <button

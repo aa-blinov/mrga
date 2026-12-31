@@ -3,6 +3,7 @@ import type {
   FeedPageResult,
   RedditComment,
   RedditCommentMedia,
+  RedditCustomFeed,
   RedditInboxItem,
   RedditMedia,
   RedditPost,
@@ -427,6 +428,46 @@ export function parseThreadResponse(raw: unknown, sort: CommentSort): ThreadResu
     comments: raw.length > 1 ? parseCommentsListing(raw[1], 0) : [],
     sort
   }
+}
+
+export function parseCustomFeeds(raw: unknown): RedditCustomFeed[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const feeds: RedditCustomFeed[] = []
+
+  for (const item of raw) {
+    if (!isRecord(item) || item.kind !== 'LabeledMulti' || !isRecord(item.data)) continue
+    const data = item.data
+    const rawPath = typeof data.path === 'string' ? data.path.trim() : ''
+    if (!rawPath) continue
+    const normalizedPath = `/${rawPath.replace(/^\/+|\/+$/g, '')}/`
+    const dedupeKey = normalizedPath.toLowerCase()
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+
+    const name = typeof data.name === 'string' ? data.name.trim() : ''
+    const displayName =
+      typeof data.display_name === 'string' && data.display_name.trim()
+        ? data.display_name.trim()
+        : name || normalizedPath
+    const subSet = new Set<string>()
+    if (Array.isArray(data.subreddits)) {
+      for (const entry of data.subreddits) {
+        if (!isRecord(entry) || typeof entry.name !== 'string') continue
+        const subName = entry.name.trim().toLowerCase()
+        if (subName) subSet.add(subName)
+      }
+    }
+
+    feeds.push({
+      name: name || displayName,
+      displayName,
+      path: normalizedPath,
+      subreddits: Array.from(subSet).sort((a, b) => a.localeCompare(b))
+    })
+  }
+
+  return feeds.sort((a, b) => a.displayName.localeCompare(b.displayName))
 }
 
 export function formatRelativeTime(createdUtc: number, nowSec = Math.floor(Date.now() / 1000)): string {
