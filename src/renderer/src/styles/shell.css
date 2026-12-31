@@ -1159,6 +1159,11 @@ select {
   text-align: center;
 }
 
+.mrga-inline-state {
+  min-height: 100%;
+  width: 100%;
+}
+
 .mrga-inline-state p {
   margin: 0;
 }
