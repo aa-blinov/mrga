@@ -1,5 +1,5 @@
 import { normalizeSubredditName } from './settings-store'
-import { toOldRedditUrl } from './url-router'
+import { classifyUrl, toOldRedditUrl } from './url-router'
 
 export interface AccountSnapshot {
   loggedIn: boolean
@@ -32,8 +32,42 @@ const REMOVE_SELECTORS = [
   '.redesign-beta-optin',
   '.ad-container',
   '.native-ad-container',
-  '.dfp-ad'
+  '.dfp-ad',
+  'shreddit-ad-post',
+  'shreddit-comments-page-ad',
+  'shreddit-dynamic-ad-link',
+  'shreddit-feed-ad',
+  'shreddit-post[promoted]'
 ]
+
+const SHREDDIT_HIDE_SELECTORS = [
+  'reddit-header-large',
+  '#left-sidebar-container',
+  '#right-sidebar-container',
+  'aside[aria-label*="Related"]',
+  'pdp-right-rail'
+]
+
+export function shouldEnhanceUrl(rawUrl: string): boolean {
+  const kind = classifyUrl(rawUrl)
+  return kind === 'feed' || kind === 'thread'
+}
+
+function resolveShredditPermalink(post: Element): string | null {
+  const permalink = post.getAttribute('permalink')
+  if (!permalink) return null
+  if (permalink.startsWith('http://') || permalink.startsWith('https://')) {
+    return permalink
+  }
+  return `https://www.reddit.com${permalink.startsWith('/') ? '' : '/'}${permalink}`
+}
+
+function resolveShredditTitle(post: Element): string {
+  const attrTitle = post.getAttribute('post-title')?.trim()
+  if (attrTitle) return attrTitle
+  const titleSlot = post.querySelector('[slot="title"]')
+  return titleSlot?.textContent?.trim() || 'Reddit Thread'
+}
 
 function resolvePermalink(thing: Element): string | null {
   const permalink = thing.getAttribute('data-permalink')
@@ -109,6 +143,12 @@ export function cleanupRedditDom(doc: Document, pane: 'feed' | 'thread'): void {
     const side = doc.querySelector('.side')
     if (side) side.setAttribute('data-mrga-hidden', 'true')
   }
+
+  for (const selector of SHREDDIT_HIDE_SELECTORS) {
+    for (const node of doc.querySelectorAll(selector)) {
+      node.setAttribute('data-mrga-hidden', 'true')
+    }
+  }
 }
 
 export function wireFeedInteractions(
@@ -118,6 +158,37 @@ export function wireFeedInteractions(
   const onClick = (event: MouseEvent): void => {
     const target = event.target as Element | null
     if (!target) return
+
+    const shredditPost = target.closest('shreddit-post')
+    if (shredditPost) {
+      if (target.closest('button, [role="button"], [slot="credit-bar"]')) return
+      const anchor = target.closest<HTMLAnchorElement>('a[href]')
+      if (event.metaKey || event.ctrlKey) {
+        if (!anchor) return
+        const href = anchor.getAttribute('href') || ''
+        const abs = href.startsWith('http://') || href.startsWith('https://')
+          ? href
+          : `https://www.reddit.com${href.startsWith('/') ? '' : '/'}${href}`
+        event.preventDefault()
+        callbacks.onOpenExternal(abs)
+        return
+      }
+      const isPostTarget =
+        Boolean(anchor?.matches('a[slot="title"], a[slot="full-post-link"], a[href*="/comments/"]')) ||
+        Boolean(target.closest('[slot="title"], [slot="full-post-link"]'))
+      if (!isPostTarget) return
+
+      const permalink = resolveShredditPermalink(shredditPost)
+      if (!permalink) return
+
+      event.preventDefault()
+      for (const prev of doc.querySelectorAll('.mrga-active-post')) {
+        prev.classList.remove('mrga-active-post')
+      }
+      shredditPost.classList.add('mrga-active-post')
+      callbacks.onOpenThread(permalink, resolveShredditTitle(shredditPost))
+      return
+    }
 
     const anchor = target.closest<HTMLAnchorElement>('a[href]')
     if (!anchor) return
@@ -189,8 +260,14 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return target.closest('[contenteditable="true"]') !== null
 }
 
+function getFeedItems(doc: Document): Element[] {
+  const oldItems = Array.from(doc.querySelectorAll('#siteTable > .thing.link'))
+  if (oldItems.length > 0) return oldItems
+  return Array.from(doc.querySelectorAll('shreddit-post'))
+}
+
 function moveSelection(doc: Document, delta: 1 | -1): Element | null {
-  const posts = Array.from(doc.querySelectorAll('#siteTable > .thing.link'))
+  const posts = getFeedItems(doc)
   if (posts.length === 0) return null
 
   const currentIndex = posts.findIndex((el) => el.classList.contains('mrga-kb-selected'))
@@ -260,19 +337,23 @@ export function handleRedditKeydown(
 
   const selected =
     doc.querySelector('#siteTable > .thing.link.mrga-kb-selected') ||
-    doc.querySelector('#siteTable > .thing.link.mrga-active-post')
+    doc.querySelector('#siteTable > .thing.link.mrga-active-post') ||
+    doc.querySelector('shreddit-post.mrga-kb-selected') ||
+    doc.querySelector('shreddit-post.mrga-active-post')
 
   if (!selected) return false
 
   if (key === 'Enter' || key === 'o') {
-    const permalink = resolvePermalink(selected)
+    const isShreddit = selected.tagName.toLowerCase() === 'shreddit-post'
+    const permalink = isShreddit ? resolveShredditPermalink(selected) : resolvePermalink(selected)
     if (!permalink) return false
+    const title = isShreddit ? resolveShredditTitle(selected) : resolvePostTitle(selected)
     event.preventDefault()
     for (const prev of doc.querySelectorAll('.mrga-active-post')) {
       prev.classList.remove('mrga-active-post')
     }
     selected.classList.add('mrga-active-post')
-    callbacks.onOpenThread(permalink, resolvePostTitle(selected))
+    callbacks.onOpenThread(permalink, title)
     return true
   }
 

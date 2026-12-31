@@ -4,6 +4,7 @@ import {
   enhanceCommentTree,
   extractAccountState,
   handleRedditKeydown,
+  shouldEnhanceUrl,
   wireFeedInteractions
 } from '@core/reddit-dom'
 
@@ -301,6 +302,109 @@ describe('reddit-dom', () => {
       const handled = handleRedditKeydown(event, doc, 'feed', callbacks)
       expect(handled).toBe(false)
       expect(doc.querySelector('.mrga-kb-selected')).toBeNull()
+    })
+  })
+
+  describe('shouldEnhanceUrl', () => {
+    it('returns true only for feed and thread pages and false for auth or modern-only routes', () => {
+      expect(shouldEnhanceUrl('https://old.reddit.com/')).toBe(true)
+      expect(shouldEnhanceUrl('https://www.reddit.com/r/programming/')).toBe(true)
+      expect(shouldEnhanceUrl('https://www.reddit.com/r/rust/comments/abc/title/')).toBe(true)
+      expect(shouldEnhanceUrl('https://old.reddit.com/login/?reason=lor2')).toBe(false)
+      expect(shouldEnhanceUrl('https://www.reddit.com/login/')).toBe(false)
+      expect(shouldEnhanceUrl('https://www.reddit.com/register/')).toBe(false)
+      expect(shouldEnhanceUrl('https://www.reddit.com/chat')).toBe(false)
+      expect(shouldEnhanceUrl('https://www.reddit.com/settings/privacy')).toBe(false)
+      expect(shouldEnhanceUrl('https://i.redd.it/photo.jpg')).toBe(false)
+    })
+  })
+
+  describe('Shreddit logged-out fallback support', () => {
+    it('removes Shreddit ads and hides duplicate chrome', () => {
+      const doc = parseDoc(`
+        <reddit-header-large></reddit-header-large>
+        <div id="left-sidebar-container"></div>
+        <div id="right-sidebar-container"></div>
+        <aside aria-label="Related communities"></aside>
+        <shreddit-ad-post>Ad</shreddit-ad-post>
+        <shreddit-comments-page-ad>Ad</shreddit-comments-page-ad>
+        <shreddit-feed-ad>Ad</shreddit-feed-ad>
+        <shreddit-post promoted="true" permalink="/r/ads/comments/1/ad/"></shreddit-post>
+        <shreddit-post id="real" permalink="/r/rust/comments/2/real/" post-title="Real Rust post"></shreddit-post>
+      `)
+
+      cleanupRedditDom(doc, 'feed')
+
+      expect(doc.querySelector('shreddit-ad-post')).toBeNull()
+      expect(doc.querySelector('shreddit-comments-page-ad')).toBeNull()
+      expect(doc.querySelector('shreddit-feed-ad')).toBeNull()
+      expect(doc.querySelector('shreddit-post[promoted]')).toBeNull()
+      expect(doc.querySelector('#real')).not.toBeNull()
+      expect(doc.querySelector('reddit-header-large')).toHaveAttribute('data-mrga-hidden', 'true')
+      expect(doc.querySelector('#left-sidebar-container')).toHaveAttribute('data-mrga-hidden', 'true')
+      expect(doc.querySelector('#right-sidebar-container')).toHaveAttribute('data-mrga-hidden', 'true')
+      expect(doc.querySelector('aside[aria-label="Related communities"]')).toHaveAttribute(
+        'data-mrga-hidden',
+        'true'
+      )
+    })
+
+    it('opens Shreddit post thread on title click without hijacking buttons or credit-bar links', () => {
+      const doc = parseDoc(`
+        <shreddit-post permalink="/r/rust/comments/abc/hello/" post-title="Hello Rust">
+          <div slot="credit-bar">
+            <a href="/r/rust/">r/rust</a>
+            <button type="button" id="join-btn">Join</button>
+          </div>
+          <a slot="title" href="/r/rust/comments/abc/hello/">Hello Rust</a>
+        </shreddit-post>
+      `)
+      const onOpenThread = vi.fn()
+      const onOpenExternal = vi.fn()
+      const detach = wireFeedInteractions(doc, { onOpenThread, onOpenExternal })
+
+      const subLink = doc.querySelector('[slot="credit-bar"] a') as HTMLAnchorElement
+      subLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      expect(onOpenThread).not.toHaveBeenCalled()
+
+      const joinBtn = doc.querySelector('#join-btn') as HTMLButtonElement
+      joinBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      expect(onOpenThread).not.toHaveBeenCalled()
+
+      const title = doc.querySelector('a[slot="title"]') as HTMLAnchorElement
+      title.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      expect(onOpenThread).toHaveBeenCalledWith(
+        'https://www.reddit.com/r/rust/comments/abc/hello/',
+        'Hello Rust'
+      )
+      expect(doc.querySelector('shreddit-post')).toHaveClass('mrga-active-post')
+
+      detach()
+    })
+
+    it('supports j/k/o keyboard navigation across shreddit-post items', () => {
+      const doc = parseDoc(`
+        <shreddit-post id="p1" permalink="/r/rust/comments/1/one/" post-title="Post One"></shreddit-post>
+        <shreddit-post id="p2" permalink="/r/design/comments/2/two/" post-title="Post Two"></shreddit-post>
+      `)
+      const callbacks = {
+        onOpenThread: vi.fn(),
+        onOpenQuickSwitcher: vi.fn(),
+        onOpenShortcuts: vi.fn(),
+        onCloseOrBack: vi.fn()
+      }
+
+      handleRedditKeydown(new KeyboardEvent('keydown', { key: 'j' }), doc, 'feed', callbacks)
+      expect(doc.querySelector('#p1')).toHaveClass('mrga-kb-selected')
+
+      handleRedditKeydown(new KeyboardEvent('keydown', { key: 'j' }), doc, 'feed', callbacks)
+      expect(doc.querySelector('#p2')).toHaveClass('mrga-kb-selected')
+
+      handleRedditKeydown(new KeyboardEvent('keydown', { key: 'o' }), doc, 'feed', callbacks)
+      expect(callbacks.onOpenThread).toHaveBeenCalledWith(
+        'https://www.reddit.com/r/design/comments/2/two/',
+        'Post Two'
+      )
     })
   })
 })
