@@ -45,7 +45,7 @@
       grpPerf: "Lightweight by design",
       grpSec: "Privacy and Reliability",
       badgeDefault: "Core",
-      badgeNew: "Updated in v{version}",
+      badgeNew: "With audio",
       badgeIdle: "Idle memory",
       sSplitT: "Split-pane reading",
       sSplitD: "Resize the sidebar, feed, and post pane to fit your screen; your layout is remembered automatically.",
@@ -169,7 +169,7 @@
       grpPerf: "Экономный расход ресурсов",
       grpSec: "Приватность и надежность",
       badgeDefault: "Основа",
-      badgeNew: "Обновлено в v{version}",
+      badgeNew: "Со звуком",
       badgeIdle: "В простое",
       sSplitT: "Чтение в три колонки",
       sSplitD: "Ширина бокового меню, ленты и поста настраивается перетаскиванием и сохраняется между запусками.",
@@ -254,7 +254,7 @@
     }
   };
 
-  var version = document.documentElement.getAttribute("data-version") || "1.0.2";
+  var version = document.documentElement.getAttribute("data-version") || "1.0.3";
   var currentLang = document.documentElement.lang === "ru" ? "ru" : "en";
 
   function t(key) {

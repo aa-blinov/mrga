@@ -4,6 +4,14 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.3] - 2026-12-31
+
+### Changed
+
+- Replaced the app icon with the new Bot Cap icon in the native Obsidian Studio terracotta palette (`build/icon.png`, `build/icon.icns`, `build/icon.ico`, and site icon assets).
+- Updated DMG and NSIS installer artwork accents to match the terracotta-orange palette (`#e06d3b`) and replaced the hardcoded repo path in `scripts/build-icons.py`.
+- Redesigned the GitHub Pages landing page to match sibling projects with light editorial styling, self-hosted `Onest` typography, bilingual `EN | RU` switching, an uncropped full-width app preview, simplified user-friendly copy, and a refreshed `og-cover.png`.
+
 ## [1.0.2] - 2026-12-31
 
 ### Fixed
