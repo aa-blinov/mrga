@@ -8,6 +8,7 @@ import {
 import { DEFAULT_SETTINGS, type MrgaSettings } from '@core/settings-store'
 import type { NavSection } from '@core/url-router'
 import type { ShellStateSnapshot } from '@shared/ipc'
+import { AuthGate } from './components/AuthGate'
 import { DetailPane } from './components/DetailPane'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { SettingsDrawer } from './components/SettingsDrawer'
@@ -27,6 +28,8 @@ const INITIAL_STATE: ShellStateSnapshot = {
   focusMode: false,
   modernOverlayUrl: null,
   shellOverlayOpen: false,
+  authRequired: false,
+  signingIn: false,
   isNarrow: false,
   platform: 'darwin'
 }
@@ -146,7 +149,8 @@ export function App() {
         threadStatus: state.thread.status,
         focusMode: state.focusMode,
         modernOverlayUrl: state.modernOverlayUrl,
-        shellOverlayOpen: modal !== 'none'
+        shellOverlayOpen: modal !== 'none',
+        authRequired: state.authRequired
       }),
     [windowSize, state, modal]
   )
@@ -235,6 +239,14 @@ export function App() {
         />
 
         <main className="mrga-main" aria-label="Reddit workspace">
+          {state.authRequired && !state.modernOverlayUrl && modal === 'none' && (
+            <AuthGate
+              signingIn={state.signingIn}
+              onSignIn={() => window.mrga?.openSignIn()}
+              onRetry={() => window.mrga?.refreshFeed()}
+            />
+          )}
+
           {layout.feed.visible && (
             <div className="mrga-feed-backdrop" style={{ width: layout.feed.width }}>
               Loading feed from old.reddit.com...

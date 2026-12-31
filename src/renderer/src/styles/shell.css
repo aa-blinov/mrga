@@ -724,3 +724,19 @@ select {
   align-items: center;
   gap: 6px;
 }
+
+/* Auth-First Old Reddit Gate */
+.mrga-auth-gate {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: var(--bg-canvas);
+  z-index: 3;
+}
+
+.mrga-auth-card {
+  max-width: 460px;
+}

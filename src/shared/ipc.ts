@@ -22,6 +22,8 @@ export interface ShellStateSnapshot {
   focusMode: boolean
   modernOverlayUrl: string | null
   shellOverlayOpen: boolean
+  authRequired: boolean
+  signingIn: boolean
   isNarrow: boolean
   platform: string
 }
