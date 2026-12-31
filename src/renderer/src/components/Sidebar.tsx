@@ -85,64 +85,21 @@ export function Sidebar({
       aria-hidden={collapsed || undefined}
     >
       <div className="mrga-sidebar-inner">
-        <div className="mrga-nav-group">
-          <h2 className="mrga-nav-heading">Feeds</h2>
-          {PRIMARY_SECTIONS.map(renderSection)}
-        </div>
-
-        <div className="mrga-nav-group">
-          <h2 className="mrga-nav-heading">Library</h2>
-          {PERSONAL_SECTIONS.map(renderSection)}
-        </div>
-
-        {favorites.length > 0 && (
+        <div className="mrga-sidebar-scroll">
           <div className="mrga-nav-group">
-            <h2 className="mrga-nav-heading">Favorites</h2>
-            {favorites.map((sub) => {
-              const isActive = activeSubreddit === sub
-              return (
-                <div key={sub} className="mrga-nav-row">
-                  <button
-                    type="button"
-                    className="mrga-nav-item"
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={() => onSelectSubreddit(sub)}
-                  >
-                    <span className="mrga-nav-label">r/{sub}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="mrga-pin-btn"
-                    aria-label={`Unpin r/${sub}`}
-                    aria-pressed="true"
-                    title={`Unpin r/${sub}`}
-                    onClick={() => onToggleFavorite(sub)}
-                  >
-                    <IconPin width={13} height={13} filled />
-                  </button>
-                </div>
-              )
-            })}
+            <h2 className="mrga-nav-heading">Feeds</h2>
+            {PRIMARY_SECTIONS.map(renderSection)}
           </div>
-        )}
 
-        {(accountLoading || account.loggedIn) && (
           <div className="mrga-nav-group">
-            <h2 className="mrga-nav-heading">Subreddits</h2>
-            {accountLoading ? (
-              <div className="mrga-sidebar-note" role="status">
-                <p>Loading subscriptions from Reddit...</p>
-              </div>
-            ) : unpinnedSubreddits.length === 0 ? (
-              <div className="mrga-sidebar-note">
-                <p>
-                  {favorites.length > 0
-                    ? 'All subscribed subreddits are pinned in Favorites.'
-                    : 'No subscribed subreddits found yet. Refresh the feed or use Cmd+K to jump.'}
-                </p>
-              </div>
-            ) : (
-              unpinnedSubreddits.map((sub) => {
+            <h2 className="mrga-nav-heading">Library</h2>
+            {PERSONAL_SECTIONS.map(renderSection)}
+          </div>
+
+          {favorites.length > 0 && (
+            <div className="mrga-nav-group">
+              <h2 className="mrga-nav-heading">Favorites</h2>
+              {favorites.map((sub) => {
                 const isActive = activeSubreddit === sub
                 return (
                   <div key={sub} className="mrga-nav-row">
@@ -157,19 +114,64 @@ export function Sidebar({
                     <button
                       type="button"
                       className="mrga-pin-btn"
-                      aria-label={`Pin r/${sub}`}
-                      aria-pressed="false"
-                      title={`Pin r/${sub}`}
+                      aria-label={`Unpin r/${sub}`}
+                      aria-pressed="true"
+                      title={`Unpin r/${sub}`}
                       onClick={() => onToggleFavorite(sub)}
                     >
-                      <IconPin width={13} height={13} />
+                      <IconPin width={13} height={13} filled />
                     </button>
                   </div>
                 )
-              })
-            )}
-          </div>
-        )}
+              })}
+            </div>
+          )}
+
+          {(accountLoading || account.loggedIn) && (
+            <div className="mrga-nav-group">
+              <h2 className="mrga-nav-heading">Subreddits</h2>
+              {accountLoading ? (
+                <div className="mrga-sidebar-note" role="status">
+                  <p>Loading subscriptions from Reddit...</p>
+                </div>
+              ) : unpinnedSubreddits.length === 0 ? (
+                <div className="mrga-sidebar-note">
+                  <p>
+                    {favorites.length > 0
+                      ? 'All subscribed subreddits are pinned in Favorites.'
+                      : 'No subscribed subreddits found yet. Refresh the feed or use Cmd+K to jump.'}
+                  </p>
+                </div>
+              ) : (
+                unpinnedSubreddits.map((sub) => {
+                  const isActive = activeSubreddit === sub
+                  return (
+                    <div key={sub} className="mrga-nav-row">
+                      <button
+                        type="button"
+                        className="mrga-nav-item"
+                        aria-current={isActive ? 'page' : undefined}
+                        onClick={() => onSelectSubreddit(sub)}
+                      >
+                        <span className="mrga-nav-label">r/{sub}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mrga-pin-btn"
+                        aria-label={`Pin r/${sub}`}
+                        aria-pressed="false"
+                        title={`Pin r/${sub}`}
+                        onClick={() => onToggleFavorite(sub)}
+                      >
+                        <IconPin width={13} height={13} />
+                      </button>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          )}
+        </div>
 
         <div className="mrga-sidebar-footer">
           {account.loggedIn && account.username ? (

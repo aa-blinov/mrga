@@ -73,4 +73,18 @@ describe('Sidebar', () => {
     render(<Sidebar {...baseProps} accountLoading={true} />)
     expect(screen.getByText(/loading subscriptions/i)).toBeInTheDocument()
   })
+
+  it('wraps navigation groups in .mrga-sidebar-scroll with footer as a sibling', () => {
+    const { container } = render(<Sidebar {...baseProps} />)
+    const scrollRegion = container.querySelector('.mrga-sidebar-scroll')
+    const footer = container.querySelector('.mrga-sidebar-footer')
+    expect(scrollRegion).not.toBeNull()
+    expect(footer).not.toBeNull()
+    expect(scrollRegion?.contains(footer)).toBe(false)
+    expect(footer?.parentElement).toBe(scrollRegion?.parentElement)
+    expect(scrollRegion?.contains(screen.getByRole('heading', { name: 'Feeds' }))).toBe(true)
+    expect(scrollRegion?.contains(screen.getByRole('heading', { name: 'Library' }))).toBe(true)
+    expect(scrollRegion?.contains(screen.getByRole('heading', { name: 'Favorites' }))).toBe(true)
+    expect(scrollRegion?.contains(screen.getByRole('heading', { name: 'Subreddits' }))).toBe(true)
+  })
 })
