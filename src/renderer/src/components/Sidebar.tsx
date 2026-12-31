@@ -1,0 +1,179 @@
+import type { ReactElement } from 'react'
+import type { AccountSnapshot } from '@core/reddit-dom'
+import type { NavSection } from '@core/url-router'
+import {
+  IconBookmark,
+  IconHistory,
+  IconHome,
+  IconInbox,
+  IconList,
+  IconPin,
+  IconPopular,
+  IconUpvote
+} from './Icons'
+
+export interface SidebarProps {
+  collapsed: boolean
+  activeSection: NavSection | null
+  activeSubreddit: string | null
+  favorites: string[]
+  account: AccountSnapshot
+  accountLoading: boolean
+  onSelectSection: (section: NavSection) => void
+  onSelectSubreddit: (subreddit: string) => void
+  onToggleFavorite: (subreddit: string) => void
+  onSignIn: () => void
+}
+
+const PRIMARY_SECTIONS: Array<{ id: NavSection; label: string; icon: () => ReactElement }> = [
+  { id: 'home', label: 'Home', icon: () => <IconHome width={15} height={15} /> },
+  { id: 'popular', label: 'Popular', icon: () => <IconPopular width={15} height={15} /> },
+  { id: 'all', label: 'All', icon: () => <IconList width={15} height={15} /> }
+]
+
+const PERSONAL_SECTIONS: Array<{ id: NavSection; label: string; icon: () => ReactElement }> = [
+  { id: 'saved', label: 'Saved', icon: () => <IconBookmark width={15} height={15} /> },
+  { id: 'history', label: 'History', icon: () => <IconHistory width={15} height={15} /> },
+  { id: 'upvoted', label: 'Upvoted', icon: () => <IconUpvote width={15} height={15} /> },
+  { id: 'inbox', label: 'Inbox', icon: () => <IconInbox width={15} height={15} /> }
+]
+
+export function Sidebar({
+  collapsed,
+  activeSection,
+  activeSubreddit,
+  favorites,
+  account,
+  accountLoading,
+  onSelectSection,
+  onSelectSubreddit,
+  onToggleFavorite,
+  onSignIn
+}: SidebarProps) {
+  const unpinnedSubreddits = account.subreddits.filter((sub) => !favorites.includes(sub))
+
+  const renderSection = (item: { id: NavSection; label: string; icon: () => ReactElement }) => {
+    const isActive = activeSection === item.id && !activeSubreddit
+    const showUnread = item.id === 'inbox' && account.unreadCount > 0
+    return (
+      <button
+        key={item.id}
+        type="button"
+        className="mrga-nav-item"
+        aria-current={isActive ? 'page' : undefined}
+        onClick={() => onSelectSection(item.id)}
+      >
+        {item.icon()}
+        <span className="mrga-nav-label">{item.label}</span>
+        {showUnread && <span className="mrga-badge-count">{account.unreadCount}</span>}
+      </button>
+    )
+  }
+
+  return (
+    <nav
+      className={`mrga-sidebar${collapsed ? ' is-collapsed' : ''}`}
+      aria-label="Reddit navigation"
+      aria-hidden={collapsed || undefined}
+    >
+      <div className="mrga-nav-group">
+        <h2 className="mrga-nav-heading">Feeds</h2>
+        {PRIMARY_SECTIONS.map(renderSection)}
+      </div>
+
+      <div className="mrga-nav-group">
+        <h2 className="mrga-nav-heading">Library</h2>
+        {PERSONAL_SECTIONS.map(renderSection)}
+      </div>
+
+      {favorites.length > 0 && (
+        <div className="mrga-nav-group">
+          <h2 className="mrga-nav-heading">Favorites</h2>
+          {favorites.map((sub) => {
+            const isActive = activeSubreddit === sub
+            return (
+              <div key={sub} className="mrga-nav-row">
+                <button
+                  type="button"
+                  className="mrga-nav-item"
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => onSelectSubreddit(sub)}
+                >
+                  <span className="mrga-nav-label">r/{sub}</span>
+                </button>
+                <button
+                  type="button"
+                  className="mrga-pin-btn"
+                  aria-label={`Unpin r/${sub}`}
+                  aria-pressed="true"
+                  title={`Unpin r/${sub}`}
+                  onClick={() => onToggleFavorite(sub)}
+                >
+                  <IconPin width={13} height={13} filled />
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <div className="mrga-nav-group">
+        <h2 className="mrga-nav-heading">Subreddits</h2>
+        {accountLoading ? (
+          <div className="mrga-sidebar-note" role="status">
+            <p>Loading subscriptions from Reddit...</p>
+          </div>
+        ) : !account.loggedIn ? (
+          <div className="mrga-sidebar-note">
+            <p>Sign in to load your subscriptions and saved posts.</p>
+            <button type="button" className="mrga-btn mrga-btn-accent" onClick={onSignIn}>
+              Sign in
+            </button>
+          </div>
+        ) : unpinnedSubreddits.length === 0 ? (
+          <div className="mrga-sidebar-note">
+            <p>
+              {favorites.length > 0
+                ? 'All subscribed subreddits are pinned in Favorites.'
+                : 'No subscribed subreddits found yet. Refresh the feed or use Cmd+K to jump.'}
+            </p>
+          </div>
+        ) : (
+          unpinnedSubreddits.map((sub) => {
+            const isActive = activeSubreddit === sub
+            return (
+              <div key={sub} className="mrga-nav-row">
+                <button
+                  type="button"
+                  className="mrga-nav-item"
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => onSelectSubreddit(sub)}
+                >
+                  <span className="mrga-nav-label">r/{sub}</span>
+                </button>
+                <button
+                  type="button"
+                  className="mrga-pin-btn"
+                  aria-label={`Pin r/${sub}`}
+                  aria-pressed="false"
+                  title={`Pin r/${sub}`}
+                  onClick={() => onToggleFavorite(sub)}
+                >
+                  <IconPin width={13} height={13} />
+                </button>
+              </div>
+            )
+          })
+        )}
+      </div>
+
+      <div className="mrga-sidebar-footer">
+        {account.loggedIn && account.username ? (
+          <span className="mrga-nav-label">u/{account.username}</span>
+        ) : (
+          <span className="mrga-nav-label">Signed out</span>
+        )}
+      </div>
+    </nav>
+  )
+}

@@ -15,6 +15,12 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "types": ["vitest/globals", "@testing-library/jest-dom"],
+    "baseUrl": ".",
+    "paths": {
+      "@renderer/*": ["src/renderer/src/*"],
+      "@shared/*": ["src/shared/*"],
+      "@core/*": ["src/core/*"]
+    },
     "outDir": "./out/tsc-web"
   },
   "include": [

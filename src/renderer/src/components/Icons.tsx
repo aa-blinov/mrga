@@ -1,0 +1,212 @@
+import type { SVGProps } from 'react'
+
+type IconProps = SVGProps<SVGSVGElement>
+
+function base(props: IconProps): IconProps {
+  return {
+    width: 16,
+    height: 16,
+    viewBox: '0 0 16 16',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.5,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': true,
+    ...props
+  }
+}
+
+export function IconSidebar(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+      <line x1="6" y1="2.5" x2="6" y2="13.5" />
+    </svg>
+  )
+}
+
+export function IconSearch(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="7" cy="7" r="4.25" />
+      <line x1="10.2" y1="10.2" x2="13.5" y2="13.5" />
+    </svg>
+  )
+}
+
+export function IconSun(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="8" cy="8" r="2.75" />
+      <line x1="8" y1="1.75" x2="8" y2="3.25" />
+      <line x1="8" y1="12.75" x2="8" y2="14.25" />
+      <line x1="1.75" y1="8" x2="3.25" y2="8" />
+      <line x1="12.75" y1="8" x2="14.25" y2="8" />
+      <line x1="3.6" y1="3.6" x2="4.65" y2="4.65" />
+      <line x1="11.35" y1="11.35" x2="12.4" y2="12.4" />
+      <line x1="12.4" y1="3.6" x2="11.35" y2="4.65" />
+      <line x1="4.65" y1="11.35" x2="3.6" y2="12.4" />
+    </svg>
+  )
+}
+
+export function IconMoon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12.75 9.6A5.25 5.25 0 0 1 6.4 3.25a5.25 5.25 0 1 0 6.35 6.35Z" />
+    </svg>
+  )
+}
+
+export function IconSettings(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="8" cy="8" r="2.25" />
+      <path d="M8 2v1.4M8 12.6V14M2 8h1.4M12.6 8H14M3.76 3.76l1 1M11.24 11.24l1 1M12.24 3.76l-1 1M4.76 11.24l-1 1" />
+    </svg>
+  )
+}
+
+export function IconKeyboard(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="1.75" y="4" width="12.5" height="8" rx="1.5" />
+      <line x1="4.5" y1="6.75" x2="4.5" y2="6.75" />
+      <line x1="7" y1="6.75" x2="7" y2="6.75" />
+      <line x1="9.5" y1="6.75" x2="9.5" y2="6.75" />
+      <line x1="11.5" y1="6.75" x2="11.5" y2="6.75" />
+      <line x1="5" y1="9.5" x2="11" y2="9.5" />
+    </svg>
+  )
+}
+
+export function IconRefresh(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M13 8a5 5 0 1 1-1.46-3.54L13 6" />
+      <polyline points="13 2.5 13 6 9.5 6" />
+    </svg>
+  )
+}
+
+export function IconHome(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M2.5 7.25 8 2.75l5.5 4.5" />
+      <path d="M4 6.75V13h8V6.75" />
+    </svg>
+  )
+}
+
+export function IconPopular(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="2.5 11.5 6.25 7.75 9 10.25 13.5 4.75" />
+      <polyline points="10.25 4.75 13.5 4.75 13.5 8" />
+    </svg>
+  )
+}
+
+export function IconList(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <line x1="3" y1="4.25" x2="13" y2="4.25" />
+      <line x1="3" y1="8" x2="13" y2="8" />
+      <line x1="3" y1="11.75" x2="13" y2="11.75" />
+    </svg>
+  )
+}
+
+export function IconBookmark(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 2.75h8v10.5L8 10.5l-4 2.75V2.75Z" />
+    </svg>
+  )
+}
+
+export function IconHistory(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="8" cy="8" r="5.25" />
+      <polyline points="8 5 8 8 10.25 9.5" />
+    </svg>
+  )
+}
+
+export function IconUpvote(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="3.5 9.5 8 5 12.5 9.5" />
+      <line x1="8" y1="5" x2="8" y2="12.5" />
+    </svg>
+  )
+}
+
+export function IconInbox(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="2" y="3.5" width="12" height="9" rx="1.5" />
+      <polyline points="2.5 4.25 8 8.75 13.5 4.25" />
+    </svg>
+  )
+}
+
+export function IconPin(props: IconProps & { filled?: boolean }) {
+  const { filled, ...rest } = props
+  return (
+    <svg {...base({ ...rest, fill: filled ? 'currentColor' : 'none' })}>
+      <path d="M8 2.5 9.6 5.9l3.7.45-2.75 2.55.72 3.65L8 10.75l-3.27 1.8.72-3.65L2.7 6.35l3.7-.45L8 2.5Z" />
+    </svg>
+  )
+}
+
+export function IconClose(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <line x1="4" y1="4" x2="12" y2="12" />
+      <line x1="12" y1="4" x2="4" y2="12" />
+    </svg>
+  )
+}
+
+export function IconExpand(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="10 2.75 13.25 2.75 13.25 6" />
+      <polyline points="6 13.25 2.75 13.25 2.75 10" />
+      <line x1="13" y1="3" x2="9.25" y2="6.75" />
+      <line x1="3" y1="13" x2="6.75" y2="9.25" />
+    </svg>
+  )
+}
+
+export function IconExternal(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M9.5 3h3.5v3.5" />
+      <line x1="13" y1="3" x2="7.5" y2="8.5" />
+      <path d="M12 9.25V12.5a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1H6.75" />
+    </svg>
+  )
+}
+
+export function IconArrowLeft(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <line x1="13" y1="8" x2="3.5" y2="8" />
+      <polyline points="7.25 4.25 3.5 8 7.25 11.75" />
+    </svg>
+  )
+}
+
+export function IconGlobe(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="8" cy="8" r="5.5" />
+      <ellipse cx="8" cy="8" rx="2.4" ry="5.5" />
+      <line x1="2.5" y1="8" x2="13.5" y2="8" />
+    </svg>
+  )
+}
