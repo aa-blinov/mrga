@@ -15,7 +15,7 @@ import type {
   ThreadResult
 } from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
-import { IconArrowLeft, IconBookmark, IconClose, IconExpand, IconExternal, IconGlobe } from './Icons'
+import { IconArrowLeft, IconBookmark, IconClose, IconExpand, IconExternal } from './Icons'
 import { MarkdownText } from './MarkdownText'
 import { VideoPlayer } from './VideoPlayer'
 
@@ -33,7 +33,7 @@ export interface ThreadPaneProps {
   mediaPaused?: boolean
   onToggleFocusMode: () => void
   onOpenExternal: (url: string) => void
-  onOpenModern: (url: string) => void
+  onOpenModern?: (url: string) => void
   onCloseThread: () => void
   onRetry: () => void
   onChangeCommentSort: (sort: CommentSort) => void
@@ -662,7 +662,6 @@ export function ThreadPane({
   mediaPaused = false,
   onToggleFocusMode,
   onOpenExternal,
-  onOpenModern,
   onCloseThread,
   onRetry,
   onChangeCommentSort,
@@ -780,15 +779,6 @@ export function ThreadPane({
                 onClick={onToggleFocusMode}
               >
                 <IconExpand />
-              </button>
-              <button
-                type="button"
-                className="mrga-icon-btn"
-                aria-label="Open in New Reddit"
-                title="Open in New Reddit"
-                onClick={() => onOpenModern(fullPermalink)}
-              >
-                <IconGlobe />
               </button>
               <button
                 type="button"
@@ -955,7 +945,7 @@ export function ThreadPane({
                   <span>{post.saved ? 'Saved' : 'Save'}</span>
                 </button>
 
-                {!post.isSelf && post.url && (
+                {!post.isSelf && post.url && post.media.kind !== 'link' && (
                   <button
                     type="button"
                     className="mrga-btn"

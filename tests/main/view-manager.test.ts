@@ -160,4 +160,29 @@ describe('ViewManager lazy modernView and leak cleanup', () => {
     expect(mockState.removeChildView).toHaveBeenCalledTimes(1)
     expect(mockState.createdViews[0].webContents.close).toHaveBeenCalledTimes(1)
   })
+
+  it('normalizes relative and protocol-relative URLs in openExternal and blocks unsafe schemes', async () => {
+    const { shell } = await import('electron')
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
+
+    vm.openExternal('/r/rust/')
+    expect(shell.openExternal).toHaveBeenCalledWith('https://old.reddit.com/r/rust/')
+
+    vm.openExternal('//example.com/path?a=1&amp;b=2')
+    expect(shell.openExternal).toHaveBeenCalledWith('https://example.com/path?a=1&b=2')
+
+    vm.openExternal('https://github.com/rust-lang/rust')
+    expect(shell.openExternal).toHaveBeenCalledWith('https://github.com/rust-lang/rust')
+
+    vm.openExternal('mailto:test@example.com')
+    expect(shell.openExternal).toHaveBeenCalledWith('mailto:test@example.com')
+
+    vi.mocked(shell.openExternal).mockClear()
+    vm.openExternal('javascript:alert(1)')
+    vm.openExternal('file:///etc/passwd')
+    expect(shell.openExternal).not.toHaveBeenCalled()
+
+    vm.dispose()
+  })
 })

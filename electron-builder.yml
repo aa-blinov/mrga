@@ -1,22 +1,89 @@
 appId: app.mrga.desktop
 productName: MRGA
+asar: true
+compression: maximum
+electronLanguages:
+  - en
+  - en-US
+  - ru
+artifactName: "MRGA-${version}-${os}-${arch}.${ext}"
 directories:
   buildResources: build
   output: dist
 files:
   - out/**/*
   - package.json
+  - build/icon.png
+  - "!node_modules/**/*"
 mac:
+  icon: build/icon.icns
   category: public.app-category.social-networking
+  darkModeSupport: true
+  identity: null
   target:
-    - dmg
-    - zip
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+dmg:
+  title: "Install MRGA"
+  icon: build/icon.icns
+  background: build/dmg-background.png
+  iconSize: 104
+  window:
+    width: 660
+    height: 400
+  contents:
+    - x: 175
+      y: 220
+    - x: 485
+      y: 220
+      type: link
+      path: /Applications
 win:
+  icon: build/icon.ico
+  signAndEditExecutable: true
   target:
-    - nsis
-    - portable
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  artifactName: "MRGA-${version}-win-${arch}-setup.${ext}"
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: MRGA
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  installerSidebar: build/nsis-sidebar.bmp
+  installerHeader: build/nsis-header.bmp
+  deleteAppDataOnUninstall: false
+portable:
+  artifactName: "MRGA-${version}-win-${arch}-portable.${ext}"
 linux:
+  icon: build/icon.png
   category: Network
+  maintainer: "MRGA <hello@mrga.app>"
+  synopsis: "Misha's Reddit Great Again"
+  description: "Misha's Reddit Great Again: lightweight desktop split-pane Reddit client over old.reddit.com"
+  desktop:
+    entry:
+      Name: MRGA
+      Comment: "Misha's Reddit Great Again"
+      StartupWMClass: MRGA
   target:
-    - AppImage
-    - deb
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64

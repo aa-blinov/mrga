@@ -48,4 +48,45 @@ describe('MarkdownText', () => {
       'https://old.reddit.com/message/compose/?to=/r/ChatGPTCoding'
     )
   })
+
+  it('strips trailing punctuation from bare URLs, decodes &amp;, and supports autolinks and www URLs', async () => {
+    const user = userEvent.setup()
+    const onOpenExternal = vi.fn()
+    const text =
+      'Check https://example.com/docs. Also (https://example.com/page), https://example.com/a?x=1&amp;y=2, <https://example.com/auto>, and www.example.com/path.'
+
+    render(<MarkdownText text={text} onOpenExternal={onOpenExternal} />)
+
+    const docsLink = screen.getByRole('link', { name: 'https://example.com/docs' })
+    expect(docsLink).toHaveAttribute('target', '_blank')
+    expect(docsLink).toHaveAttribute('rel', 'noopener noreferrer')
+    await user.click(docsLink)
+    expect(onOpenExternal).toHaveBeenCalledWith('https://example.com/docs')
+
+    await user.click(screen.getByRole('link', { name: 'https://example.com/page' }))
+    expect(onOpenExternal).toHaveBeenCalledWith('https://example.com/page')
+
+    await user.click(screen.getByRole('link', { name: 'https://example.com/a?x=1&y=2' }))
+    expect(onOpenExternal).toHaveBeenCalledWith('https://example.com/a?x=1&y=2')
+
+    await user.click(screen.getByRole('link', { name: 'https://example.com/auto' }))
+    expect(onOpenExternal).toHaveBeenCalledWith('https://example.com/auto')
+
+    await user.click(screen.getByRole('link', { name: 'www.example.com/path' }))
+    expect(onOpenExternal).toHaveBeenCalledWith('https://www.example.com/path')
+  })
+
+  it('supports markdown links with balanced parentheses in the URL', async () => {
+    const user = userEvent.setup()
+    const onOpenExternal = vi.fn()
+    const text = 'See [SQLite](https://en.wikipedia.org/wiki/SQLite_(software)) for details.'
+
+    render(<MarkdownText text={text} onOpenExternal={onOpenExternal} />)
+
+    const link = screen.getByRole('link', { name: 'SQLite' })
+    expect(link).toHaveAttribute('href', 'https://en.wikipedia.org/wiki/SQLite_(software)')
+    expect(link).toHaveAttribute('target', '_blank')
+    await user.click(link)
+    expect(onOpenExternal).toHaveBeenCalledWith('https://en.wikipedia.org/wiki/SQLite_(software)')
+  })
 })

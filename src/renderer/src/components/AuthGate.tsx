@@ -10,9 +10,9 @@ export function AuthGate({ signingIn, onSignIn, onRetry }: AuthGateProps) {
       <div className="mrga-state-card mrga-auth-card">
         <h2>Sign in to use Old Reddit</h2>
         <p>
-          Reddit requires an active session to serve old.reddit.com. MRGA never falls back to the
-          cluttered new feed automatically: sign in once to load the dense split-pane feed, your
-          subscriptions, and collapsible comment threads.
+          Reddit requires an active session to serve old.reddit.com. MRGA (Misha&apos;s Reddit
+          Great Again) never falls back to the cluttered new feed automatically: sign in once to
+          load the dense split-pane feed, your subscriptions, and collapsible comment threads.
         </p>
         <p className="mrga-field-help">
           Your session cookies stay strictly inside this app partition. Sign-in opens Reddit&apos;s

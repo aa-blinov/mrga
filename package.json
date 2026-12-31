@@ -2,7 +2,10 @@
   "name": "mrga",
   "version": "0.1.0",
   "private": true,
-  "description": "Make Reddit Great Again: cross-platform split-pane desktop Reddit client over modernized old.reddit.com",
+  "description": "Misha's Reddit Great Again: lightweight cross-platform desktop Reddit client over old.reddit.com",
+  "homepage": "https://github.com/mrga-app/mrga",
+  "author": "MRGA <hello@mrga.app>",
+  "desktopName": "mrga",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -13,7 +16,8 @@
     "test:watch": "vitest",
     "package:mac": "electron-vite build && electron-builder --mac",
     "package:win": "electron-vite build && electron-builder --win",
-    "package:linux": "electron-vite build && electron-builder --linux"
+    "package:linux": "electron-vite build && electron-builder --linux",
+    "package:all": "electron-vite build && electron-builder --mac --win --linux"
   },
   "dependencies": {
     "react": "^19.0.0",

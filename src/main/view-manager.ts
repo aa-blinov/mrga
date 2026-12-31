@@ -650,7 +650,28 @@ export class ViewManager {
   }
 
   public openExternal(url: string): void {
-    shell.openExternal(url).catch(() => undefined)
+    const cleaned = url.trim().replace(/&amp;/g, '&')
+    if (!cleaned) return
+    const expanded =
+      cleaned.startsWith('/') && !cleaned.startsWith('//')
+        ? `https://old.reddit.com${cleaned}`
+        : cleaned.startsWith('//')
+          ? `https:${cleaned}`
+          : cleaned
+    let parsed: URL
+    try {
+      parsed = new URL(expanded)
+    } catch {
+      return
+    }
+    if (
+      parsed.protocol !== 'https:' &&
+      parsed.protocol !== 'http:' &&
+      parsed.protocol !== 'mailto:'
+    ) {
+      return
+    }
+    shell.openExternal(parsed.toString()).catch(() => undefined)
   }
 
   public openModern(url?: string): void {

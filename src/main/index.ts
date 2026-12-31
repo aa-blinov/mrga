@@ -1,4 +1,4 @@
-import { writeFileSync } from 'fs'
+import { existsSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { app, BrowserWindow, ipcMain, Menu, session, type MenuItemConstructorOptions } from 'electron'
 import type { AccountSnapshot } from '../core/reddit-dom'
@@ -179,7 +179,13 @@ function buildAppMenu(getVm: () => ViewManager | null): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
+function resolveAppIconPath(): string | undefined {
+  const candidate = join(__dirname, '../../build/icon.png')
+  return existsSync(candidate) ? candidate : undefined
+}
+
 function createWindow(): void {
+  const iconPath = resolveAppIconPath()
   mainWindow = new BrowserWindow({
     width: 1380,
     height: 880,
@@ -187,6 +193,7 @@ function createWindow(): void {
     minHeight: 540,
     title: 'MRGA',
     backgroundColor: '#131416',
+    ...(iconPath ? { icon: iconPath } : {}),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: process.platform === 'darwin' ? { x: 14, y: 14 } : undefined,
     webPreferences: {
@@ -198,6 +205,22 @@ function createWindow(): void {
   })
 
   viewManager = new ViewManager(mainWindow)
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    viewManager?.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const devOrigin = process.env.ELECTRON_RENDERER_URL
+      ? new URL(process.env.ELECTRON_RENDERER_URL).origin
+      : null
+    if (url.startsWith('file://') || (devOrigin && url.startsWith(devOrigin))) {
+      return
+    }
+    event.preventDefault()
+    viewManager?.openExternal(url)
+  })
 
   if (process.env.ELECTRON_RENDERER_URL) {
     mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -232,6 +255,17 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  if (process.platform === 'darwin') {
+    const iconPath = resolveAppIconPath()
+    if (iconPath) {
+      app.dock?.setIcon(iconPath)
+    }
+    app.setAboutPanelOptions({
+      applicationName: 'MRGA',
+      applicationVersion: app.getVersion(),
+      credits: "Misha's Reddit Great Again"
+    })
+  }
   registerHeaderFilter()
   registerIpcHandlers(() => viewManager)
   buildAppMenu(() => viewManager)

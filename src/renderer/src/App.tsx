@@ -833,15 +833,9 @@ export function App() {
     <div className={`mrga-app platform-${state.platform}`} data-theme={state.settings.theme}>
       <TopBar
         sidebarCollapsed={state.settings.sidebarCollapsed}
-        density={state.settings.density}
-        theme={state.settings.theme}
         modernOpen={Boolean(state.modernOverlayUrl)}
         onToggleSidebar={() => updateSettings({ sidebarCollapsed: !state.settings.sidebarCollapsed })}
         onOpenQuickSwitcher={() => setModal('switcher')}
-        onChangeDensity={(density) => updateSettings({ density })}
-        onToggleTheme={() =>
-          updateSettings({ theme: state.settings.theme === 'dark' ? 'light' : 'dark' })
-        }
         onToggleModern={() => {
           if (state.modernOverlayUrl) window.mrga?.closeModern()
           else window.mrga?.openModern(activePermalink ? `https://old.reddit.com${activePermalink}` : state.feedUrl)

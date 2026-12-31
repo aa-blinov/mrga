@@ -1,24 +1,16 @@
-import type { DensityMode, ThemeMode } from '@core/settings-store'
 import {
-  IconGlobe,
   IconKeyboard,
-  IconMoon,
   IconRefresh,
   IconSearch,
   IconSettings,
-  IconSidebar,
-  IconSun
+  IconSidebar
 } from './Icons'
 
 export interface TopBarProps {
   sidebarCollapsed: boolean
-  density: DensityMode
-  theme: ThemeMode
   modernOpen: boolean
   onToggleSidebar: () => void
   onOpenQuickSwitcher: () => void
-  onChangeDensity: (density: DensityMode) => void
-  onToggleTheme: () => void
   onToggleModern: () => void
   onRefreshFeed: () => void
   onOpenShortcuts: () => void
@@ -27,13 +19,9 @@ export interface TopBarProps {
 
 export function TopBar({
   sidebarCollapsed,
-  density,
-  theme,
   modernOpen,
   onToggleSidebar,
   onOpenQuickSwitcher,
-  onChangeDensity,
-  onToggleTheme,
   onToggleModern,
   onRefreshFeed,
   onOpenShortcuts,
@@ -52,7 +40,9 @@ export function TopBar({
         >
           <IconSidebar />
         </button>
-        <h1 className="mrga-wordmark">MRGA</h1>
+        <h1 className="mrga-wordmark" title="Misha's Reddit Great Again">
+          MRGA
+        </h1>
       </div>
 
       <button
@@ -69,24 +59,16 @@ export function TopBar({
       </button>
 
       <div className="mrga-topbar-right">
-        <div className="mrga-segmented" role="group" aria-label="Feed density">
+        {modernOpen && (
           <button
             type="button"
-            className="mrga-segmented-btn"
-            aria-pressed={density === 'compact'}
-            onClick={() => onChangeDensity('compact')}
+            className="mrga-btn mrga-btn-sm"
+            aria-label="Return to split view"
+            onClick={onToggleModern}
           >
-            Compact
+            Back
           </button>
-          <button
-            type="button"
-            className="mrga-segmented-btn"
-            aria-pressed={density === 'cozy'}
-            onClick={() => onChangeDensity('cozy')}
-          >
-            Cozy
-          </button>
-        </div>
+        )}
 
         <button
           type="button"
@@ -96,27 +78,6 @@ export function TopBar({
           onClick={onRefreshFeed}
         >
           <IconRefresh />
-        </button>
-
-        <button
-          type="button"
-          className="mrga-icon-btn"
-          aria-label={modernOpen ? 'Return to split view' : 'Open New Reddit'}
-          aria-pressed={modernOpen}
-          title={modernOpen ? 'Return to split view' : 'Open New Reddit (Chat, galleries)'}
-          onClick={onToggleModern}
-        >
-          <IconGlobe />
-        </button>
-
-        <button
-          type="button"
-          className="mrga-icon-btn"
-          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          title={theme === 'dark' ? 'Switch to Editorial Paper (Light)' : 'Switch to Obsidian Studio (Dark)'}
-          onClick={onToggleTheme}
-        >
-          {theme === 'dark' ? <IconSun /> : <IconMoon />}
         </button>
 
         <button

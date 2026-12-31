@@ -1848,6 +1848,11 @@ select {
   color: var(--downvote);
   text-decoration: underline;
   text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.mrga-md-link:hover {
+  color: var(--text-primary);
 }
 
 .mrga-md-quote {

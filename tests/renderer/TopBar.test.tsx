@@ -6,58 +6,55 @@ import { TopBar } from '@renderer/components/TopBar'
 describe('TopBar', () => {
   const defaultProps = {
     sidebarCollapsed: false,
-    density: 'compact' as const,
-    theme: 'dark' as const,
     modernOpen: false,
     onToggleSidebar: vi.fn(),
     onOpenQuickSwitcher: vi.fn(),
-    onChangeDensity: vi.fn(),
-    onToggleTheme: vi.fn(),
     onToggleModern: vi.fn(),
     onRefreshFeed: vi.fn(),
     onOpenShortcuts: vi.fn(),
     onOpenSettings: vi.fn()
   }
 
-  it('renders MRGA wordmark and exposes accessible state attributes', () => {
+  it('renders MRGA wordmark without duplicating Settings controls or browser globe', () => {
     render(<TopBar {...defaultProps} />)
     expect(screen.getByText('MRGA')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /toggle sidebar/i })).toHaveAttribute(
       'aria-expanded',
       'true'
     )
-    expect(screen.getByRole('button', { name: 'Compact' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: 'Cozy' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('button', { name: 'Compact' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Cozy' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /switch to light theme/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /open new reddit/i })).not.toBeInTheDocument()
   })
 
-  it('calls handlers when controls are activated', async () => {
+  it('calls handlers when controls are activated and shows Back when modern overlay is open', async () => {
     const user = userEvent.setup()
     const props = {
       ...defaultProps,
       onToggleSidebar: vi.fn(),
       onOpenQuickSwitcher: vi.fn(),
-      onChangeDensity: vi.fn(),
-      onToggleTheme: vi.fn(),
       onToggleModern: vi.fn(),
-      onOpenSettings: vi.fn(),
-      onOpenShortcuts: vi.fn()
+      onRefreshFeed: vi.fn(),
+      onOpenShortcuts: vi.fn(),
+      onOpenSettings: vi.fn()
     }
-    render(<TopBar {...props} />)
+    const { rerender } = render(<TopBar {...props} />)
 
     await user.click(screen.getByRole('button', { name: /toggle sidebar/i }))
     await user.click(screen.getByRole('button', { name: /jump to subreddit/i }))
-    await user.click(screen.getByRole('button', { name: 'Cozy' }))
-    await user.click(screen.getByRole('button', { name: /switch to light theme/i }))
-    await user.click(screen.getByRole('button', { name: /open new reddit/i }))
+    await user.click(screen.getByRole('button', { name: /refresh feed/i }))
     await user.click(screen.getByRole('button', { name: /keyboard shortcuts/i }))
     await user.click(screen.getByRole('button', { name: /settings/i }))
 
     expect(props.onToggleSidebar).toHaveBeenCalledTimes(1)
     expect(props.onOpenQuickSwitcher).toHaveBeenCalledTimes(1)
-    expect(props.onChangeDensity).toHaveBeenCalledWith('cozy')
-    expect(props.onToggleTheme).toHaveBeenCalledTimes(1)
-    expect(props.onToggleModern).toHaveBeenCalledTimes(1)
+    expect(props.onRefreshFeed).toHaveBeenCalledTimes(1)
     expect(props.onOpenShortcuts).toHaveBeenCalledTimes(1)
     expect(props.onOpenSettings).toHaveBeenCalledTimes(1)
+
+    rerender(<TopBar {...props} modernOpen={true} />)
+    await user.click(screen.getByRole('button', { name: /return to split view/i }))
+    expect(props.onToggleModern).toHaveBeenCalledTimes(1)
   })
 })

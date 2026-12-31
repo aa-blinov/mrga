@@ -5,17 +5,81 @@ export interface MarkdownTextProps {
   onOpenExternal: (url: string) => void
 }
 
-function resolveMarkdownHref(rawHref: string): string {
-  if (rawHref.startsWith('/') && !rawHref.startsWith('//')) {
-    return `https://old.reddit.com${rawHref}`
-  }
-  return rawHref
+function decodeHtmlAmp(raw: string): string {
+  return raw.replace(/&amp;/g, '&')
 }
 
-function renderInline(line: string, onOpenExternal: (url: string) => void, keyPrefix: string): ReactNode[] {
+function resolveMarkdownHref(rawHref: string): string {
+  const cleaned = decodeHtmlAmp(rawHref.trim())
+  if (cleaned.startsWith('/') && !cleaned.startsWith('//')) {
+    return `https://old.reddit.com${cleaned}`
+  }
+  if (cleaned.startsWith('//')) {
+    return `https:${cleaned}`
+  }
+  if (/^www\./i.test(cleaned)) {
+    return `https://${cleaned}`
+  }
+  return cleaned
+}
+
+function splitTrailingPunctuation(rawUrl: string): { url: string; trailing: string } {
+  let url = rawUrl
+  let trailing = ''
+
+  while (url.length > 0) {
+    const ch = url[url.length - 1]
+    if (/[.,;:!?]/.test(ch)) {
+      trailing = ch + trailing
+      url = url.slice(0, -1)
+      continue
+    }
+    if (ch === ')') {
+      const opens = (url.match(/\(/g) || []).length
+      const closes = (url.match(/\)/g) || []).length
+      if (closes > opens) {
+        trailing = ch + trailing
+        url = url.slice(0, -1)
+        continue
+      }
+    }
+    break
+  }
+
+  return { url, trailing }
+}
+
+function renderLink(
+  key: string,
+  href: string,
+  label: ReactNode,
+  onOpenExternal: (url: string) => void
+): ReactNode {
+  return (
+    <a
+      key={key}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="mrga-md-link"
+      onClick={(event) => {
+        event.preventDefault()
+        onOpenExternal(href)
+      }}
+    >
+      {label}
+    </a>
+  )
+}
+
+function renderInline(
+  line: string,
+  onOpenExternal: (url: string) => void,
+  keyPrefix: string
+): ReactNode[] {
   const tokens: ReactNode[] = []
   const re =
-    /(`[^`]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]]+\]\(((?:https?:\/\/|\/(?!\/))[^)\s]+)\)|(https?:\/\/[^\s<>)]+))/g
+    /(`[^`]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[([^\]]+)\]\(((?:https?:\/\/|\/(?!\/)|www\.)(?:[^()\s]|\([^()\s]*\))+)\)|<(https?:\/\/[^>\s]+)>|(https?:\/\/[^\s<>"]+|www\.[a-z0-9.-]+\.[a-z]{2,}[^\s<>"]*))/gi
   let lastIndex = 0
   let match: RegExpExecArray | null
   let idx = 0
@@ -44,40 +108,22 @@ function renderInline(line: string, onOpenExternal: (url: string) => void, keyPr
           {renderInline(token.slice(1, -1), onOpenExternal, `${key}-i`)}
         </em>
       )
-    } else if (token.startsWith('[')) {
-      const labelMatch = token.match(/^\[([^\]]+)\]\(((?:https?:\/\/|\/(?!\/))[^)\s]+)\)$/)
-      if (labelMatch) {
-        const href = resolveMarkdownHref(labelMatch[2])
-        tokens.push(
-          <a
-            key={key}
-            href={href}
-            className="mrga-md-link"
-            onClick={(event) => {
-              event.preventDefault()
-              onOpenExternal(href)
-            }}
-          >
-            {labelMatch[1]}
-          </a>
-        )
-      } else {
-        tokens.push(token)
+    } else if (match[2] !== undefined && match[3] !== undefined) {
+      const href = resolveMarkdownHref(match[3])
+      tokens.push(renderLink(key, href, match[2], onOpenExternal))
+    } else if (match[4] !== undefined) {
+      const href = resolveMarkdownHref(match[4])
+      tokens.push(renderLink(key, href, href, onOpenExternal))
+    } else if (match[5] !== undefined) {
+      const { url: rawUrl, trailing } = splitTrailingPunctuation(match[5])
+      if (rawUrl) {
+        const display = decodeHtmlAmp(rawUrl)
+        const href = resolveMarkdownHref(rawUrl)
+        tokens.push(renderLink(key, href, display, onOpenExternal))
       }
-    } else if (token.startsWith('http://') || token.startsWith('https://')) {
-      tokens.push(
-        <a
-          key={key}
-          href={token}
-          className="mrga-md-link"
-          onClick={(event) => {
-            event.preventDefault()
-            onOpenExternal(token)
-          }}
-        >
-          {token}
-        </a>
-      )
+      if (trailing) {
+        tokens.push(trailing)
+      }
     } else {
       tokens.push(token)
     }
@@ -119,7 +165,9 @@ export function MarkdownText({ text, onOpenExternal }: MarkdownTextProps) {
         blocks.push(
           <blockquote key={`b-${blockKey++}`} className="mrga-md-quote">
             {lines.map((l, i) => (
-              <p key={i}>{renderInline(l.trimStart().slice(1).trim(), onOpenExternal, `q-${blockKey}-${i}`)}</p>
+              <p key={i}>
+                {renderInline(l.trimStart().slice(1).trim(), onOpenExternal, `q-${blockKey}-${i}`)}
+              </p>
             ))}
           </blockquote>
         )
@@ -131,7 +179,11 @@ export function MarkdownText({ text, onOpenExternal }: MarkdownTextProps) {
           <ul key={`b-${blockKey++}`} className="mrga-md-list">
             {lines.map((l, i) => (
               <li key={i}>
-                {renderInline(l.trimStart().replace(/^[-*]\s+/, ''), onOpenExternal, `l-${blockKey}-${i}`)}
+                {renderInline(
+                  l.trimStart().replace(/^[-*]\s+/, ''),
+                  onOpenExternal,
+                  `l-${blockKey}-${i}`
+                )}
               </li>
             ))}
           </ul>
