@@ -9,7 +9,7 @@ export type NavSection =
   | 'upvoted'
   | 'inbox'
 
-export type FeedSort = 'hot' | 'new' | 'top' | 'rising'
+export type FeedSort = 'best' | 'hot' | 'new' | 'top' | 'rising'
 export type RedditHost = 'old.reddit.com' | 'www.reddit.com'
 
 const REDDIT_PAGE_HOSTS = new Set([
