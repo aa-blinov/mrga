@@ -271,6 +271,23 @@ export function SettingsDrawer({
 
           <div className="mrga-setting-row">
             <div>
+              <div className="mrga-field-label">Silent mode</div>
+              <p className="mrga-field-help">Start all videos muted.</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              className="mrga-btn"
+              aria-label="Toggle silent mode"
+              aria-checked={settings.videoMuted}
+              onClick={() => onUpdateSettings({ videoMuted: !settings.videoMuted })}
+            >
+              {settings.videoMuted ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          <div className="mrga-setting-row">
+            <div>
               <div className="mrga-field-label">Ad and tracker blocker</div>
               <p className="mrga-field-help">Cancels ad and telemetry requests at the network layer.</p>
             </div>

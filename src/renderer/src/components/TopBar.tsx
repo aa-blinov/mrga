@@ -6,7 +6,9 @@ import {
   IconSearch,
   IconSettings,
   IconSidebar,
-  IconSquarePen
+  IconSquarePen,
+  IconVolume,
+  IconVolumeOff
 } from './Icons'
 
 export interface TopBarProps {
@@ -15,10 +17,12 @@ export interface TopBarProps {
   settingsOpen?: boolean
   shortcutsOpen?: boolean
   newPostOpen?: boolean
+  videoMuted?: boolean
   updateInfo?: UpdateCheckResult | null
   onDismissUpdate?: () => void
   onOpenUpdate?: (url: string) => void
   onOpenNewPost?: () => void
+  onToggleVideoMuted?: () => void
   onToggleSidebar: () => void
   onOpenQuickSwitcher: () => void
   onToggleModern: () => void
@@ -33,10 +37,12 @@ export function TopBar({
   settingsOpen = false,
   shortcutsOpen = false,
   newPostOpen = false,
+  videoMuted = false,
   updateInfo = null,
   onDismissUpdate,
   onOpenUpdate,
   onOpenNewPost,
+  onToggleVideoMuted,
   onToggleSidebar,
   onOpenQuickSwitcher,
   onToggleModern,
@@ -107,6 +113,23 @@ export function TopBar({
             onClick={onToggleModern}
           >
             Back
+          </button>
+        )}
+
+        {onToggleVideoMuted && (
+          <button
+            type="button"
+            className="mrga-icon-btn"
+            aria-label={videoMuted ? 'Unmute all videos' : 'Mute all videos'}
+            aria-pressed={videoMuted}
+            data-tooltip={
+              videoMuted
+                ? 'Silent mode on (click to unmute videos)'
+                : 'Silent mode (mute all videos)'
+            }
+            onClick={onToggleVideoMuted}
+          >
+            {videoMuted ? <IconVolumeOff /> : <IconVolume />}
           </button>
         )}
 

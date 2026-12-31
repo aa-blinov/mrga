@@ -13,6 +13,7 @@ export interface VideoPlayerProps {
   audioUrls?: string[]
   poster?: string
   initialMuted?: boolean
+  globalMuted?: boolean
   audioDisabled?: boolean
   loop?: boolean
   autoPlay?: boolean
@@ -43,6 +44,7 @@ export const VideoPlayer = memo(function VideoPlayer({
   audioUrls,
   poster,
   initialMuted = false,
+  globalMuted = false,
   audioDisabled = false,
   loop = true,
   autoPlay = true,
@@ -58,6 +60,7 @@ export const VideoPlayer = memo(function VideoPlayer({
   const hideTimerRef = useRef<number | null>(null)
   const pendingSeekRef = useRef<number | null>(null)
   const prevSrcRef = useRef(src)
+  const prevGlobalMutedRef = useRef(globalMuted)
   const autoPausedRef = useRef(false)
   const lastTimeUpdateRef = useRef(-1)
   const [docHidden, setDocHidden] = useState(() =>
@@ -71,7 +74,7 @@ export const VideoPlayer = memo(function VideoPlayer({
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [bufferedEnd, setBufferedEnd] = useState(0)
-  const [muted, setMuted] = useState(audioDisabled ? true : initialMuted)
+  const [muted, setMuted] = useState(audioDisabled || globalMuted ? true : initialMuted)
   const [volume, setVolume] = useState(1)
   const [playbackRate, setPlaybackRate] = useState(1)
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -130,15 +133,28 @@ export const VideoPlayer = memo(function VideoPlayer({
   }, [effectiveAudioDisabled])
 
   useEffect(() => {
+    if (prevGlobalMutedRef.current === globalMuted) return
+    prevGlobalMutedRef.current = globalMuted
+    if (globalMuted) {
+      setMuted(true)
+    } else {
+      setMuted(effectiveAudioDisabled ? true : initialMuted)
+    }
+  }, [effectiveAudioDisabled, globalMuted, initialMuted])
+
+  useEffect(() => {
     setMediaReady(false)
     lastTimeUpdateRef.current = -1
     if (prevSrcRef.current !== src) {
+      if (globalMuted) {
+        setMuted(true)
+      }
       if (videoRef.current && Number.isFinite(videoRef.current.currentTime) && videoRef.current.currentTime > 0) {
         pendingSeekRef.current = videoRef.current.currentTime
       }
       prevSrcRef.current = src
     }
-  }, [src])
+  }, [globalMuted, src])
 
   useEffect(() => {
     const onVisibilityChange = () => setDocHidden(document.hidden)

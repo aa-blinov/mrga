@@ -1369,9 +1369,13 @@ export function App() {
         settingsOpen={modal === 'settings'}
         shortcutsOpen={modal === 'shortcuts'}
         newPostOpen={modal === 'submit-post'}
+        videoMuted={state.settings.videoMuted}
         updateInfo={updateDismissed ? null : state.updateInfo}
         onDismissUpdate={() => setUpdateDismissed(true)}
         onOpenUpdate={handleOpenExternal}
+        onToggleVideoMuted={() =>
+          updateSettings({ videoMuted: !state.settings.videoMuted })
+        }
         onOpenNewPost={
           state.account.loggedIn
             ? () => setModal((m) => (m === 'submit-post' ? 'none' : 'submit-post'))
@@ -1565,6 +1569,7 @@ export function App() {
                       blurNsfw={state.settings.blurNsfw}
                       blurSpoilers={state.settings.blurSpoilers}
                       videoAutoplay={state.settings.videoAutoplay}
+                      videoMuted={state.settings.videoMuted}
                       findRequestNonce={findRequestNonce}
                       isNarrow={isNarrow}
                       focusMode={state.focusMode}

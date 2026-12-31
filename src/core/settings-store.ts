@@ -16,6 +16,7 @@ export interface MrgaSettings {
   blurNsfw: boolean
   blurSpoilers: boolean
   videoAutoplay: VideoAutoplayMode
+  videoMuted: boolean
   mutedSubreddits: string[]
   mutedDomains: string[]
   mutedKeywords: string[]
@@ -40,6 +41,7 @@ export const DEFAULT_SETTINGS: MrgaSettings = {
   blurNsfw: true,
   blurSpoilers: true,
   videoAutoplay: 'autoplay-muted',
+  videoMuted: false,
   mutedSubreddits: [],
   mutedDomains: [],
   mutedKeywords: [],
@@ -156,6 +158,8 @@ export function sanitizeSettings(raw: unknown): MrgaSettings {
     input.videoAutoplay === 'click-to-play' || input.videoAutoplay === 'autoplay-muted'
       ? input.videoAutoplay
       : DEFAULT_SETTINGS.videoAutoplay
+  const videoMuted =
+    typeof input.videoMuted === 'boolean' ? input.videoMuted : DEFAULT_SETTINGS.videoMuted
 
   return {
     theme,
@@ -169,6 +173,7 @@ export function sanitizeSettings(raw: unknown): MrgaSettings {
     blurNsfw,
     blurSpoilers,
     videoAutoplay,
+    videoMuted,
     mutedSubreddits: sanitizeSubredditList(input.mutedSubreddits),
     mutedDomains: sanitizeStringList(input.mutedDomains, normalizeDomainFilter),
     mutedKeywords: sanitizeStringList(input.mutedKeywords, normalizeTextFilter),

@@ -123,4 +123,26 @@ describe('TopBar', () => {
       'Close new post'
     )
   })
+
+  it('toggles global silent mode button with aria-pressed and themed tooltip', async () => {
+    const user = userEvent.setup()
+    const onToggleVideoMuted = vi.fn()
+    const { rerender } = render(
+      <TopBar {...defaultProps} videoMuted={false} onToggleVideoMuted={onToggleVideoMuted} />
+    )
+
+    const muteBtn = screen.getByRole('button', { name: /mute all videos/i })
+    expect(muteBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(muteBtn).toHaveAttribute('data-tooltip', 'Silent mode (mute all videos)')
+    await user.click(muteBtn)
+    expect(onToggleVideoMuted).toHaveBeenCalledTimes(1)
+
+    rerender(<TopBar {...defaultProps} videoMuted={true} onToggleVideoMuted={onToggleVideoMuted} />)
+    const unmuteBtn = screen.getByRole('button', { name: /unmute all videos/i })
+    expect(unmuteBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(unmuteBtn).toHaveAttribute(
+      'data-tooltip',
+      'Silent mode on (click to unmute videos)'
+    )
+  })
 })

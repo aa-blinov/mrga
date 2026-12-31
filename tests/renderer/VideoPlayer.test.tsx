@@ -228,4 +228,66 @@ describe('VideoPlayer', () => {
     expect(container.querySelector('audio')).toBeNull()
     expect(screen.getByRole('button', { name: 'No audio track' })).toBeDisabled()
   })
+
+  it('respects globalMuted across video switches, live toggling, and local per-video unmute', async () => {
+    const loadMock = vi.fn()
+    Object.defineProperty(HTMLMediaElement.prototype, 'load', {
+      configurable: true,
+      value: loadMock
+    })
+
+    const { container, rerender } = render(
+      <VideoPlayer
+        src="https://v.redd.it/clip1/CMAF_720.mp4"
+        audioUrls={['https://v.redd.it/clip1/CMAF_AUDIO_128.mp4']}
+        globalMuted={true}
+        autoPlay={false}
+      />
+    )
+    const video = container.querySelector('video.mrga-media-video') as HTMLVideoElement
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    expect(video.muted).toBe(true)
+    expect(audio.muted).toBe(true)
+
+    // User can locally unmute one clip
+    fireEvent.click(screen.getByRole('button', { name: 'Unmute' }))
+    expect(video.muted).toBe(false)
+    expect(audio.muted).toBe(false)
+
+    // Opening a new video while global silent mode is still ON starts muted again
+    rerender(
+      <VideoPlayer
+        src="https://v.redd.it/clip2/CMAF_720.mp4"
+        audioUrls={['https://v.redd.it/clip2/CMAF_AUDIO_128.mp4']}
+        globalMuted={true}
+        autoPlay={false}
+      />
+    )
+    expect(video.muted).toBe(true)
+    expect(audio.muted).toBe(true)
+
+    // Toggling global silent mode OFF unmutes the active clip immediately
+    rerender(
+      <VideoPlayer
+        src="https://v.redd.it/clip2/CMAF_720.mp4"
+        audioUrls={['https://v.redd.it/clip2/CMAF_AUDIO_128.mp4']}
+        globalMuted={false}
+        autoPlay={false}
+      />
+    )
+    expect(video.muted).toBe(false)
+    expect(audio.muted).toBe(false)
+
+    // Toggling global silent mode ON mutes the active clip immediately
+    rerender(
+      <VideoPlayer
+        src="https://v.redd.it/clip2/CMAF_720.mp4"
+        audioUrls={['https://v.redd.it/clip2/CMAF_AUDIO_128.mp4']}
+        globalMuted={true}
+        autoPlay={false}
+      />
+    )
+    expect(video.muted).toBe(true)
+    expect(audio.muted).toBe(true)
+  })
 })

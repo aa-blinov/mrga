@@ -54,6 +54,7 @@ export interface ThreadPaneProps {
   blurNsfw?: boolean
   blurSpoilers?: boolean
   videoAutoplay?: VideoAutoplayMode
+  videoMuted?: boolean
   findRequestNonce?: number
   isNarrow: boolean
   focusMode: boolean
@@ -681,6 +682,7 @@ function VideoMediaPlayer({
   post,
   media,
   autoPlay,
+  globalMuted = false,
   pausedExternally = false,
   onOpenExternal,
   onSaveMedia,
@@ -689,6 +691,7 @@ function VideoMediaPlayer({
   post: RedditPost
   media: Extract<RedditPost['media'], { kind: 'video' }>
   autoPlay: boolean
+  globalMuted?: boolean
   pausedExternally?: boolean
   onOpenExternal: (url: string) => void
   onSaveMedia?: (params: SaveMediaParams) => Promise<SaveMediaResult>
@@ -835,6 +838,7 @@ function VideoMediaPlayer({
             audioUrls={active.source === 'reddit' && !media.redgifsSlug ? media.audioUrls : undefined}
             poster={posterUrl}
             initialMuted={active.muted}
+            globalMuted={globalMuted}
             audioDisabled={audioDisabled}
             loop
             autoPlay={autoPlay}
@@ -877,6 +881,7 @@ const PostMedia = memo(function PostMedia({
   blurNsfw,
   blurSpoilers,
   videoAutoplay,
+  videoMuted = false,
   pausedExternally = false,
   onOpenExternal,
   onOpenLightbox,
@@ -888,6 +893,7 @@ const PostMedia = memo(function PostMedia({
   blurNsfw: boolean
   blurSpoilers: boolean
   videoAutoplay: VideoAutoplayMode
+  videoMuted?: boolean
   pausedExternally?: boolean
   onOpenExternal: (url: string) => void
   onOpenLightbox: (items: LightboxItem[], index?: number) => void
@@ -1109,6 +1115,7 @@ const PostMedia = memo(function PostMedia({
         post={post}
         media={post.media}
         autoPlay={videoAutoplay === 'autoplay-muted'}
+        globalMuted={videoMuted}
         pausedExternally={pausedExternally}
         onOpenExternal={onOpenExternal}
         onSaveMedia={onSaveMedia}
@@ -1148,6 +1155,7 @@ export function ThreadPane({
   blurNsfw = true,
   blurSpoilers = true,
   videoAutoplay = 'autoplay-muted',
+  videoMuted = false,
   findRequestNonce = 0,
   isNarrow,
   focusMode,
@@ -1713,6 +1721,7 @@ export function ThreadPane({
               blurNsfw={blurNsfw}
               blurSpoilers={blurSpoilers}
               videoAutoplay={videoAutoplay}
+              videoMuted={videoMuted}
               pausedExternally={mediaPaused || Boolean(lightboxState)}
               onOpenExternal={onOpenExternal}
               onOpenLightbox={openLightbox}

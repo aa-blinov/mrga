@@ -19,6 +19,7 @@ describe('settings-store', () => {
     expect(DEFAULT_SETTINGS.fontScale).toBe(1)
     expect(DEFAULT_SETTINGS.splitRatio).toBe(0.42)
     expect(DEFAULT_SETTINGS.adBlockEnabled).toBe(true)
+    expect(DEFAULT_SETTINGS.videoMuted).toBe(false)
   })
 
   it('clamps fontScale and splitRatio and validates enums', () => {
@@ -68,6 +69,7 @@ describe('settings-store', () => {
       blurNsfw: false,
       blurSpoilers: false,
       videoAutoplay: 'click-to-play',
+      videoMuted: true,
       mutedSubreddits: ['r/Politics', 'politics'],
       mutedDomains: ['https://www.Example.COM/foo', 'example.com'],
       mutedKeywords: ['  AI   Hype ', 'ai hype'],
@@ -79,6 +81,7 @@ describe('settings-store', () => {
     expect(out.blurNsfw).toBe(false)
     expect(out.blurSpoilers).toBe(false)
     expect(out.videoAutoplay).toBe('click-to-play')
+    expect(out.videoMuted).toBe(true)
     expect(out.mutedSubreddits).toEqual(['politics'])
     expect(out.mutedDomains).toEqual(['example.com'])
     expect(out.mutedKeywords).toEqual(['ai hype'])

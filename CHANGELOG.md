@@ -4,6 +4,13 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.4] - 2026-12-31
+
+### Added
+
+- Global silent mode toggle (`videoMuted`, persisted in `settings.json`) accessible from a one-click speaker button in `TopBar` (with active highlight and themed hover tooltip) and inside `SettingsDrawer` (`MEDIA AND SAFETY`).
+- All newly opened videos and companion `v.redd.it` audio tracks start muted while silent mode is enabled, toggling live for the currently open video while still allowing per-video unmuting on demand.
+
 ## [1.1.3] - 2026-12-31
 
 ### Added
