@@ -117,6 +117,24 @@ export function isAuthRedirectUrl(rawUrl: string): boolean {
   )
 }
 
+const OAUTH_POPUP_HOSTS = new Set([
+  'accounts.google.com',
+  'appleid.apple.com',
+  'appleid.cdn-apple.com'
+])
+
+export function isOAuthPopupUrl(rawUrl: string): boolean {
+  if (rawUrl === 'about:blank') return true
+  const url = safeParseUrl(rawUrl)
+  if (!url) return false
+  const host = url.hostname.toLowerCase()
+  if (OAUTH_POPUP_HOSTS.has(host)) return true
+  if (REDDIT_PAGE_HOSTS.has(host)) {
+    return classifyUrl(rawUrl) === 'auth'
+  }
+  return false
+}
+
 export function buildSubredditUrl(
   input: string,
   sort?: FeedSort,

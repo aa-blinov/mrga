@@ -4,6 +4,7 @@ import {
   buildSubredditUrl,
   classifyUrl,
   isAuthRedirectUrl,
+  isOAuthPopupUrl,
   sanitizeUserAgent,
   toModernRedditUrl,
   toOldRedditUrl
@@ -184,6 +185,32 @@ describe('url-router', () => {
       expect(isAuthRedirectUrl('https://www.reddit.com/')).toBe(false)
       expect(isAuthRedirectUrl('https://old.reddit.com/r/programming/')).toBe(false)
       expect(isAuthRedirectUrl('https://example.com/login')).toBe(false)
+    })
+  })
+
+  describe('isOAuthPopupUrl', () => {
+    it('allows Google, Apple, Reddit auth popups, and about:blank', () => {
+      expect(
+        isOAuthPopupUrl('https://accounts.google.com/gsi/select?client_id=705819728788')
+      ).toBe(true)
+      expect(isOAuthPopupUrl('https://accounts.google.com/o/oauth2/v2/auth?scope=email')).toBe(
+        true
+      )
+      expect(isOAuthPopupUrl('https://appleid.apple.com/auth/authorize?client_id=reddit')).toBe(
+        true
+      )
+      expect(isOAuthPopupUrl('https://www.reddit.com/login/')).toBe(true)
+      expect(isOAuthPopupUrl('https://www.reddit.com/api/v1/authorize?state=abc')).toBe(true)
+      expect(isOAuthPopupUrl('about:blank')).toBe(true)
+    })
+
+    it('rejects regular external sites, feeds, threads, and unsafe schemes', () => {
+      expect(isOAuthPopupUrl('https://arstechnica.com/article')).toBe(false)
+      expect(isOAuthPopupUrl('https://github.com/org/repo')).toBe(false)
+      expect(isOAuthPopupUrl('https://www.reddit.com/')).toBe(false)
+      expect(isOAuthPopupUrl('https://old.reddit.com/r/rust/comments/1/test/')).toBe(false)
+      expect(isOAuthPopupUrl('javascript:alert(1)')).toBe(false)
+      expect(isOAuthPopupUrl('not-a-url')).toBe(false)
     })
   })
 })

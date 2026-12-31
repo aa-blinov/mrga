@@ -14,6 +14,7 @@ import {
   buildSubredditUrl,
   classifyUrl,
   isAuthRedirectUrl,
+  isOAuthPopupUrl,
   sanitizeUserAgent,
   toModernRedditUrl,
   toOldRedditUrl,
@@ -168,6 +169,24 @@ export class ViewManager {
   private bindViewEvents(): void {
     const wireExternalPopups = (view: WebContentsView) => {
       view.webContents.setWindowOpenHandler(({ url }) => {
+        if (isOAuthPopupUrl(url)) {
+          return {
+            action: 'allow',
+            overrideBrowserWindowOptions: {
+              parent: this.win,
+              width: 520,
+              height: 660,
+              autoHideMenuBar: true,
+              backgroundColor: this.themeBg(),
+              webPreferences: {
+                session: this.partitionSession,
+                contextIsolation: true,
+                nodeIntegration: false,
+                sandbox: true
+              }
+            }
+          }
+        }
         const kind = classifyUrl(url)
         if (kind === 'external') {
           shell.openExternal(url)
