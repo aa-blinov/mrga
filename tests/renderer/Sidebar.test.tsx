@@ -50,10 +50,10 @@ describe('Sidebar', () => {
     expect(onToggleFavorite).toHaveBeenCalledWith('programming')
   })
 
-  it('shows honest signed-out empty state with working Sign In action', async () => {
+  it('shows signed-out card in the bottom footer without empty Subreddits heading', async () => {
     const user = userEvent.setup()
     const onSignIn = vi.fn()
-    render(
+    const { container } = render(
       <Sidebar
         {...baseProps}
         account={{ loggedIn: false, username: null, unreadCount: 0, subreddits: [] }}
@@ -61,7 +61,10 @@ describe('Sidebar', () => {
       />
     )
 
-    expect(screen.getByText(/sign in to load your subscriptions/i)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Subreddits' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Signed out')).not.toBeInTheDocument()
+    const footer = container.querySelector('.mrga-sidebar-footer')
+    expect(footer).toHaveTextContent(/sign in to load your subscriptions/i)
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     expect(onSignIn).toHaveBeenCalledTimes(1)
   })

@@ -442,14 +442,17 @@ select {
 
 .mrga-sidebar-footer {
   margin-top: auto;
-  padding: 10px 8px 0;
+  padding: 10px 2px 0;
   border-top: 1px solid var(--border-subtle);
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 8px;
   color: var(--text-secondary);
   font-size: 12px;
+}
+
+.mrga-sidebar-footer .mrga-nav-label {
+  padding: 0 6px;
 }
 
 /* Main Content Region (backdrop beneath native WebContentsViews) */
