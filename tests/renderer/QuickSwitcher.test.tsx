@@ -24,7 +24,7 @@ describe('QuickSwitcher', () => {
     const onSelectSubreddit = vi.fn()
     render(<QuickSwitcher {...props} onSelectSubreddit={onSelectSubreddit} />)
 
-    const input = screen.getByLabelText(/jump to subreddit or search reddit/i)
+    const input = screen.getByLabelText(/jump to subreddit/i)
     await user.type(input, 'ru')
     expect(screen.queryByRole('button', { name: /r\/design/i })).not.toBeInTheDocument()
 
@@ -37,7 +37,7 @@ describe('QuickSwitcher', () => {
     const onSearch = vi.fn()
     render(<QuickSwitcher {...props} onSearch={onSearch} />)
 
-    const input = screen.getByLabelText(/jump to subreddit or search reddit/i)
+    const input = screen.getByLabelText(/jump to subreddit/i)
     await user.type(input, 'sqlite wal mode{Enter}')
     expect(onSearch).toHaveBeenCalledWith('sqlite wal mode')
   })
@@ -69,7 +69,7 @@ describe('QuickSwitcher', () => {
       />
     )
 
-    const input = screen.getByLabelText(/jump to subreddit or search reddit/i)
+    const input = screen.getByLabelText(/jump to subreddit/i)
     await user.type(input, 'research')
     const btn = screen.getByRole('button', { name: /AI Research/i })
     expect(btn).toHaveTextContent(/Custom feed/i)
@@ -103,7 +103,7 @@ describe('QuickSwitcher', () => {
       />
     )
 
-    const input = screen.getByLabelText(/jump to subreddit or search reddit/i)
+    const input = screen.getByLabelText(/jump to subreddit/i)
     await user.type(input, 'ho')
     await vi.waitFor(() => expect(onSearchSubreddits).toHaveBeenCalledWith('ho'))
 
@@ -131,12 +131,35 @@ describe('QuickSwitcher', () => {
     const onSearch = vi.fn()
     render(<QuickSwitcher {...props} onSearch={onSearch} />)
 
-    const input = screen.getByLabelText(/jump to subreddit or search reddit/i)
+    const input = screen.getByLabelText(/jump to subreddit/i)
     await user.type(input, 'homelab')
 
     const searchBtn = screen.getByRole('button', { name: /Search posts for "homelab"/i })
     expect(searchBtn).toBeInTheDocument()
     await user.click(searchBtn)
     expect(onSearch).toHaveBeenCalledWith('homelab')
+  })
+
+  it('detects pasted Reddit post URLs and u/username shorthand', async () => {
+    const user = userEvent.setup()
+    const onOpenThread = vi.fn()
+    const onSelectUser = vi.fn()
+    render(
+      <QuickSwitcher
+        {...props}
+        onOpenThread={onOpenThread}
+        onSelectUser={onSelectUser}
+      />
+    )
+
+    const input = screen.getByLabelText(/jump to subreddit/i)
+    await user.type(input, 'https://www.reddit.com/r/rust/comments/abc123/hi/')
+    await user.click(screen.getByRole('button', { name: /open thread/i }))
+    expect(onOpenThread).toHaveBeenCalledWith('/r/rust/comments/abc123/hi/', 'Reddit Thread')
+
+    await user.clear(input)
+    await user.type(input, 'u/alice')
+    await user.click(screen.getByRole('button', { name: /open profile u\/alice/i }))
+    expect(onSelectUser).toHaveBeenCalledWith('alice')
   })
 })

@@ -1,6 +1,9 @@
 export type FeedSort = 'best' | 'hot' | 'new' | 'top' | 'rising'
+export type FeedTimeRange = 'hour' | 'day' | 'week' | 'month' | 'year' | 'all'
 export type CommentSort = 'confidence' | 'top' | 'new' | 'controversial'
 export type InboxFilter = 'all' | 'unread'
+export type UserProfileTab = 'overview' | 'submitted' | 'comments'
+export type VideoAutoplayMode = 'autoplay-muted' | 'click-to-play'
 
 export type RedditMedia =
   | { kind: 'none' }
@@ -51,6 +54,7 @@ export interface RedditPost {
   saved: boolean
   stickied: boolean
   over18: boolean
+  spoiler: boolean
   media: RedditMedia
 }
 
@@ -61,6 +65,13 @@ export interface RedditCommentMedia {
   fullUrl?: string
   width?: number
   height?: number
+}
+
+export interface RedditMoreComments {
+  count: number
+  children: string[]
+  parentFullname: string
+  depth: number
 }
 
 export interface RedditComment {
@@ -77,6 +88,7 @@ export interface RedditComment {
   permalink: string
   media?: RedditCommentMedia[]
   replies: RedditComment[]
+  moreChildren?: RedditMoreComments
 }
 
 export interface RedditInboxItem {
@@ -105,6 +117,98 @@ export interface SubredditSuggestion {
   subscribers: number
 }
 
+export interface SubredditRule {
+  shortName: string
+  description: string
+  kind: string
+}
+
+export interface SubredditFlair {
+  id: string
+  text: string
+  textColor?: string
+  backgroundColor?: string
+}
+
+export interface SubredditAbout {
+  name: string
+  title: string
+  description: string
+  subscribers: number
+  activeUsers: number
+  over18: boolean
+  rules: SubredditRule[]
+  flairs: SubredditFlair[]
+}
+
+export interface RedditUserComment {
+  id: string
+  fullname: string
+  author: string
+  body: string
+  score: number
+  createdUtc: number
+  subreddit: string
+  linkTitle: string
+  linkPermalink: string
+  permalink: string
+}
+
+export type UserProfileEntry =
+  | { kind: 'post'; post: RedditPost }
+  | { kind: 'comment'; comment: RedditUserComment }
+
+export interface UserProfileResult {
+  username: string
+  tab: UserProfileTab
+  linkKarma: number
+  commentKarma: number
+  createdUtc: number
+  items: UserProfileEntry[]
+  after: string | null
+}
+
+export interface SubmitPostParams {
+  subreddit: string
+  kind: 'self' | 'link'
+  title: string
+  text?: string
+  url?: string
+  flairId?: string
+  flairText?: string
+  nsfw?: boolean
+  spoiler?: boolean
+}
+
+export interface SubmitPostResult {
+  ok: boolean
+  permalink?: string
+  url?: string
+  error?: string
+}
+
+export interface SaveMediaParams {
+  url: string
+  kind: 'image' | 'video' | 'gif'
+  suggestedName?: string
+  audioUrls?: string[]
+}
+
+export interface SaveMediaResult {
+  ok: boolean
+  canceled?: boolean
+  filePath?: string
+  withAudio?: boolean
+  error?: string
+}
+
+export interface UpdateCheckResult {
+  hasUpdate: boolean
+  currentVersion: string
+  latestVersion: string
+  releaseUrl: string
+}
+
 export interface FeedPageResult {
   items: RedditPost[]
   inboxItems?: RedditInboxItem[]
@@ -117,5 +221,6 @@ export interface ThreadResult {
   post: RedditPost
   comments: RedditComment[]
   sort: CommentSort
+  moreComments?: RedditMoreComments
   authRequired?: boolean
 }

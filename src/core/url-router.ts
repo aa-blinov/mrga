@@ -12,6 +12,11 @@ export type NavSection =
 export type FeedSort = 'best' | 'hot' | 'new' | 'top' | 'rising'
 export type RedditHost = 'old.reddit.com' | 'www.reddit.com'
 
+export type InternalRedditTarget =
+  | { kind: 'thread'; permalink: string }
+  | { kind: 'subreddit'; subreddit: string }
+  | { kind: 'user'; username: string }
+
 const REDDIT_PAGE_HOSTS = new Set([
   'reddit.com',
   'www.reddit.com',
@@ -64,6 +69,76 @@ export function classifyUrl(rawUrl: string): UrlClass {
   if (/^\/(?:r\/[^/]+\/)?comments\/[a-z0-9]+/i.test(url.pathname)) return 'thread'
 
   return 'feed'
+}
+
+export function parseInternalRedditTarget(rawInput: string): InternalRedditTarget | null {
+  const trimmed = rawInput.trim()
+  if (!trimmed) return null
+
+  const shortUserMatch = trimmed.match(/^\/?(?:u|user)\/([a-z0-9_-]{1,40})\/?$/i)
+  if (shortUserMatch) {
+    return { kind: 'user', username: shortUserMatch[1] }
+  }
+
+  const shortSubMatch = trimmed.match(/^\/?r\/([a-z0-9_]{2,40})\/?$/i)
+  if (shortSubMatch) {
+    return { kind: 'subreddit', subreddit: shortSubMatch[1].toLowerCase() }
+  }
+
+  let candidate = trimmed
+  if (/^\/(?:r|u|user|comments)\//i.test(candidate)) {
+    candidate = `https://old.reddit.com${candidate}`
+  } else if (/^(?:(?:old|www|new|sh|np|m)\.)?reddit\.com\//i.test(candidate)) {
+    candidate = `https://${candidate}`
+  } else if (/^redd\.it\//i.test(candidate)) {
+    candidate = `https://${candidate}`
+  }
+
+  const url = safeParseUrl(candidate)
+  if (!url) return null
+
+  const host = url.hostname.toLowerCase()
+  const pathname = url.pathname
+
+  if (host === 'redd.it') {
+    const shortPost = pathname.match(/^\/([a-z0-9]+)\/?$/i)
+    if (shortPost) {
+      return { kind: 'thread', permalink: `/comments/${shortPost[1]}/` }
+    }
+    return null
+  }
+
+  if (!REDDIT_PAGE_HOSTS.has(host)) return null
+
+  const lowerPath = pathname.toLowerCase()
+  if (
+    AUTH_PATH_PREFIXES.some((p) => lowerPath.startsWith(p)) ||
+    MODERN_ONLY_PATH_PREFIXES.some((p) => lowerPath.startsWith(p)) ||
+    lowerPath === '/media' ||
+    lowerPath.startsWith('/media/') ||
+    lowerPath.includes('/wiki/') ||
+    lowerPath.endsWith('/wiki')
+  ) {
+    return null
+  }
+
+  const threadMatch = pathname.match(/^(\/(?:r\/[^/]+\/)?comments\/[a-z0-9]+(?:\/[^/?#]*)?(?:\/[a-z0-9]+)?\/?)/i)
+  if (threadMatch) {
+    const permalink = threadMatch[1].endsWith('/') ? threadMatch[1] : `${threadMatch[1]}/`
+    return { kind: 'thread', permalink }
+  }
+
+  const userMatch = pathname.match(/^\/(?:u|user)\/([a-z0-9_-]{1,40})(?:\/(?:overview|submitted|comments))?\/?$/i)
+  if (userMatch) {
+    return { kind: 'user', username: userMatch[1] }
+  }
+
+  const subMatch = pathname.match(/^\/r\/([a-z0-9_]{2,40})(?:\/(?:hot|new|top|best|rising))?\/?$/i)
+  if (subMatch) {
+    return { kind: 'subreddit', subreddit: subMatch[1].toLowerCase() }
+  }
+
+  return null
 }
 
 export function toOldRedditUrl(rawUrl: string): string | null {

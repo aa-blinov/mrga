@@ -32,8 +32,18 @@ describe('SettingsDrawer', () => {
     await user.click(screen.getByRole('switch', { name: /ad and tracker blocker/i }))
     expect(onUpdateSettings).toHaveBeenCalledWith({ adBlockEnabled: false })
 
-    await user.click(screen.getByRole('button', { name: /reset split width/i }))
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
     expect(onUpdateSettings).toHaveBeenCalledWith({ splitRatio: 0.42 })
+
+    await user.click(screen.getByRole('switch', { name: /blur nsfw previews/i }))
+    expect(onUpdateSettings).toHaveBeenCalledWith({ blurNsfw: false })
+
+    await user.click(screen.getByRole('button', { name: 'Click' }))
+    expect(onUpdateSettings).toHaveBeenCalledWith({ videoAutoplay: 'click-to-play' })
+
+    const muteInput = screen.getByLabelText(/muted subreddits/i)
+    await user.type(muteInput, 'r/Politics{Enter}')
+    expect(onUpdateSettings).toHaveBeenCalledWith({ mutedSubreddits: ['politics'] })
 
     await user.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalledTimes(1)

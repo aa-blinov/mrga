@@ -22,18 +22,26 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: 'Feed & Posts',
     rows: [
-      { action: 'Next post', keys: ['J'] },
-      { action: 'Previous post', keys: ['K'] },
+      { action: 'Next / Previous post', keys: ['J', 'K'], sep: '/' },
       { action: 'Open selected post', keys: ['Enter', 'O'], sep: '/' },
       { action: 'Upvote / Downvote selected post', keys: ['U', 'D'], sep: '/' },
-      { action: 'Save selected post', keys: ['S'] },
+      { action: 'Save / Hide selected post', keys: ['S', 'H'], sep: '/' },
       { action: 'Refresh feed', keys: ['Cmd/Ctrl+R'] }
+    ]
+  },
+  {
+    title: 'Reader & Media',
+    rows: [
+      { action: 'Find in comments', keys: ['Cmd/Ctrl+F'] },
+      { action: 'Next / Previous top-level branch', keys: ['N', 'P'], sep: '/' },
+      { action: 'Lightbox zoom in / out / reset', keys: ['+', '-', '0'], sep: '/' },
+      { action: 'Lightbox gallery navigation', keys: ['Left', 'Right'], sep: '/' }
     ]
   },
   {
     title: 'Navigation & Layout',
     rows: [
-      { action: 'Quick switcher', keys: ['Cmd/Ctrl+K', '/'], sep: 'or' },
+      { action: 'Quick switcher / URL jump', keys: ['Cmd/Ctrl+K', '/'], sep: 'or' },
       { action: 'Back to previous feed', keys: ['Cmd+[', 'Alt+Left'], sep: '/' },
       { action: 'Toggle sidebar', keys: ['Cmd/Ctrl+B'] },
       { action: 'Expand reading pane', keys: ['Cmd/Ctrl+\\'] }

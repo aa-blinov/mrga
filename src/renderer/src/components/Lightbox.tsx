@@ -1,0 +1,316 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useAnimatedPresence } from '../hooks/useAnimatedPresence'
+import {
+  IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
+  IconClose,
+  IconCopy,
+  IconDownload,
+  IconZoomIn,
+  IconZoomOut
+} from './Icons'
+
+export interface LightboxItem {
+  url: string
+  fallbackUrl?: string
+  caption?: string
+}
+
+export interface LightboxProps {
+  open: boolean
+  items: LightboxItem[]
+  initialIndex?: number
+  alt?: string
+  suggestedName?: string
+  onCopyImage?: (url: string) => Promise<{ ok: boolean; error?: string }>
+  onSaveImage?: (url: string, suggestedName?: string) => Promise<{ ok: boolean; canceled?: boolean; error?: string }>
+  onClose: () => void
+}
+
+const MIN_ZOOM = 1
+const MAX_ZOOM = 4
+
+export function Lightbox({
+  open,
+  items,
+  initialIndex = 0,
+  alt = 'Preview',
+  suggestedName,
+  onCopyImage,
+  onSaveImage,
+  onClose
+}: LightboxProps) {
+  const { mounted, state } = useAnimatedPresence(open, 140)
+  const [cachedItems, setCachedItems] = useState<LightboxItem[]>(items)
+  const [index, setIndex] = useState(initialIndex)
+  const [resolvedSrc, setResolvedSrc] = useState<string>('')
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const [dragging, setDragging] = useState(false)
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle')
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saved' | 'error'>('idle')
+  const dragOriginRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
+  const timerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (open && items.length > 0) {
+      setCachedItems(items)
+      const safeIdx = Math.min(Math.max(0, initialIndex), items.length - 1)
+      setIndex(safeIdx)
+      setResolvedSrc(items[safeIdx].url)
+      setZoom(1)
+      setPan({ x: 0, y: 0 })
+      setCopyStatus('idle')
+      setSaveStatus('idle')
+    }
+  }, [open, items, initialIndex])
+
+  useEffect(() => {
+    const active = cachedItems[index]
+    if (!active) return
+    setResolvedSrc(active.url)
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
+
+    // Preload adjacent gallery images silently
+    const preload = (item?: LightboxItem) => {
+      if (!item?.url) return
+      const img = new Image()
+      img.referrerPolicy = 'no-referrer'
+      img.src = item.url
+    }
+    preload(cachedItems[index + 1])
+    preload(cachedItems[index - 1])
+  }, [index, cachedItems])
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    }
+  }, [])
+
+  const applyZoom = useCallback((nextZoom: number) => {
+    const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number(nextZoom.toFixed(2))))
+    setZoom(clamped)
+    if (clamped <= 1) {
+      setPan({ x: 0, y: 0 })
+    }
+  }, [])
+
+  const stepIndex = useCallback(
+    (delta: number) => {
+      setIndex((prev) => {
+        if (cachedItems.length <= 1) return prev
+        return Math.min(cachedItems.length - 1, Math.max(0, prev + delta))
+      })
+    },
+    [cachedItems.length]
+  )
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onClose()
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault()
+        stepIndex(-1)
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault()
+        stepIndex(1)
+      } else if (event.key === '+' || event.key === '=') {
+        event.preventDefault()
+        applyZoom(zoom + 0.5)
+      } else if (event.key === '-') {
+        event.preventDefault()
+        applyZoom(zoom - 0.5)
+      } else if (event.key === '0') {
+        event.preventDefault()
+        applyZoom(1)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open, onClose, stepIndex, applyZoom, zoom])
+
+  useEffect(() => {
+    if (!dragging) return
+    const onMove = (event: PointerEvent) => {
+      const origin = dragOriginRef.current
+      if (!origin) return
+      setPan({
+        x: origin.panX + (event.clientX - origin.x),
+        y: origin.panY + (event.clientY - origin.y)
+      })
+    }
+    const onUp = () => {
+      setDragging(false)
+      dragOriginRef.current = null
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+  }, [dragging])
+
+  if (!mounted || cachedItems.length === 0) return null
+  const active = cachedItems[index] || cachedItems[0]
+  const currentUrl = resolvedSrc || active.url
+
+  const flashStatus = (setter: (v: 'idle' | 'copied' | 'saved' | 'error') => void, value: 'copied' | 'saved' | 'error') => {
+    setter(value)
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(() => setter('idle'), 1600)
+  }
+
+  const handleCopy = async () => {
+    if (!onCopyImage) return
+    const res = await onCopyImage(currentUrl)
+    flashStatus(setCopyStatus as (v: 'idle' | 'copied' | 'saved' | 'error') => void, res.ok ? 'copied' : 'error')
+  }
+
+  const handleSave = async () => {
+    if (!onSaveImage) return
+    const name = cachedItems.length > 1 ? `${suggestedName || 'mrga'}-${index + 1}` : suggestedName
+    const res = await onSaveImage(currentUrl, name)
+    if (res.canceled) return
+    flashStatus(setSaveStatus as (v: 'idle' | 'copied' | 'saved' | 'error') => void, res.ok ? 'saved' : 'error')
+  }
+
+  return (
+    <div
+      className="mrga-lightbox"
+      data-state={state}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Image preview"
+      onWheel={(event) => {
+        if (Math.abs(event.deltaY) < 2) return
+        event.preventDefault()
+        applyZoom(zoom + (event.deltaY < 0 ? 0.25 : -0.25))
+      }}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <div className="mrga-lightbox-toolbar">
+        {cachedItems.length > 1 && (
+          <span className="mrga-lightbox-counter">
+            {index + 1} / {cachedItems.length}
+          </span>
+        )}
+        <button
+          type="button"
+          className="mrga-icon-btn"
+          aria-label="Zoom out"
+          title="Zoom out (-)"
+          disabled={zoom <= MIN_ZOOM}
+          onClick={() => applyZoom(zoom - 0.5)}
+        >
+          <IconZoomOut width={15} height={15} />
+        </button>
+        <button
+          type="button"
+          className="mrga-lightbox-zoom-label"
+          title="Reset zoom (0)"
+          onClick={() => applyZoom(1)}
+        >
+          {Math.round(zoom * 100)}%
+        </button>
+        <button
+          type="button"
+          className="mrga-icon-btn"
+          aria-label="Zoom in"
+          title="Zoom in (+)"
+          disabled={zoom >= MAX_ZOOM}
+          onClick={() => applyZoom(zoom + 0.5)}
+        >
+          <IconZoomIn width={15} height={15} />
+        </button>
+        {onCopyImage && (
+          <button
+            type="button"
+            className="mrga-btn mrga-btn-sm"
+            onClick={() => void handleCopy()}
+          >
+            {copyStatus === 'copied' ? <IconCheck width={13} height={13} /> : <IconCopy width={13} height={13} />}
+            <span>{copyStatus === 'copied' ? 'Copied' : copyStatus === 'error' ? 'Failed' : 'Copy'}</span>
+          </button>
+        )}
+        {onSaveImage && (
+          <button
+            type="button"
+            className="mrga-btn mrga-btn-sm"
+            onClick={() => void handleSave()}
+          >
+            {saveStatus === 'saved' ? <IconCheck width={13} height={13} /> : <IconDownload width={13} height={13} />}
+            <span>{saveStatus === 'saved' ? 'Saved' : saveStatus === 'error' ? 'Failed' : 'Save'}</span>
+          </button>
+        )}
+        <button
+          type="button"
+          className="mrga-icon-btn"
+          aria-label="Close image preview"
+          title="Close (Esc)"
+          onClick={onClose}
+        >
+          <IconClose />
+        </button>
+      </div>
+
+      {cachedItems.length > 1 && (
+        <button
+          type="button"
+          className="mrga-icon-btn mrga-lightbox-nav mrga-lightbox-prev"
+          aria-label="Previous image"
+          disabled={index === 0}
+          onClick={() => stepIndex(-1)}
+        >
+          <IconChevronLeft width={18} height={18} />
+        </button>
+      )}
+
+      <img
+        src={currentUrl}
+        alt={active.caption || alt}
+        decoding="async"
+        draggable={false}
+        className={`mrga-lightbox-img${zoom > 1 ? ' is-zoomed' : ''}${dragging ? ' is-dragging' : ''}`}
+        style={{
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`
+        }}
+        referrerPolicy="no-referrer"
+        onDoubleClick={() => applyZoom(zoom > 1 ? 1 : 2.2)}
+        onPointerDown={(event) => {
+          if (zoom <= 1) return
+          event.preventDefault()
+          setDragging(true)
+          dragOriginRef.current = { x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y }
+        }}
+        onError={() => {
+          if (active.fallbackUrl && active.fallbackUrl !== resolvedSrc) {
+            setResolvedSrc(active.fallbackUrl)
+          }
+        }}
+      />
+
+      {cachedItems.length > 1 && (
+        <button
+          type="button"
+          className="mrga-icon-btn mrga-lightbox-nav mrga-lightbox-next"
+          aria-label="Next image"
+          disabled={index >= cachedItems.length - 1}
+          onClick={() => stepIndex(1)}
+        >
+          <IconChevronRight width={18} height={18} />
+        </button>
+      )}
+
+      {active.caption && <p className="mrga-lightbox-caption">{active.caption}</p>}
+    </div>
+  )
+}

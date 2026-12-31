@@ -5,28 +5,40 @@ import {
   MIN_SPLIT_RATIO,
   NARROW_BREAKPOINT
 } from '@core/layout-bounds'
-import type {
-  CommentSort,
-  FeedSort,
-  InboxFilter,
-  RedditComment,
-  RedditCustomFeed,
-  RedditInboxItem,
-  RedditPost,
-  ThreadResult
-} from '@core/reddit-types'
+import { filterFeedPosts } from '@core/feed-filters'
 import {
   getCurrentFeedLocation,
   pushFeedHistory,
   resolveBackTarget,
   type FeedLocation
 } from '@core/feed-history'
-import { mergeFeedPosts } from '@core/reddit-parser'
-import { DEFAULT_SETTINGS, type MrgaSettings } from '@core/settings-store'
-import type { NavSection } from '@core/url-router'
+import { mergeFeedPosts, mergeLoadedMoreComments } from '@core/reddit-parser'
+import type {
+  CommentSort,
+  FeedSort,
+  FeedTimeRange,
+  InboxFilter,
+  RedditComment,
+  RedditCustomFeed,
+  RedditInboxItem,
+  RedditMoreComments,
+  RedditPost,
+  SaveMediaParams,
+  SubmitPostParams,
+  ThreadResult,
+  UserProfileResult,
+  UserProfileTab
+} from '@core/reddit-types'
+import {
+  DEFAULT_SETTINGS,
+  recordHiddenPostId,
+  recordReadPostId,
+  type MrgaSettings
+} from '@core/settings-store'
+import { parseInternalRedditTarget, type NavSection } from '@core/url-router'
 import type { ShellStateSnapshot } from '@shared/ipc'
-import { AuthGate } from './components/AuthGate'
 import { AddSubredditModal } from './components/AddSubredditModal'
+import { AuthGate } from './components/AuthGate'
 import { CustomFeedModal } from './components/CustomFeedModal'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { FeedPane } from './components/FeedPane'
@@ -34,8 +46,11 @@ import { QuickSwitcher } from './components/QuickSwitcher'
 import { SettingsDrawer } from './components/SettingsDrawer'
 import { ShortcutsModal } from './components/ShortcutsModal'
 import { Sidebar } from './components/Sidebar'
+import { SubmitPostModal } from './components/SubmitPostModal'
+import { SubredditInfoModal } from './components/SubredditInfoModal'
 import { ThreadPane } from './components/ThreadPane'
 import { TopBar } from './components/TopBar'
+import { UserProfilePane } from './components/UserProfilePane'
 
 const INITIAL_STATE: ShellStateSnapshot = {
   settings: DEFAULT_SETTINGS,
@@ -43,9 +58,13 @@ const INITIAL_STATE: ShellStateSnapshot = {
   accountLoading: true,
   activeSection: 'home',
   activeSubreddit: null,
+  activeFlair: null,
   activeCustomFeed: null,
   activeQuery: null,
+  activeUser: null,
+  activeUserTab: 'overview',
   feedSort: 'best',
+  feedTimeRange: 'week',
   feedUrl: 'https://old.reddit.com/best/',
   thread: { url: null, title: '', status: 'empty', errorMessage: null },
   focusMode: false,
@@ -54,7 +73,8 @@ const INITIAL_STATE: ShellStateSnapshot = {
   authRequired: false,
   signingIn: false,
   isNarrow: false,
-  platform: 'darwin'
+  platform: 'darwin',
+  updateInfo: null
 }
 
 type ActiveModal =
@@ -64,6 +84,8 @@ type ActiveModal =
   | 'shortcuts'
   | 'custom-feed'
   | 'add-subreddit'
+  | 'subreddit-info'
+  | 'submit-post'
 
 function updateCommentInTree(
   comments: RedditComment[],
@@ -77,6 +99,61 @@ function updateCommentInTree(
   })
 }
 
+function updateCommentByFullname(
+  comments: RedditComment[],
+  fullname: string,
+  updater: (c: RedditComment) => RedditComment
+): RedditComment[] {
+  return comments.map((c) => {
+    if (c.fullname === fullname) return updater(c)
+    if (c.replies.length > 0) {
+      return { ...c, replies: updateCommentByFullname(c.replies, fullname, updater) }
+    }
+    return c
+  })
+}
+
+function deleteCommentByFullname(comments: RedditComment[], fullname: string): RedditComment[] {
+  return comments.reduce<RedditComment[]>((acc, c) => {
+    if (c.fullname === fullname) {
+      if (c.replies.length > 0) {
+        acc.push({ ...c, author: '[deleted]', body: '[deleted]' })
+      }
+      return acc
+    }
+    if (c.replies.length > 0) {
+      acc.push({ ...c, replies: deleteCommentByFullname(c.replies, fullname) })
+    } else {
+      acc.push(c)
+    }
+    return acc
+  }, [])
+}
+
+function jumpThreadRootBranch(direction: 1 | -1): void {
+  const container = document.querySelector<HTMLElement>('.mrga-thread-scroll')
+  if (!container) return
+  const roots = Array.from(container.querySelectorAll<HTMLElement>('[data-root-comment="true"]'))
+  if (roots.length === 0) return
+  const cRect = container.getBoundingClientRect()
+  const scrollTop = container.scrollTop
+  const tops = roots.map((el) => el.getBoundingClientRect().top - cRect.top + scrollTop)
+  let targetTop: number | null = null
+  if (direction === 1) {
+    targetTop = tops.find((t) => t > scrollTop + 16) ?? null
+  } else {
+    for (let i = tops.length - 1; i >= 0; i -= 1) {
+      if (tops[i] < scrollTop - 16) {
+        targetTop = tops[i]
+        break
+      }
+    }
+  }
+  if (targetTop !== null) {
+    container.scrollTo({ top: Math.max(0, targetTop - 8), behavior: 'smooth' })
+  }
+}
+
 export function App() {
   const [state, setState] = useState<ShellStateSnapshot>(INITIAL_STATE)
   const [modal, setModal] = useState<ActiveModal>('none')
@@ -84,6 +161,8 @@ export function App() {
   const [subBusy, setSubBusy] = useState(false)
   const [isNarrow, setIsNarrow] = useState(() => window.innerWidth < NARROW_BREAKPOINT)
   const [dragging, setDragging] = useState(false)
+  const [updateDismissed, setUpdateDismissed] = useState(false)
+  const [findRequestNonce, setFindRequestNonce] = useState(0)
 
   // Structured Feed state
   const [feedTitle, setFeedTitle] = useState('Home')
@@ -98,6 +177,13 @@ export function App() {
   const [activePostId, setActivePostId] = useState<string | null>(null)
   const [feedHistory, setFeedHistory] = useState<FeedLocation[]>([])
   const [feedNonce, setFeedNonce] = useState(0)
+
+  // User Profile state
+  const [userProfile, setUserProfile] = useState<UserProfileResult | null>(null)
+  const [profileLoading, setProfileLoading] = useState(false)
+  const [profileLoadingMore, setProfileLoadingMore] = useState(false)
+  const [profileError, setProfileError] = useState<string | null>(null)
+  const [profileNonce, setProfileNonce] = useState(0)
 
   // Structured Thread state
   const [activePermalink, setActivePermalink] = useState<string | null>(null)
@@ -114,8 +200,6 @@ export function App() {
   stateRef.current = state
   const modalRef = useRef(modal)
   modalRef.current = modal
-  const postsRef = useRef(posts)
-  postsRef.current = posts
   const selectedIdRef = useRef(selectedPostId)
   selectedIdRef.current = selectedPostId
   const activePermalinkRef = useRef(activePermalink)
@@ -130,58 +214,129 @@ export function App() {
   feedHistoryRef.current = feedHistory
   const dragSplitRatioRef = useRef<number | null>(null)
   const feedReqIdRef = useRef(0)
+  const profileReqIdRef = useRef(0)
   const threadReqIdRef = useRef(0)
+
+  const readPostIdsSet = useMemo(
+    () => new Set(state.settings.readPostIds),
+    [state.settings.readPostIds]
+  )
+
+  const visiblePosts = useMemo(
+    () =>
+      filterFeedPosts(posts, state.settings, {
+        activeSection: state.activeSection,
+        activeSubreddit: state.activeSubreddit
+      }),
+    [posts, state.settings, state.activeSection, state.activeSubreddit]
+  )
+
+  const visiblePostsRef = useRef(visiblePosts)
+  visiblePostsRef.current = visiblePosts
 
   const updateSettings = useCallback((partial: Partial<MrgaSettings>) => {
     setState((prev) => ({ ...prev, settings: { ...prev.settings, ...partial } }))
     window.mrga?.updateSettings(partial)
   }, [])
 
-  const loadFeed = useCallback(async (opts?: { after?: string | null; inboxFilter?: InboxFilter }) => {
-    const bridge = window.mrga
-    if (!bridge) return
-    const reqId = ++feedReqIdRef.current
-    const isAppend = Boolean(opts?.after)
-    if (isAppend) setLoadingMore(true)
-    else {
-      setFeedLoading(true)
-      setFeedError(null)
-    }
+  const markPostRead = useCallback((postId: string) => {
+    if (!postId) return
+    setState((prev) => {
+      if (prev.settings.readPostIds.includes(postId)) return prev
+      const readPostIds = recordReadPostId(prev.settings.readPostIds, postId)
+      window.mrga?.updateSettings({ readPostIds })
+      return { ...prev, settings: { ...prev.settings, readPostIds } }
+    })
+  }, [])
 
-    try {
-      const res = await bridge.fetchFeed({
-        after: opts?.after,
-        inboxFilter: opts?.inboxFilter ?? inboxFilter
-      })
-      if (reqId !== feedReqIdRef.current) return
-      if (res.authRequired) {
-        setFeedLoading(false)
-        setLoadingMore(false)
-        return
+  const loadFeed = useCallback(
+    async (opts?: { after?: string | null; inboxFilter?: InboxFilter }) => {
+      const bridge = window.mrga
+      if (!bridge) return
+      const reqId = ++feedReqIdRef.current
+      const isAppend = Boolean(opts?.after)
+      if (isAppend) setLoadingMore(true)
+      else {
+        setFeedLoading(true)
+        setFeedError(null)
       }
-      setFeedTitle(res.sourceTitle)
-      setAfter(res.after)
-      if (res.inboxItems) {
-        setInboxItems(isAppend ? (prev) => [...prev, ...res.inboxItems!] : res.inboxItems)
-        setPosts([])
-      } else {
-        setInboxItems([])
-        setPosts((prev) => {
-          if (!isAppend) return res.items
-          return mergeFeedPosts(prev, res.items)
+
+      try {
+        const res = await bridge.fetchFeed({
+          after: opts?.after,
+          inboxFilter: opts?.inboxFilter ?? inboxFilter
         })
+        if (reqId !== feedReqIdRef.current) return
+        if (res.authRequired) {
+          setFeedLoading(false)
+          setLoadingMore(false)
+          return
+        }
+        setFeedTitle(res.sourceTitle)
+        setAfter(res.after)
+        if (res.inboxItems) {
+          setInboxItems(isAppend ? (prev) => [...prev, ...res.inboxItems!] : res.inboxItems)
+          setPosts([])
+        } else {
+          setInboxItems([])
+          setPosts((prev) => {
+            if (!isAppend) return res.items
+            return mergeFeedPosts(prev, res.items)
+          })
+        }
+        setFeedError(null)
+      } catch (err) {
+        if (reqId !== feedReqIdRef.current) return
+        setFeedError(err instanceof Error ? err.message : 'Failed to load feed.')
+      } finally {
+        if (reqId === feedReqIdRef.current) {
+          setFeedLoading(false)
+          setLoadingMore(false)
+        }
       }
-      setFeedError(null)
-    } catch (err) {
-      if (reqId !== feedReqIdRef.current) return
-      setFeedError(err instanceof Error ? err.message : 'Failed to load feed.')
-    } finally {
-      if (reqId === feedReqIdRef.current) {
-        setFeedLoading(false)
-        setLoadingMore(false)
+    },
+    [inboxFilter]
+  )
+
+  const loadUserProfile = useCallback(
+    async (username: string, tab: UserProfileTab, opts?: { after?: string | null }) => {
+      const bridge = window.mrga
+      if (!bridge) return
+      const reqId = ++profileReqIdRef.current
+      const isAppend = Boolean(opts?.after)
+      if (isAppend) setProfileLoadingMore(true)
+      else {
+        setProfileLoading(true)
+        setProfileError(null)
       }
-    }
-  }, [inboxFilter])
+      try {
+        const res = await bridge.fetchUserProfile(username, tab, opts?.after)
+        if (reqId !== profileReqIdRef.current) return
+        setUserProfile((prev) => {
+          if (!isAppend || !prev || prev.username !== res.username || prev.tab !== res.tab) {
+            return res
+          }
+          return {
+            ...res,
+            linkKarma: prev.linkKarma || res.linkKarma,
+            commentKarma: prev.commentKarma || res.commentKarma,
+            createdUtc: prev.createdUtc || res.createdUtc,
+            items: [...prev.items, ...res.items]
+          }
+        })
+        setProfileError(null)
+      } catch (err) {
+        if (reqId !== profileReqIdRef.current) return
+        setProfileError(err instanceof Error ? err.message : 'Failed to load profile.')
+      } finally {
+        if (reqId === profileReqIdRef.current) {
+          setProfileLoading(false)
+          setProfileLoadingMore(false)
+        }
+      }
+    },
+    []
+  )
 
   const loadThread = useCallback(
     async (permalink: string, sort: CommentSort, opts?: { commentsOnly?: boolean }) => {
@@ -207,11 +362,14 @@ export function App() {
         if (reqId !== threadReqIdRef.current) return
         if (commentsOnly) {
           setActiveThread((prev) =>
-            prev ? { ...prev, comments: res.comments, sort: res.sort } : res
+            prev
+              ? { ...prev, comments: res.comments, moreComments: res.moreComments, sort: res.sort }
+              : res
           )
           setCommentsLoading(false)
         } else {
           setActivePostId(res.post.id)
+          markPostRead(res.post.id)
           setActiveThread(res)
           setThreadStatus('ready')
         }
@@ -227,7 +385,7 @@ export function App() {
         }
       }
     },
-    []
+    [markPostRead]
   )
 
   const openPost = useCallback(
@@ -235,8 +393,19 @@ export function App() {
       setActivePostId(post.id)
       setSelectedPostId(post.id)
       setActiveInboxItem(null)
+      markPostRead(post.id)
       window.mrga?.openThread(post.permalink, post.title)
       void loadThread(post.permalink, commentSort)
+    },
+    [commentSort, loadThread, markPostRead]
+  )
+
+  const openThreadByPermalink = useCallback(
+    (permalink: string, title: string) => {
+      setModal('none')
+      setActiveInboxItem(null)
+      window.mrga?.openThread(permalink, title)
+      void loadThread(permalink, commentSort)
     },
     [commentSort, loadThread]
   )
@@ -254,6 +423,344 @@ export function App() {
     window.mrga?.closeThread()
   }, [])
 
+  const recordHistoryBeforeNavigate = useCallback((next: FeedLocation) => {
+    const current = getCurrentFeedLocation(stateRef.current)
+    setFeedHistory((prev) => pushFeedHistory(prev, current, next))
+  }, [])
+
+  const applyFeedLocation = useCallback((loc: FeedLocation) => {
+    if (loc.kind === 'section') {
+      if (loc.section !== 'inbox') setActiveInboxItem(null)
+      setState((prev) => ({
+        ...prev,
+        activeSection: loc.section,
+        activeSubreddit: null,
+        activeFlair: null,
+        activeCustomFeed: null,
+        activeQuery: null,
+        activeUser: null,
+        modernOverlayUrl: null
+      }))
+      window.mrga?.navigateSection(loc.section)
+    } else if (loc.kind === 'subreddit') {
+      setActiveInboxItem(null)
+      setState((prev) => ({
+        ...prev,
+        activeSection: null,
+        activeSubreddit: loc.subreddit.toLowerCase(),
+        activeFlair: loc.flair ?? null,
+        activeCustomFeed: null,
+        activeQuery: null,
+        activeUser: null,
+        modernOverlayUrl: null
+      }))
+      window.mrga?.navigateSubreddit(loc.subreddit)
+      if (loc.flair) {
+        window.mrga?.setFlairFilter(loc.flair)
+      }
+    } else if (loc.kind === 'custom-feed') {
+      setActiveInboxItem(null)
+      setState((prev) => ({
+        ...prev,
+        activeSection: null,
+        activeSubreddit: null,
+        activeFlair: null,
+        activeCustomFeed: loc.feed,
+        activeQuery: null,
+        activeUser: null,
+        modernOverlayUrl: null
+      }))
+      window.mrga?.navigateCustomFeed(loc.feed)
+    } else if (loc.kind === 'user') {
+      setActiveInboxItem(null)
+      setUserProfile(null)
+      setState((prev) => ({
+        ...prev,
+        activeSection: null,
+        activeSubreddit: null,
+        activeFlair: null,
+        activeCustomFeed: null,
+        activeQuery: null,
+        activeUser: loc.username,
+        activeUserTab: 'overview',
+        modernOverlayUrl: null
+      }))
+      window.mrga?.navigateUser(loc.username, 'overview')
+    } else {
+      setActiveInboxItem(null)
+      setState((prev) => ({
+        ...prev,
+        activeSection: null,
+        activeSubreddit: null,
+        activeFlair: null,
+        activeCustomFeed: null,
+        activeQuery: loc.query,
+        activeUser: null,
+        modernOverlayUrl: null
+      }))
+      window.mrga?.navigateQuery(loc.query)
+    }
+  }, [])
+
+  const handleGoBack = useCallback(() => {
+    const { target, rest } = resolveBackTarget(
+      feedHistoryRef.current,
+      getCurrentFeedLocation(stateRef.current)
+    )
+    if (!target) return
+    setFeedHistory(rest)
+    applyFeedLocation(target)
+  }, [applyFeedLocation])
+
+  const handleSelectSection = useCallback(
+    (section: NavSection, options?: { asRoot?: boolean }) => {
+      const next: FeedLocation = { kind: 'section', section, label: section }
+      if (options?.asRoot) setFeedHistory([])
+      else recordHistoryBeforeNavigate(next)
+      applyFeedLocation(next)
+    },
+    [applyFeedLocation, recordHistoryBeforeNavigate]
+  )
+
+  const handleSelectSubreddit = useCallback(
+    (subreddit: string, options?: { asRoot?: boolean }) => {
+      setModal('none')
+      const clean = subreddit.trim().replace(/^\/?r\//i, '').toLowerCase()
+      const next: FeedLocation = { kind: 'subreddit', subreddit: clean, label: `r/${clean}` }
+      if (options?.asRoot) setFeedHistory([])
+      else recordHistoryBeforeNavigate(next)
+      applyFeedLocation(next)
+    },
+    [applyFeedLocation, recordHistoryBeforeNavigate]
+  )
+
+  const handleSelectCustomFeed = useCallback(
+    (feed: RedditCustomFeed, options?: { asRoot?: boolean }) => {
+      setModal('none')
+      const next: FeedLocation = {
+        kind: 'custom-feed',
+        feed,
+        label: feed.displayName || feed.name
+      }
+      if (options?.asRoot) setFeedHistory([])
+      else recordHistoryBeforeNavigate(next)
+      applyFeedLocation(next)
+    },
+    [applyFeedLocation, recordHistoryBeforeNavigate]
+  )
+
+  const handleSelectUser = useCallback(
+    (username: string) => {
+      const clean = username.trim().replace(/^\/?(?:u|user)\//i, '')
+      if (!clean || clean === '[deleted]') return
+      setModal('none')
+      const next: FeedLocation = { kind: 'user', username: clean, label: `u/${clean}` }
+      recordHistoryBeforeNavigate(next)
+      applyFeedLocation(next)
+    },
+    [applyFeedLocation, recordHistoryBeforeNavigate]
+  )
+
+  const handleSearch = useCallback(
+    (query: string) => {
+      setModal('none')
+      const next: FeedLocation = { kind: 'search', query, label: `Search: ${query}` }
+      recordHistoryBeforeNavigate(next)
+      applyFeedLocation(next)
+    },
+    [applyFeedLocation, recordHistoryBeforeNavigate]
+  )
+
+  const handleOpenLink = useCallback(
+    (url: string) => {
+      const internal = parseInternalRedditTarget(url)
+      if (internal) {
+        if (internal.kind === 'thread') {
+          openThreadByPermalink(internal.permalink, 'Reddit Thread')
+          return
+        }
+        if (internal.kind === 'subreddit') {
+          handleSelectSubreddit(internal.subreddit)
+          return
+        }
+        if (internal.kind === 'user') {
+          handleSelectUser(internal.username)
+          return
+        }
+      }
+      window.mrga?.openExternal(url)
+    },
+    [handleSelectSubreddit, handleSelectUser, openThreadByPermalink]
+  )
+
+  const handleHidePost = useCallback(
+    async (post: RedditPost) => {
+      setState((prev) => {
+        const hiddenPostIds = recordHiddenPostId(prev.settings.hiddenPostIds, post.id)
+        window.mrga?.updateSettings({ hiddenPostIds })
+        return { ...prev, settings: { ...prev.settings, hiddenPostIds } }
+      })
+      if (activeThreadRef.current?.post.id === post.id) {
+        closeThread()
+      }
+      await window.mrga?.hidePost(post.fullname, true)
+    },
+    [closeThread]
+  )
+
+  const handleVotePost = useCallback(async (post: RedditPost, dir: 1 | 0 | -1) => {
+    const prevLikes = post.likes
+    const prevVal = prevLikes === true ? 1 : prevLikes === false ? -1 : 0
+    const delta = dir - prevVal
+    const nextLikes = dir === 1 ? true : dir === -1 ? false : null
+
+    setPosts((prev) =>
+      prev.map((p) => (p.id === post.id ? { ...p, likes: nextLikes, score: p.score + delta } : p))
+    )
+    setActiveThread((prev) =>
+      prev && prev.post.id === post.id
+        ? { ...prev, post: { ...prev.post, likes: nextLikes, score: prev.post.score + delta } }
+        : prev
+    )
+
+    const res = await window.mrga?.vote(post.fullname, dir)
+    if (res && !res.ok) {
+      setPosts((prev) =>
+        prev.map((p) => (p.id === post.id ? { ...p, likes: prevLikes, score: post.score } : p))
+      )
+      setActiveThread((prev) =>
+        prev && prev.post.id === post.id
+          ? { ...prev, post: { ...prev.post, likes: prevLikes, score: post.score } }
+          : prev
+      )
+    }
+  }, [])
+
+  const handleSavePost = useCallback(async (post: RedditPost, saved: boolean) => {
+    const prevSaved = post.saved
+    setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, saved } : p)))
+    setActiveThread((prev) =>
+      prev && prev.post.id === post.id ? { ...prev, post: { ...prev.post, saved } } : prev
+    )
+    const res = await window.mrga?.save(post.fullname, saved)
+    if (res && !res.ok) {
+      setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, saved: prevSaved } : p)))
+      setActiveThread((prev) =>
+        prev && prev.post.id === post.id ? { ...prev, post: { ...prev.post, saved: prevSaved } } : prev
+      )
+    }
+  }, [])
+
+  const handleVoteComment = useCallback(async (comment: RedditComment, dir: 1 | 0 | -1) => {
+    const prevLikes = comment.likes
+    const prevVal = prevLikes === true ? 1 : prevLikes === false ? -1 : 0
+    const delta = dir - prevVal
+    const nextLikes = dir === 1 ? true : dir === -1 ? false : null
+
+    setActiveThread((prev) =>
+      prev
+        ? {
+            ...prev,
+            comments: updateCommentInTree(prev.comments, comment.id, (c) => ({
+              ...c,
+              likes: nextLikes,
+              score: c.score + delta
+            }))
+          }
+        : prev
+    )
+    await window.mrga?.vote(comment.fullname, dir)
+  }, [])
+
+  const handleSubmitComment = useCallback(
+    async (parentFullname: string, text: string) => {
+      const bridge = window.mrga
+      if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+      const res = await bridge.submitComment(parentFullname, text)
+      if (res.ok && activePermalinkRef.current) {
+        void loadThread(activePermalinkRef.current, commentSort, { commentsOnly: true })
+      }
+      return res
+    },
+    [commentSort, loadThread]
+  )
+
+  const handleEditComment = useCallback(async (fullname: string, text: string) => {
+    const bridge = window.mrga
+    if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+    const res = await bridge.editComment(fullname, text)
+    if (res.ok) {
+      setActiveThread((prev) =>
+        prev
+          ? {
+              ...prev,
+              comments: updateCommentByFullname(prev.comments, fullname, (c) => ({
+                ...c,
+                body: text
+              }))
+            }
+          : prev
+      )
+    }
+    return res
+  }, [])
+
+  const handleDeleteComment = useCallback(async (fullname: string) => {
+    const bridge = window.mrga
+    if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+    const res = await bridge.deleteThing(fullname)
+    if (res.ok) {
+      setActiveThread((prev) =>
+        prev
+          ? {
+              ...prev,
+              comments: deleteCommentByFullname(prev.comments, fullname)
+            }
+          : prev
+      )
+    }
+    return res
+  }, [])
+
+  const handleLoadMoreComments = useCallback(
+    async (more: RedditMoreComments, isRoot: boolean) => {
+      const bridge = window.mrga
+      const current = activeThreadRef.current
+      if (!bridge || !current) return
+      const batch = more.children.slice(0, 50)
+      const remaining = more.children.slice(50)
+      const loaded = await bridge.fetchMoreComments(
+        current.post.fullname,
+        batch,
+        current.sort,
+        more.parentFullname || current.post.fullname,
+        more.depth
+      )
+      // Preserve the stub if the request failed or returned nothing so users can retry.
+      if (loaded.length === 0) return
+      setActiveThread((prev) => {
+        if (!prev || prev.post.id !== current.post.id) return prev
+        if (isRoot) {
+          const existingIds = new Set(prev.comments.map((c) => c.id))
+          const appended = loaded.filter((c) => !existingIds.has(c.id))
+          return {
+            ...prev,
+            comments: [...prev.comments, ...appended],
+            moreComments:
+              remaining.length > 0
+                ? { ...more, children: remaining, count: remaining.length }
+                : undefined
+          }
+        }
+        return {
+          ...prev,
+          comments: mergeLoadedMoreComments(prev.comments, more.parentFullname, loaded, remaining)
+        }
+      })
+    },
+    []
+  )
+
   useEffect(() => {
     const bridge = window.mrga
     if (!bridge) {
@@ -270,7 +777,9 @@ export function App() {
     const offCmd = bridge.onShellCommand((cmd) => {
       if (cmd === 'quick-switcher') setModal('switcher')
       else if (cmd === 'shortcuts') setModal('shortcuts')
-      else if (cmd === 'toggle-sidebar') {
+      else if (cmd === 'find-in-thread') {
+        if (activePermalinkRef.current) setFindRequestNonce((n) => n + 1)
+      } else if (cmd === 'toggle-sidebar') {
         bridge.updateSettings({ sidebarCollapsed: !stateRef.current.settings.sidebarCollapsed })
       } else if (cmd === 'toggle-focus') {
         bridge.toggleFocusMode()
@@ -317,11 +826,11 @@ export function App() {
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  // Trigger structured feed fetch whenever target source, sort, or auth readiness changes
+  // Trigger structured feed fetch
   useEffect(() => {
     if (!window.mrga) return
     if (state.authRequired || state.accountLoading || !state.account.loggedIn) return
-    if (state.modernOverlayUrl) return
+    if (state.modernOverlayUrl || state.activeUser) return
     void loadFeed({ inboxFilter })
   }, [
     state.authRequired,
@@ -329,158 +838,34 @@ export function App() {
     state.account.loggedIn,
     state.activeSection,
     state.activeSubreddit,
+    state.activeFlair,
     state.activeCustomFeed?.path,
     state.activeQuery,
+    state.activeUser,
     state.feedSort,
+    state.feedTimeRange,
     state.modernOverlayUrl,
     inboxFilter,
     feedNonce,
     loadFeed
   ])
 
-  const handleVotePost = useCallback(async (post: RedditPost, dir: 1 | 0 | -1) => {
-    const prevLikes = post.likes
-    const prevVal = prevLikes === true ? 1 : prevLikes === false ? -1 : 0
-    const delta = dir - prevVal
-    const nextLikes = dir === 1 ? true : dir === -1 ? false : null
-
-    setPosts((prev) =>
-      prev.map((p) =>
-        p.id === post.id ? { ...p, likes: nextLikes, score: p.score + delta } : p
-      )
-    )
-    setActiveThread((prev) =>
-      prev && prev.post.id === post.id
-        ? { ...prev, post: { ...prev.post, likes: nextLikes, score: prev.post.score + delta } }
-        : prev
-    )
-
-    const res = await window.mrga?.vote(post.fullname, dir)
-    if (res && !res.ok) {
-      setPosts((prev) =>
-        prev.map((p) => (p.id === post.id ? { ...p, likes: prevLikes, score: post.score } : p))
-      )
-      setActiveThread((prev) =>
-        prev && prev.post.id === post.id
-          ? { ...prev, post: { ...prev.post, likes: prevLikes, score: post.score } }
-          : prev
-      )
-    }
-  }, [])
-
-  const handleSavePost = useCallback(async (post: RedditPost, saved: boolean) => {
-    const prevSaved = post.saved
-    setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, saved } : p)))
-    setActiveThread((prev) =>
-      prev && prev.post.id === post.id ? { ...prev, post: { ...prev.post, saved } } : prev
-    )
-    const res = await window.mrga?.save(post.fullname, saved)
-    if (res && !res.ok) {
-      setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, saved: prevSaved } : p)))
-      setActiveThread((prev) =>
-        prev && prev.post.id === post.id
-          ? { ...prev, post: { ...prev.post, saved: prevSaved } }
-          : prev
-      )
-    }
-  }, [])
-
-  const handleVoteComment = useCallback(async (comment: RedditComment, dir: 1 | 0 | -1) => {
-    const prevLikes = comment.likes
-    const prevVal = prevLikes === true ? 1 : prevLikes === false ? -1 : 0
-    const delta = dir - prevVal
-    const nextLikes = dir === 1 ? true : dir === -1 ? false : null
-
-    setActiveThread((prev) =>
-      prev
-        ? {
-            ...prev,
-            comments: updateCommentInTree(prev.comments, comment.id, (c) => ({
-              ...c,
-              likes: nextLikes,
-              score: c.score + delta
-            }))
-          }
-        : prev
-    )
-    await window.mrga?.vote(comment.fullname, dir)
-  }, [])
-
-  const handleSubmitComment = useCallback(
-    async (parentFullname: string, text: string) => {
-      const bridge = window.mrga
-      if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
-      const res = await bridge.submitComment(parentFullname, text)
-      if (res.ok && activePermalinkRef.current) {
-        void loadThread(activePermalinkRef.current, commentSort, { commentsOnly: true })
-      }
-      return res
-    },
-    [commentSort, loadThread]
-  )
-
-  const recordHistoryBeforeNavigate = useCallback((next: FeedLocation) => {
-    const current = getCurrentFeedLocation(stateRef.current)
-    setFeedHistory((prev) => pushFeedHistory(prev, current, next))
-  }, [])
-
-  const applyFeedLocation = useCallback((loc: FeedLocation) => {
-    if (loc.kind === 'section') {
-      if (loc.section !== 'inbox') setActiveInboxItem(null)
-      setState((prev) => ({
-        ...prev,
-        activeSection: loc.section,
-        activeSubreddit: null,
-        activeCustomFeed: null,
-        activeQuery: null,
-        modernOverlayUrl: null
-      }))
-      window.mrga?.navigateSection(loc.section)
-    } else if (loc.kind === 'subreddit') {
-      setActiveInboxItem(null)
-      setState((prev) => ({
-        ...prev,
-        activeSection: null,
-        activeSubreddit: loc.subreddit.toLowerCase(),
-        activeCustomFeed: null,
-        activeQuery: null,
-        modernOverlayUrl: null
-      }))
-      window.mrga?.navigateSubreddit(loc.subreddit)
-    } else if (loc.kind === 'custom-feed') {
-      setActiveInboxItem(null)
-      setState((prev) => ({
-        ...prev,
-        activeSection: null,
-        activeSubreddit: null,
-        activeCustomFeed: loc.feed,
-        activeQuery: null,
-        modernOverlayUrl: null
-      }))
-      window.mrga?.navigateCustomFeed(loc.feed)
-    } else {
-      setActiveInboxItem(null)
-      setState((prev) => ({
-        ...prev,
-        activeSection: null,
-        activeSubreddit: null,
-        activeCustomFeed: null,
-        activeQuery: loc.query,
-        modernOverlayUrl: null
-      }))
-      window.mrga?.navigateQuery(loc.query)
-    }
-  }, [])
-
-  const handleGoBack = useCallback(() => {
-    const { target, rest } = resolveBackTarget(
-      feedHistoryRef.current,
-      getCurrentFeedLocation(stateRef.current)
-    )
-    if (!target) return
-    setFeedHistory(rest)
-    applyFeedLocation(target)
-  }, [applyFeedLocation])
+  // Trigger user profile fetch
+  useEffect(() => {
+    if (!window.mrga) return
+    if (state.authRequired || state.accountLoading || !state.account.loggedIn) return
+    if (state.modernOverlayUrl || !state.activeUser) return
+    void loadUserProfile(state.activeUser, state.activeUserTab)
+  }, [
+    state.authRequired,
+    state.accountLoading,
+    state.account.loggedIn,
+    state.modernOverlayUrl,
+    state.activeUser,
+    state.activeUserTab,
+    profileNonce,
+    loadUserProfile
+  ])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -497,6 +882,13 @@ export function App() {
         setModal((m) => (m === 'switcher' ? 'none' : 'switcher'))
         return
       }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+        if (activePermalinkRef.current && !stateRef.current.modernOverlayUrl) {
+          event.preventDefault()
+          setFindRequestNonce((n) => n + 1)
+        }
+        return
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
         event.preventDefault()
         updateSettings({ sidebarCollapsed: !stateRef.current.settings.sidebarCollapsed })
@@ -507,7 +899,10 @@ export function App() {
         window.mrga?.toggleFocusMode()
         return
       }
-      if (!editable && ((event.metaKey && event.key === '[') || (event.altKey && event.key === 'ArrowLeft'))) {
+      if (
+        !editable &&
+        ((event.metaKey && event.key === '[') || (event.altKey && event.key === 'ArrowLeft'))
+      ) {
         if (
           resolveBackTarget(feedHistoryRef.current, getCurrentFeedLocation(stateRef.current)).target
         ) {
@@ -535,11 +930,26 @@ export function App() {
         return
       }
 
-      if (modalRef.current !== 'none' || stateRef.current.authRequired || stateRef.current.modernOverlayUrl) {
+      if (
+        modalRef.current !== 'none' ||
+        stateRef.current.authRequired ||
+        stateRef.current.modernOverlayUrl
+      ) {
         return
       }
 
-      const list = postsRef.current
+      if (event.key === 'n' && activePermalinkRef.current) {
+        event.preventDefault()
+        jumpThreadRootBranch(1)
+        return
+      }
+      if (event.key === 'p' && activePermalinkRef.current) {
+        event.preventDefault()
+        jumpThreadRootBranch(-1)
+        return
+      }
+
+      const list = visiblePostsRef.current
       if (list.length === 0) return
 
       if (event.key === 'j' || event.key === 'k') {
@@ -569,6 +979,8 @@ export function App() {
         void handleVotePost(currentPost, currentPost.likes === false ? 0 : -1)
       } else if (event.key === 's') {
         void handleSavePost(currentPost, !currentPost.saved)
+      } else if (event.key === 'h') {
+        void handleHidePost(currentPost)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -587,7 +999,7 @@ export function App() {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('mouseup', onMouseUp)
     }
-  }, [closeThread, handleGoBack, handleSavePost, handleVotePost, openPost, updateSettings])
+  }, [closeThread, handleGoBack, handleHidePost, handleSavePost, handleVotePost, openPost, updateSettings])
 
   useEffect(() => {
     if (!dragging) return
@@ -617,69 +1029,15 @@ export function App() {
     }
   }, [dragging, updateSettings])
 
-  const handleSelectSection = useCallback(
-    (section: NavSection, options?: { asRoot?: boolean }) => {
-      const next: FeedLocation = {
-        kind: 'section',
-        section,
-        label: section
-      }
-      if (options?.asRoot) setFeedHistory([])
-      else recordHistoryBeforeNavigate(next)
-      applyFeedLocation(next)
-    },
-    [applyFeedLocation, recordHistoryBeforeNavigate]
-  )
-
-  const handleSelectSubreddit = useCallback(
-    (subreddit: string, options?: { asRoot?: boolean }) => {
-      setModal('none')
-      const clean = subreddit.trim().replace(/^\/?r\//i, '').toLowerCase()
-      const next: FeedLocation = {
-        kind: 'subreddit',
-        subreddit: clean,
-        label: `r/${clean}`
-      }
-      if (options?.asRoot) setFeedHistory([])
-      else recordHistoryBeforeNavigate(next)
-      applyFeedLocation(next)
-    },
-    [applyFeedLocation, recordHistoryBeforeNavigate]
-  )
-
-  const handleSelectCustomFeed = useCallback(
-    (feed: RedditCustomFeed, options?: { asRoot?: boolean }) => {
-      setModal('none')
-      const next: FeedLocation = {
-        kind: 'custom-feed',
-        feed,
-        label: feed.displayName || feed.name
-      }
-      if (options?.asRoot) setFeedHistory([])
-      else recordHistoryBeforeNavigate(next)
-      applyFeedLocation(next)
-    },
-    [applyFeedLocation, recordHistoryBeforeNavigate]
-  )
-
-  const handleSearch = useCallback(
-    (query: string) => {
-      setModal('none')
-      const next: FeedLocation = {
-        kind: 'search',
-        query,
-        label: `Search: ${query}`
-      }
-      recordHistoryBeforeNavigate(next)
-      applyFeedLocation(next)
-    },
-    [applyFeedLocation, recordHistoryBeforeNavigate]
-  )
-
-  const isInbox = state.activeSection === 'inbox' && !state.activeSubreddit && !state.activeQuery
+  const isInbox =
+    state.activeSection === 'inbox' &&
+    !state.activeSubreddit &&
+    !state.activeQuery &&
+    !state.activeUser
   const showSortBar =
     !isInbox &&
     !state.activeQuery &&
+    !state.activeUser &&
     state.activeSection !== 'saved' &&
     state.activeSection !== 'upvoted' &&
     state.activeSection !== 'history'
@@ -718,12 +1076,10 @@ export function App() {
       const bridge = window.mrga
       if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
       const res = await bridge.createCustomFeed(displayName, subreddits)
-      if (res.ok && res.feed) {
-        handleSelectCustomFeed(res.feed)
-      }
+      if (res.ok && res.feed) handleSelectCustomFeed(res.feed)
       return res
     },
-    []
+    [handleSelectCustomFeed]
   )
 
   const handleUpdateCustomFeed = useCallback(
@@ -731,9 +1087,7 @@ export function App() {
       const bridge = window.mrga
       if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
       const res = await bridge.updateCustomFeed(path, displayName, subreddits)
-      if (res.ok && stateRef.current.activeCustomFeed?.path === path) {
-        setFeedNonce((n) => n + 1)
-      }
+      if (res.ok && stateRef.current.activeCustomFeed?.path === path) setFeedNonce((n) => n + 1)
       return res
     },
     []
@@ -743,9 +1097,7 @@ export function App() {
     const bridge = window.mrga
     if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
     const res = await bridge.addSubredditToCustomFeed(path, subreddit)
-    if (res.ok && stateRef.current.activeCustomFeed?.path === path) {
-      setFeedNonce((n) => n + 1)
-    }
+    if (res.ok && stateRef.current.activeCustomFeed?.path === path) setFeedNonce((n) => n + 1)
     return res
   }, [])
 
@@ -753,9 +1105,7 @@ export function App() {
     const bridge = window.mrga
     if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
     const res = await bridge.removeSubredditFromCustomFeed(path, subreddit)
-    if (res.ok && stateRef.current.activeCustomFeed?.path === path) {
-      setFeedNonce((n) => n + 1)
-    }
+    if (res.ok && stateRef.current.activeCustomFeed?.path === path) setFeedNonce((n) => n + 1)
     return res
   }, [])
 
@@ -771,6 +1121,52 @@ export function App() {
     return bridge.searchSubreddits(query)
   }, [])
 
+  const handleFetchSubredditAbout = useCallback(async (subreddit: string) => {
+    const bridge = window.mrga
+    if (!bridge) throw new Error('Bridge unavailable.')
+    return bridge.fetchSubredditAbout(subreddit)
+  }, [])
+
+  const handleSubmitPost = useCallback(
+    async (params: SubmitPostParams) => {
+      const bridge = window.mrga
+      if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+      const res = await bridge.submitPost(params)
+      if (res.ok && res.permalink) {
+        openThreadByPermalink(res.permalink, params.title)
+        setFeedNonce((n) => n + 1)
+      }
+      return res
+    },
+    [openThreadByPermalink]
+  )
+
+  const handleCopyImage = useCallback(async (url: string) => {
+    const bridge = window.mrga
+    if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+    return bridge.copyImage(url)
+  }, [])
+
+  const handleSaveMedia = useCallback(async (params: SaveMediaParams) => {
+    const bridge = window.mrga
+    if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+    return bridge.saveMedia(params)
+  }, [])
+
+  const handleSignOut = useCallback(() => {
+    setModal('none')
+    setPosts([])
+    setInboxItems([])
+    setUserProfile(null)
+    setActivePermalink(null)
+    setActiveThread(null)
+    setActiveInboxItem(null)
+    setActivePostId(null)
+    setThreadStatus('empty')
+    setFeedHistory([])
+    void window.mrga?.signOut()
+  }, [])
+
   const handleMarkInboxItemRead = useCallback(
     async (item: RedditInboxItem) => {
       if (!item.isNew) return
@@ -782,10 +1178,7 @@ export function App() {
       setActiveInboxItem((prev) => (prev && prev.id === item.id ? { ...prev, isNew: false } : prev))
       setState((prev) => ({
         ...prev,
-        account: {
-          ...prev.account,
-          unreadCount: Math.max(0, prev.account.unreadCount - 1)
-        }
+        account: { ...prev.account, unreadCount: Math.max(0, prev.account.unreadCount - 1) }
       }))
       await window.mrga?.markInboxRead([item.fullname])
     },
@@ -805,10 +1198,7 @@ export function App() {
       inboxFilter === 'unread' ? [] : prev.map((m) => (m.isNew ? { ...m, isNew: false } : m))
     )
     setActiveInboxItem((prev) => (prev ? { ...prev, isNew: false } : prev))
-    setState((prev) => ({
-      ...prev,
-      account: { ...prev.account, unreadCount: 0 }
-    }))
+    setState((prev) => ({ ...prev, account: { ...prev.account, unreadCount: 0 } }))
     await window.mrga?.markAllInboxRead(unreadFullnames)
   }, [inboxFilter, inboxItems])
 
@@ -842,6 +1232,20 @@ export function App() {
     window.mrga?.setSort(sort)
   }, [])
 
+  const handleChangeTimeRange = useCallback((range: FeedTimeRange) => {
+    setState((prev) => ({ ...prev, feedTimeRange: range }))
+    window.mrga?.setTimeRange(range)
+  }, [])
+
+  const handleSelectFlair = useCallback(
+    (flair: string | null) => {
+      if (!stateRef.current.activeSubreddit && flair) return
+      setState((prev) => ({ ...prev, activeFlair: flair }))
+      window.mrga?.setFlairFilter(flair)
+    },
+    []
+  )
+
   const handleLoadMore = useCallback(() => {
     void loadFeed({ after: afterRef.current })
   }, [loadFeed])
@@ -849,6 +1253,18 @@ export function App() {
   const handleRetryFeed = useCallback(() => {
     setFeedNonce((n) => n + 1)
   }, [])
+
+  const handleChangeUserTab = useCallback((tab: UserProfileTab) => {
+    setState((prev) => ({ ...prev, activeUserTab: tab }))
+    window.mrga?.setUserTab(tab)
+  }, [])
+
+  const handleLoadMoreProfile = useCallback(() => {
+    if (!stateRef.current.activeUser || !userProfile?.after) return
+    void loadUserProfile(stateRef.current.activeUser, stateRef.current.activeUserTab, {
+      after: userProfile.after
+    })
+  }, [loadUserProfile, userProfile?.after])
 
   const handleOpenInboxContext = useCallback(
     (item: RedditInboxItem) => {
@@ -912,21 +1328,21 @@ export function App() {
 
   const handleVoteActivePost = useCallback(
     (dir: 1 | 0 | -1) => {
-      if (activeThreadRef.current) {
-        void handleVotePost(activeThreadRef.current.post, dir)
-      }
+      if (activeThreadRef.current) void handleVotePost(activeThreadRef.current.post, dir)
     },
     [handleVotePost]
   )
 
   const handleSaveActivePost = useCallback(
     (saved: boolean) => {
-      if (activeThreadRef.current) {
-        void handleSavePost(activeThreadRef.current.post, saved)
-      }
+      if (activeThreadRef.current) void handleSavePost(activeThreadRef.current.post, saved)
     },
     [handleSavePost]
   )
+
+  const handleHideActivePost = useCallback(() => {
+    if (activeThreadRef.current) void handleHidePost(activeThreadRef.current.post)
+  }, [handleHidePost])
 
   const feedPercent = useMemo(() => {
     const clamped = Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, state.settings.splitRatio))
@@ -950,14 +1366,23 @@ export function App() {
       <TopBar
         sidebarCollapsed={state.settings.sidebarCollapsed}
         modernOpen={Boolean(state.modernOverlayUrl)}
+        updateInfo={updateDismissed ? null : state.updateInfo}
+        onDismissUpdate={() => setUpdateDismissed(true)}
+        onOpenUpdate={handleOpenExternal}
+        onOpenNewPost={state.account.loggedIn ? () => setModal('submit-post') : undefined}
         onToggleSidebar={() => updateSettings({ sidebarCollapsed: !state.settings.sidebarCollapsed })}
         onOpenQuickSwitcher={() => setModal('switcher')}
         onToggleModern={() => {
           if (state.modernOverlayUrl) window.mrga?.closeModern()
-          else window.mrga?.openModern(activePermalink ? `https://old.reddit.com${activePermalink}` : state.feedUrl)
+          else {
+            window.mrga?.openModern(
+              activePermalink ? `https://old.reddit.com${activePermalink}` : state.feedUrl
+            )
+          }
         }}
         onRefreshFeed={() => {
           if (state.authRequired || state.modernOverlayUrl) window.mrga?.refreshFeed()
+          else if (state.activeUser) setProfileNonce((n) => n + 1)
           else setFeedNonce((n) => n + 1)
         }}
         onOpenShortcuts={() => setModal('shortcuts')}
@@ -1005,41 +1430,81 @@ export function App() {
                   className="mrga-split-feed"
                   style={showSplitter ? { flex: `0 0 ${feedPercent}` } : { flex: '1 1 auto' }}
                 >
-                  <FeedPane
-                    sourceTitle={feedTitle}
-                    items={posts}
-                    inboxItems={inboxItems}
-                    isInbox={isInbox}
-                    sort={state.feedSort}
-                    showSortBar={showSortBar}
-                    density={state.settings.density}
-                    loading={state.accountLoading || feedLoading}
-                    loadingMore={loadingMore}
-                    error={feedError}
-                    activePostId={activePostId}
-                    activeInboxId={activeInboxItem?.id ?? null}
-                    selectedPostId={selectedPostId}
-                    hasMore={Boolean(after)}
-                    onChangeSort={handleChangeSort}
-                    onSelectPost={openPost}
-                    onSelectSubreddit={handleSelectSubreddit}
-                    onVote={handleVotePost}
-                    onLoadMore={handleLoadMore}
-                    onRetry={handleRetryFeed}
-                    onOpenInboxContext={handleOpenInboxContext}
-                    onOpenNotifications={handleOpenNotifications}
-                    onOpenExternal={handleOpenExternal}
-                    inboxFilter={inboxFilter}
-                    inboxUnreadCount={state.account.unreadCount}
-                    onChangeInboxFilter={setInboxFilter}
-                    onMarkInboxItemRead={handleMarkInboxItemReadVoid}
-                    onMarkAllInboxRead={handleMarkAllInboxReadVoid}
-                    onManageCustomFeed={handleManageActiveCustomFeed}
-                    subscriptionState={activeSubscriptionState}
-                    onToggleSubscription={handleToggleSubscriptionVoid}
-                    backLabel={backTarget?.label ?? null}
-                    onGoBack={backTarget ? handleGoBack : undefined}
-                  />
+                  {state.activeUser ? (
+                    <UserProfilePane
+                      username={state.activeUser}
+                      tab={state.activeUserTab}
+                      profile={userProfile}
+                      density={state.settings.density}
+                      loading={profileLoading}
+                      loadingMore={profileLoadingMore}
+                      error={profileError}
+                      activePostId={activePostId}
+                      backLabel={backTarget?.label ?? null}
+                      onGoBack={backTarget ? handleGoBack : undefined}
+                      onChangeTab={handleChangeUserTab}
+                      onSelectPost={openPost}
+                      onSelectSubreddit={handleSelectSubreddit}
+                      onOpenThreadByPermalink={openThreadByPermalink}
+                      onOpenLink={handleOpenLink}
+                      onLoadMore={handleLoadMoreProfile}
+                      onRetry={() => setProfileNonce((n) => n + 1)}
+                    />
+                  ) : (
+                    <FeedPane
+                      sourceTitle={feedTitle}
+                      items={visiblePosts}
+                      inboxItems={inboxItems}
+                      isInbox={isInbox}
+                      isSearch={Boolean(state.activeQuery)}
+                      sort={state.feedSort}
+                      timeRange={state.feedTimeRange}
+                      activeFlair={state.activeFlair}
+                      showSortBar={showSortBar}
+                      density={state.settings.density}
+                      blurNsfw={state.settings.blurNsfw}
+                      blurSpoilers={state.settings.blurSpoilers}
+                      readPostIds={readPostIdsSet}
+                      loading={state.accountLoading || feedLoading}
+                      loadingMore={loadingMore}
+                      error={feedError}
+                      activePostId={activePostId}
+                      activeInboxId={activeInboxItem?.id ?? null}
+                      selectedPostId={selectedPostId}
+                      hasMore={Boolean(after)}
+                      onChangeSort={handleChangeSort}
+                      onChangeTimeRange={handleChangeTimeRange}
+                      onSelectFlair={state.activeSubreddit ? handleSelectFlair : undefined}
+                      onSelectPost={openPost}
+                      onSelectSubreddit={handleSelectSubreddit}
+                      onSelectUser={handleSelectUser}
+                      onVote={handleVotePost}
+                      onHidePost={handleHidePost}
+                      onLoadMore={handleLoadMore}
+                      onRetry={handleRetryFeed}
+                      onOpenInboxContext={handleOpenInboxContext}
+                      onOpenNotifications={handleOpenNotifications}
+                      onOpenExternal={handleOpenLink}
+                      inboxFilter={inboxFilter}
+                      inboxUnreadCount={state.account.unreadCount}
+                      onChangeInboxFilter={setInboxFilter}
+                      onMarkInboxItemRead={handleMarkInboxItemReadVoid}
+                      onMarkAllInboxRead={handleMarkAllInboxReadVoid}
+                      onManageCustomFeed={handleManageActiveCustomFeed}
+                      onOpenSubredditInfo={
+                        state.activeSubreddit ? () => setModal('subreddit-info') : undefined
+                      }
+                      onOpenNewPost={
+                        state.activeSubreddit && state.account.loggedIn
+                          ? () => setModal('submit-post')
+                          : undefined
+                      }
+                      subscriptionState={activeSubscriptionState}
+                      onToggleSubscription={handleToggleSubscriptionVoid}
+                      backLabel={backTarget?.label ?? null}
+                      onGoBack={backTarget ? handleGoBack : undefined}
+                    />
+                  )}
                 </div>
               )}
 
@@ -1089,19 +1554,32 @@ export function App() {
                       commentsError={commentsError}
                       onRetryComments={handleRetryComments}
                       density={state.settings.density}
+                      currentUsername={state.account.username}
+                      blurNsfw={state.settings.blurNsfw}
+                      blurSpoilers={state.settings.blurSpoilers}
+                      videoAutoplay={state.settings.videoAutoplay}
+                      findRequestNonce={findRequestNonce}
                       isNarrow={isNarrow}
                       focusMode={state.focusMode}
                       mediaPaused={mediaPaused}
                       onToggleFocusMode={handleToggleFocusMode}
-                      onOpenExternal={handleOpenExternal}
+                      onOpenExternal={handleOpenLink}
                       onOpenModern={handleOpenModern}
+                      onSelectSubreddit={handleSelectSubreddit}
+                      onSelectUser={handleSelectUser}
                       onCloseThread={closeThread}
                       onRetry={handleRetryThread}
                       onChangeCommentSort={handleChangeCommentSort}
                       onVotePost={handleVoteActivePost}
                       onSavePost={handleSaveActivePost}
+                      onHidePost={handleHideActivePost}
                       onVoteComment={handleVoteComment}
                       onSubmitComment={handleSubmitComment}
+                      onEditComment={handleEditComment}
+                      onDeleteComment={handleDeleteComment}
+                      onLoadMoreComments={handleLoadMoreComments}
+                      onCopyImage={handleCopyImage}
+                      onSaveMedia={handleSaveMedia}
                       onMarkInboxItemRead={handleMarkInboxItemReadVoid}
                       onResolveRedgifs={handleResolveRedgifs}
                     />
@@ -1121,6 +1599,8 @@ export function App() {
         recentSubreddits={state.settings.recentSubreddits}
         onSelectSubreddit={handleSelectSubreddit}
         onSelectCustomFeed={handleSelectCustomFeed}
+        onSelectUser={handleSelectUser}
+        onOpenThread={openThreadByPermalink}
         onSearchSubreddits={handleSearchSubreddits}
         onSearch={handleSearch}
         onClose={() => setModal('none')}
@@ -1129,7 +1609,9 @@ export function App() {
       <SettingsDrawer
         open={modal === 'settings'}
         settings={state.settings}
+        username={state.account.username}
         onUpdateSettings={updateSettings}
+        onSignOut={state.account.loggedIn ? handleSignOut : undefined}
         onClose={() => setModal('none')}
       />
 
@@ -1152,6 +1634,24 @@ export function App() {
         onSearch={handleSearchSubreddits}
         onSubscribe={handleToggleSubscription}
         onOpenSubreddit={handleSelectSubreddit}
+        onClose={() => setModal('none')}
+      />
+
+      <SubredditInfoModal
+        open={modal === 'subreddit-info'}
+        subreddit={state.activeSubreddit}
+        onFetchAbout={handleFetchSubredditAbout}
+        onSelectFlair={(flair) => handleSelectFlair(flair)}
+        onOpenLink={handleOpenLink}
+        onClose={() => setModal('none')}
+      />
+
+      <SubmitPostModal
+        open={modal === 'submit-post'}
+        defaultSubreddit={state.activeSubreddit}
+        onFetchAbout={handleFetchSubredditAbout}
+        onSubmit={handleSubmitPost}
+        onOpenLink={handleOpenLink}
         onClose={() => setModal('none')}
       />
     </div>

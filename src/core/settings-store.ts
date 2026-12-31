@@ -1,4 +1,5 @@
 import { MAX_SPLIT_RATIO, MIN_SPLIT_RATIO } from './layout-bounds'
+import type { VideoAutoplayMode } from './reddit-types'
 
 export type ThemeMode = 'dark' | 'light'
 export type DensityMode = 'compact' | 'cozy'
@@ -12,10 +13,20 @@ export interface MrgaSettings {
   adBlockEnabled: boolean
   favorites: string[]
   recentSubreddits: string[]
+  blurNsfw: boolean
+  blurSpoilers: boolean
+  videoAutoplay: VideoAutoplayMode
+  mutedSubreddits: string[]
+  mutedDomains: string[]
+  mutedKeywords: string[]
+  mutedFlairs: string[]
+  readPostIds: string[]
+  hiddenPostIds: string[]
 }
 
 export const MIN_FONT_SCALE = 0.85
 export const MAX_FONT_SCALE = 1.5
+export const MAX_TRACKED_POST_IDS = 500
 
 export const DEFAULT_SETTINGS: MrgaSettings = {
   theme: 'dark',
@@ -25,7 +36,16 @@ export const DEFAULT_SETTINGS: MrgaSettings = {
   sidebarCollapsed: false,
   adBlockEnabled: true,
   favorites: [],
-  recentSubreddits: []
+  recentSubreddits: [],
+  blurNsfw: true,
+  blurSpoilers: true,
+  videoAutoplay: 'autoplay-muted',
+  mutedSubreddits: [],
+  mutedDomains: [],
+  mutedKeywords: [],
+  mutedFlairs: [],
+  readPostIds: [],
+  hiddenPostIds: []
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -38,6 +58,22 @@ export function normalizeSubredditName(raw: string): string {
     .replace(/^\/?r\//i, '')
     .replace(/^\/+|\/+$/g, '')
     .toLowerCase()
+}
+
+export function normalizeDomainFilter(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/^www\./i, '')
+    .split('/')[0]
+    .split('?')[0]
+    .split('#')[0]
+    .replace(/\.+$/, '')
+    .toLowerCase()
+}
+
+export function normalizeTextFilter(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
 function sanitizeSubredditList(raw: unknown): string[] {
@@ -54,9 +90,44 @@ function sanitizeSubredditList(raw: unknown): string[] {
   return result
 }
 
+function sanitizeStringList(
+  raw: unknown,
+  normalizer: (s: string) => string,
+  limit?: number
+): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const normalized = normalizer(item)
+    if (!normalized || seen.has(normalized)) continue
+    seen.add(normalized)
+    result.push(normalized)
+  }
+  if (limit && result.length > limit) {
+    return result.slice(result.length - limit)
+  }
+  return result
+}
+
+function sanitizePostIdList(raw: unknown, limit = MAX_TRACKED_POST_IDS): string[] {
+  return sanitizeStringList(raw, (s) => s.trim(), limit)
+}
+
 export function sanitizeSettings(raw: unknown): MrgaSettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ...DEFAULT_SETTINGS, favorites: [], recentSubreddits: [] }
+    return {
+      ...DEFAULT_SETTINGS,
+      favorites: [],
+      recentSubreddits: [],
+      mutedSubreddits: [],
+      mutedDomains: [],
+      mutedKeywords: [],
+      mutedFlairs: [],
+      readPostIds: [],
+      hiddenPostIds: []
+    }
   }
 
   const input = raw as Record<string, unknown>
@@ -77,6 +148,14 @@ export function sanitizeSettings(raw: unknown): MrgaSettings {
       : DEFAULT_SETTINGS.sidebarCollapsed
   const adBlockEnabled =
     typeof input.adBlockEnabled === 'boolean' ? input.adBlockEnabled : DEFAULT_SETTINGS.adBlockEnabled
+  const blurNsfw =
+    typeof input.blurNsfw === 'boolean' ? input.blurNsfw : DEFAULT_SETTINGS.blurNsfw
+  const blurSpoilers =
+    typeof input.blurSpoilers === 'boolean' ? input.blurSpoilers : DEFAULT_SETTINGS.blurSpoilers
+  const videoAutoplay: VideoAutoplayMode =
+    input.videoAutoplay === 'click-to-play' || input.videoAutoplay === 'autoplay-muted'
+      ? input.videoAutoplay
+      : DEFAULT_SETTINGS.videoAutoplay
 
   return {
     theme,
@@ -86,7 +165,16 @@ export function sanitizeSettings(raw: unknown): MrgaSettings {
     sidebarCollapsed,
     adBlockEnabled,
     favorites: sanitizeSubredditList(input.favorites),
-    recentSubreddits: sanitizeSubredditList(input.recentSubreddits)
+    recentSubreddits: sanitizeSubredditList(input.recentSubreddits),
+    blurNsfw,
+    blurSpoilers,
+    videoAutoplay,
+    mutedSubreddits: sanitizeSubredditList(input.mutedSubreddits),
+    mutedDomains: sanitizeStringList(input.mutedDomains, normalizeDomainFilter),
+    mutedKeywords: sanitizeStringList(input.mutedKeywords, normalizeTextFilter),
+    mutedFlairs: sanitizeStringList(input.mutedFlairs, normalizeTextFilter),
+    readPostIds: sanitizePostIdList(input.readPostIds),
+    hiddenPostIds: sanitizePostIdList(input.hiddenPostIds)
   }
 }
 
@@ -116,4 +204,28 @@ export function recordRecentSubreddit(
   ].slice(0, Math.max(1, limit))
 
   return { ...settings, recentSubreddits }
+}
+
+function appendBoundedUnique(list: string[], id: string, limit = MAX_TRACKED_POST_IDS): string[] {
+  const clean = id.trim()
+  if (!clean) return list
+  const next = [...list.filter((item) => item !== clean), clean]
+  if (next.length <= limit) return next
+  return next.slice(next.length - limit)
+}
+
+export function recordReadPostId(
+  list: string[],
+  postId: string,
+  limit = MAX_TRACKED_POST_IDS
+): string[] {
+  return appendBoundedUnique(list, postId, limit)
+}
+
+export function recordHiddenPostId(
+  list: string[],
+  postId: string,
+  limit = MAX_TRACKED_POST_IDS
+): string[] {
+  return appendBoundedUnique(list, postId, limit)
 }

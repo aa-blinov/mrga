@@ -4,6 +4,32 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-31
+
+### Added
+
+- Read-post dimming (`readPostIds`, capped at 500) and post hiding (local hide list plus Reddit `/api/hide`, `H` shortcut, and hover-only hide button on feed rows).
+- Time range filter (`Hour`, `Day`, `Week`, `Month`, `Year`, `All`) for `Top` feeds and search.
+- One-click media `Save` (native dialog with optional `ffmpeg` video and audio muxing for `v.redd.it`) and `Copy image` to clipboard.
+- Internal Reddit link resolution opening threads, subreddits, and user profiles directly inside MRGA, plus pasting Reddit URLs or `u/username` into Quick Switcher (`Cmd/Ctrl+K`).
+- Load deeper comment branches (`Load more replies`) at both comment and root levels via `POST /api/morechildren`.
+- In-thread comment search (`Cmd/Ctrl+F`) with live match counter, next/previous navigation, auto-expanding collapsed ancestor branches, and `Next branch` jump (`N` / `P`).
+- Local feed mute filters (`mutedSubreddits`, `mutedDomains`, `mutedKeywords`, `mutedFlairs`) with chip editors in Settings.
+- `NSFW` and `Spoiler` blur toggles with one-click reveal and video autoplay mode (`Auto` / `Click`).
+- Clickable flair filtering on posts and `SubredditInfoModal` showing member counts, active users, description, rules, and clickable flairs.
+- `UserProfilePane` (`u/username`, karma, account age, `Overview`, `Posts`, and `Comments` tabs) integrated with Back navigation.
+- Edit and delete own comments (`/api/editusertext`, `/api/del` with inline confirmation), Markdown `Write | Preview`, `Quote`, and `Copy` comment text.
+- `SubmitPostModal` (`Text` / `Link`, Markdown `Write | Preview`, instant subreddit flair loading on open, `NSFW` and `Spoiler` flags).
+- Silent GitHub Releases update check (24h cache) with a dismissible update pill in `TopBar`.
+- Upgraded zoomable `Lightbox` (1x to 4x zoom, drag pan, gallery arrow navigation, `Copy` and `Save` controls).
+- Sign out and switch account flow inside `SettingsDrawer` with inline confirmation.
+
+### Fixed
+
+- Fixed `Load more replies` against live `old.reddit.com` by switching from `GET /api/morechildren.json` (403 HTML) to `POST /api/morechildren` with modhash, adding an HTML-wrapped `t1` parser fallback, and preserving the retry button when a request fails or returns empty.
+- Removed the initial 250ms debounce delay when `SubmitPostModal` opens inside a subreddit so flairs load immediately.
+- Moved the feed row `Hide` button out of post metadata into a clean top-right hover/focus-visible corner control so metadata never wraps awkwardly.
+
 ## [1.0.3] - 2026-12-31
 
 ### Changed

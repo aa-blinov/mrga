@@ -7,6 +7,7 @@ import {
   isLoggedOutRedirectUrl,
   isOAuthPopupUrl,
   isSignInCompleteUrl,
+  parseInternalRedditTarget,
   sanitizeUserAgent,
   toModernRedditUrl,
   toOldRedditUrl
@@ -256,6 +257,39 @@ describe('url-router', () => {
       expect(isLoggedOutRedirectUrl('https://old.reddit.com/sso/callback')).toBe(false)
       expect(isLoggedOutRedirectUrl('https://old.reddit.com/r/programming/')).toBe(false)
       expect(isLoggedOutRedirectUrl('https://www.reddit.com/')).toBe(false)
+    })
+  })
+
+  describe('parseInternalRedditTarget', () => {
+    it('parses full reddit thread URLs, redd.it shortlinks, subreddits, and users', () => {
+      expect(
+        parseInternalRedditTarget('https://www.reddit.com/r/rust/comments/abc123/my_post/?utm_source=x')
+      ).toEqual({ kind: 'thread', permalink: '/r/rust/comments/abc123/my_post/' })
+      expect(parseInternalRedditTarget('https://redd.it/xyz99')).toEqual({
+        kind: 'thread',
+        permalink: '/comments/xyz99/'
+      })
+      expect(parseInternalRedditTarget('/r/electronjs/')).toEqual({
+        kind: 'subreddit',
+        subreddit: 'electronjs'
+      })
+      expect(parseInternalRedditTarget('https://old.reddit.com/r/Linux/top/?t=week')).toEqual({
+        kind: 'subreddit',
+        subreddit: 'linux'
+      })
+      expect(parseInternalRedditTarget('u/spez')).toEqual({ kind: 'user', username: 'spez' })
+      expect(parseInternalRedditTarget('https://www.reddit.com/user/alice/comments/')).toEqual({
+        kind: 'user',
+        username: 'alice'
+      })
+    })
+
+    it('returns null for external, wiki, media, and settings URLs', () => {
+      expect(parseInternalRedditTarget('https://github.com/aa-blinov/mrga')).toBeNull()
+      expect(parseInternalRedditTarget('https://old.reddit.com/r/rust/wiki/index')).toBeNull()
+      expect(parseInternalRedditTarget('https://www.reddit.com/settings/privacy')).toBeNull()
+      expect(parseInternalRedditTarget('https://www.reddit.com/media?url=https://i.redd.it/a.png')).toBeNull()
+      expect(parseInternalRedditTarget('just a search phrase')).toBeNull()
     })
   })
 })

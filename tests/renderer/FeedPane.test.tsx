@@ -24,6 +24,7 @@ const SAMPLE_POST: RedditPost = {
   saved: false,
   stickied: false,
   over18: false,
+  spoiler: false,
   media: { kind: 'image', url: 'https://i.redd.it/duet.jpg' }
 }
 

@@ -51,14 +51,16 @@
       sSplitD: "Resize the sidebar, feed, and post pane to fit your screen; your layout is remembered automatically.",
       sHistT: "Back navigation",
       sHistD: "Open any subreddit from a post or search and jump right back with the Back button, keyboard shortcut, or mouse Back button.",
-      sSearchT: "Quick search and custom feeds",
-      sSearchD: "Press Cmd/Ctrl+K or / to find subreddits and posts instantly. Create, edit, and organize your own custom feeds in the sidebar.",
-      sCopyT: "One-click link sharing",
-      sCopyD: "Copy a clean link to any post directly from the thread header.",
+      sSearchT: "Quick search, links, and custom feeds",
+      sSearchD: "Press Cmd/Ctrl+K or / to find subreddits, users, and posts, or paste any Reddit link to open it inside MRGA.",
+      sFiltersT: "Mute filters, read state, and profiles",
+      sFiltersD: "Dim posts you opened, hide posts with H, mute subreddits, domains, keywords, or flairs, and browse user profiles right in the app.",
+      sCopyT: "Comment tools and post composer",
+      sCopyD: "Search inside threads with Cmd/Ctrl+F, jump between branches, load more replies, preview Markdown, edit your comments, and publish new posts with flairs.",
       sVideoT: "Video with sound",
-      sVideoD: "Built-in player plays Reddit videos with audio, supports crossposts, and lets you scrub or toggle fullscreen smoothly.",
-      sRedgifsT: "RedGIFs and GIFs",
-      sRedgifsD: "Plays RedGIFs clips with audio and smooth looping GIFs both in posts and in comments.",
+      sVideoD: "Built-in player plays Reddit videos with audio, supports crossposts, and lets you scrub, choose autoplay, or toggle fullscreen smoothly.",
+      sRedgifsT: "Zoom, copy, save, and RedGIFs",
+      sRedgifsD: "Zoom and pan photos up to 4x, copy or save images and videos in one click, and play RedGIFs clips and GIFs smoothly.",
       sInboxT: "Inbox and replies",
       sInboxD: "Accurate unread counter, All and Unread filters, mark-as-read actions, and quick replies without leaving the app.",
       sThemeT: "Themes and text size",
@@ -175,14 +177,16 @@
       sSplitD: "Ширина бокового меню, ленты и поста настраивается перетаскиванием и сохраняется между запусками.",
       sHistT: "Возврат назад по ленте",
       sHistD: "Переходите в любой сабреддит из поста или поиска и возвращайтесь назад кнопкой Назад, горячей клавишей или боковой кнопкой мыши.",
-      sSearchT: "Быстрый поиск и подборки",
-      sSearchD: "Нажмите Cmd/Ctrl+K или /, чтобы быстро найти сабреддит или пост. Создавайте и редактируйте собственные подборки прямо в боковом меню.",
-      sCopyT: "Копирование ссылки за клик",
-      sCopyD: "Кнопка в шапке поста сразу копирует чистую ссылку на пост в буфер обмена.",
+      sSearchT: "Быстрый поиск, ссылки и подборки",
+      sSearchD: "Нажмите Cmd/Ctrl+K или /, чтобы найти сабреддит, пользователя или пост, либо вставьте ссылку Reddit и откройте ее прямо в MRGA.",
+      sFiltersT: "Фильтры, прочитанное и профили",
+      sFiltersD: "Открытые посты приглушаются, лишние скрываются клавишей H. Можно скрыть сабреддиты, домены, слова и флейры и смотреть профили авторов.",
+      sCopyT: "Комментарии и создание постов",
+      sCopyD: "Поиск по комментариям через Cmd/Ctrl+F, переход по веткам, подгрузка ответов, предпросмотр разметки, правка своих ответов и публикация постов.",
       sVideoT: "Видео со звуком",
-      sVideoD: "Встроенный плеер воспроизводит видео Reddit со звуком, понимает кросспосты и удобно управляется на весь экран.",
-      sRedgifsT: "RedGIFs и GIF",
-      sRedgifsD: "Воспроизводит ролики RedGIFs со звуком и плавные GIF прямо в постах и комментариях.",
+      sVideoD: "Встроенный плеер воспроизводит видео Reddit со звуком, понимает кросспосты и позволяет выбрать автозапуск или запуск по клику.",
+      sRedgifsT: "Увеличение, сохранение и RedGIFs",
+      sRedgifsD: "Приближайте фото до 4x, копируйте и сохраняйте картинки и видео в один клик, смотрите ролики RedGIFs и GIF прямо в посте.",
       sInboxT: "Входящие и личные сообщения",
       sInboxD: "Точный счетчик непрочитанных, фильтры Все и Непрочитанные, отметка о прочтении и быстрый ответ прямо в приложении.",
       sThemeT: "Темы и размер шрифта",
@@ -254,7 +258,7 @@
     }
   };
 
-  var version = document.documentElement.getAttribute("data-version") || "1.0.3";
+  var version = document.documentElement.getAttribute("data-version") || "1.1.0";
   var currentLang = document.documentElement.lang === "ru" ? "ru" : "en";
 
   function t(key) {

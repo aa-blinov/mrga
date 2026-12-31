@@ -7,9 +7,16 @@ import type {
   RedditCustomFeed,
   RedditInboxItem,
   RedditMedia,
+  RedditMoreComments,
   RedditPost,
+  SubredditAbout,
+  SubredditFlair,
+  SubredditRule,
   SubredditSuggestion,
-  ThreadResult
+  ThreadResult,
+  UserProfileEntry,
+  UserProfileResult,
+  UserProfileTab
 } from './reddit-types'
 
 const SENTINEL_THUMBNAILS = new Set(['', 'self', 'default', 'nsfw', 'spoiler', 'image'])
@@ -409,6 +416,7 @@ export function parsePostData(data: Record<string, unknown>): RedditPost {
     saved: Boolean(data.saved),
     stickied: Boolean(data.stickied),
     over18: Boolean(data.over_18),
+    spoiler: Boolean(data.spoiler),
     media: resolveMedia(data)
   }
 }
@@ -550,20 +558,41 @@ function parseCommentMedia(
   return { body, media }
 }
 
-function parseCommentsListing(listing: unknown, fallbackDepth = 0): RedditComment[] {
+function parseCommentsListing(
+  listing: unknown,
+  fallbackDepth = 0
+): { comments: RedditComment[]; more?: RedditMoreComments } {
   if (!isRecord(listing) || !isRecord(listing.data) || !Array.isArray(listing.data.children)) {
-    return []
+    return { comments: [] }
   }
 
   const comments: RedditComment[] = []
+  let more: RedditMoreComments | undefined
+
   for (const child of listing.data.children) {
-    if (!isRecord(child) || child.kind !== 't1' || !isRecord(child.data)) continue
+    if (!isRecord(child) || !isRecord(child.data)) continue
     const data = child.data
+
+    if (child.kind === 'more') {
+      const ids = Array.isArray(data.children)
+        ? data.children.filter((c): c is string => typeof c === 'string' && c.length > 0)
+        : []
+      if (ids.length > 0) {
+        const parentFullname = typeof data.parent_id === 'string' ? data.parent_id : ''
+        const depth = typeof data.depth === 'number' ? data.depth : fallbackDepth
+        const count = typeof data.count === 'number' && data.count > 0 ? data.count : ids.length
+        more = { count, children: ids, parentFullname, depth }
+      }
+      continue
+    }
+
+    if (child.kind !== 't1') continue
     const id = typeof data.id === 'string' ? data.id : ''
     const depth = typeof data.depth === 'number' ? data.depth : fallbackDepth
     const likes = data.likes === true ? true : data.likes === false ? false : null
     const rawBody = typeof data.body === 'string' ? data.body : ''
     const parsedMedia = parseCommentMedia(data, rawBody)
+    const parsedReplies = parseCommentsListing(data.replies, depth + 1)
 
     comments.push({
       id,
@@ -578,10 +607,340 @@ function parseCommentsListing(listing: unknown, fallbackDepth = 0): RedditCommen
       depth,
       permalink: typeof data.permalink === 'string' ? data.permalink : '',
       ...(parsedMedia.media.length > 0 ? { media: parsedMedia.media } : {}),
-      replies: parseCommentsListing(data.replies, depth + 1)
+      replies: parsedReplies.comments,
+      ...(parsedReplies.more ? { moreChildren: parsedReplies.more } : {})
     })
   }
-  return comments
+  return { comments, ...(more ? { more } : {}) }
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/gi, "'")
+    .replace(/&#x2F;/gi, '/')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(Number.parseInt(code, 10)))
+}
+
+function parseMoreChildFromHtml(
+  data: Record<string, unknown>,
+  parentFullname: string,
+  baseDepth: number
+): { comment: RedditComment; parentId: string } | null {
+  const html = typeof data.content === 'string' ? data.content : ''
+  const rawId = typeof data.id === 'string' ? data.id.trim() : ''
+  if (!rawId || !html) return null
+
+  const fullname = rawId.startsWith('t1_') ? rawId : `t1_${rawId}`
+  const id = fullname.replace(/^t1_/i, '')
+  const parentId =
+    typeof data.parent === 'string' && data.parent.trim() ? data.parent.trim() : parentFullname
+
+  const authorMatch = html.match(/\bdata-author="([^"]*)"/i)
+  const author = authorMatch ? decodeHtmlEntities(authorMatch[1]) : '[deleted]'
+
+  const permalinkMatch = html.match(/\bdata-permalink="([^"]*)"/i)
+  const permalink = permalinkMatch ? decodeHtmlEntities(permalinkMatch[1]) : ''
+
+  let likes: true | false | null = null
+  const entryClassMatch = html.match(/<div\s+class="entry\s+([^"]*)"/i)
+  if (entryClassMatch) {
+    const classes = entryClassMatch[1].split(/\s+/)
+    if (classes.includes('likes')) likes = true
+    else if (classes.includes('dislikes')) likes = false
+  }
+
+  let score = 0
+  const unvotedMatch = html.match(/<span\s+class="score\s+unvoted"[^>]*title="(-?\d+)"/i)
+  if (unvotedMatch) {
+    score = Number.parseInt(unvotedMatch[1], 10)
+    if (likes === true) score += 1
+    else if (likes === false) score -= 1
+  } else {
+    const anyScoreMatch = html.match(/<span\s+class="score\s+[^"]*"[^>]*title="(-?\d+)"/i)
+    if (anyScoreMatch) score = Number.parseInt(anyScoreMatch[1], 10)
+  }
+
+  const timeMatch = html.match(/<time[^>]*datetime="([^"]+)"[^>]*class="live-timestamp"/i)
+  const timeFallbackMatch = timeMatch || html.match(/<time[^>]*datetime="([^"]+)"/i)
+  const createdMs = timeFallbackMatch ? Date.parse(timeFallbackMatch[1]) : NaN
+  const createdUtc = Number.isFinite(createdMs) ? Math.floor(createdMs / 1000) : 0
+
+  const taglineMatch = html.match(/<p\s+class="tagline">([\s\S]*?)<\/p>/i)
+  const tagline = taglineMatch ? taglineMatch[1] : ''
+  const isSubmitter = /\bclass="[^"]*\bauthor\b[^"]*\bsubmitter\b/i.test(tagline)
+  const distinguished = /\bclass="[^"]*\bauthor\b[^"]*\bmoderator\b/i.test(tagline)
+    ? 'moderator'
+    : /\bclass="[^"]*\bauthor\b[^"]*\badmin\b/i.test(tagline)
+      ? 'admin'
+      : null
+
+  let body = ''
+  if (typeof data.contentText === 'string') {
+    body = data.contentText.replace(/\u00a0/g, ' ').trim()
+  } else if (typeof data.contentHTML === 'string') {
+    body = decodeHtmlEntities(
+      data.contentHTML.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n\n').replace(/<[^>]+>/g, '')
+    ).trim()
+  }
+
+  const comment: RedditComment = {
+    id,
+    fullname,
+    author,
+    body,
+    score: Number.isFinite(score) ? score : 0,
+    likes,
+    createdUtc,
+    isSubmitter,
+    distinguished,
+    depth: baseDepth,
+    permalink,
+    replies: []
+  }
+  return { comment, parentId }
+}
+
+export function parseMoreChildrenResponse(
+  raw: unknown,
+  parentFullname: string,
+  baseDepth = 0
+): RedditComment[] {
+  const things =
+    isRecord(raw) &&
+    isRecord(raw.json) &&
+    isRecord(raw.json.data) &&
+    Array.isArray(raw.json.data.things)
+      ? raw.json.data.things
+      : []
+  if (things.length === 0) return []
+
+  const byFullname = new Map<string, { comment: RedditComment; parentId: string }>()
+  const order: string[] = []
+
+  for (const item of things) {
+    if (!isRecord(item) || item.kind !== 't1' || !isRecord(item.data)) continue
+    const data = item.data
+    if (typeof data.content === 'string' && typeof data.body !== 'string') {
+      const parsedHtml = parseMoreChildFromHtml(data, parentFullname, baseDepth)
+      if (!parsedHtml) continue
+      byFullname.set(parsedHtml.comment.fullname, parsedHtml)
+      order.push(parsedHtml.comment.fullname)
+      continue
+    }
+    const rawId = typeof data.id === 'string' ? data.id : ''
+    if (!rawId) continue
+    const id = rawId.replace(/^t1_/i, '')
+    const fullname = typeof data.name === 'string' ? data.name : `t1_${id}`
+    const parentId =
+      typeof data.parent_id === 'string'
+        ? data.parent_id
+        : typeof data.parent === 'string'
+          ? data.parent
+          : parentFullname
+    const rawBody = typeof data.body === 'string' ? data.body : ''
+    const parsedMedia = parseCommentMedia(data, rawBody)
+    const comment: RedditComment = {
+      id,
+      fullname,
+      author: typeof data.author === 'string' ? data.author : '[deleted]',
+      body: parsedMedia.body,
+      score: typeof data.score === 'number' ? data.score : 0,
+      likes: data.likes === true ? true : data.likes === false ? false : null,
+      createdUtc: typeof data.created_utc === 'number' ? data.created_utc : 0,
+      isSubmitter: Boolean(data.is_submitter),
+      distinguished: typeof data.distinguished === 'string' ? data.distinguished : null,
+      depth: typeof data.depth === 'number' ? data.depth : baseDepth,
+      permalink: typeof data.permalink === 'string' ? data.permalink : '',
+      ...(parsedMedia.media.length > 0 ? { media: parsedMedia.media } : {}),
+      replies: []
+    }
+    byFullname.set(fullname, { comment, parentId })
+    order.push(fullname)
+  }
+
+  const roots: RedditComment[] = []
+  for (const fn of order) {
+    const entry = byFullname.get(fn)
+    if (!entry) continue
+    const parent = byFullname.get(entry.parentId)
+    if (parent && entry.parentId !== parentFullname) {
+      entry.comment.depth = parent.comment.depth + 1
+      parent.comment.replies.push(entry.comment)
+    } else {
+      roots.push(entry.comment)
+    }
+  }
+  return roots
+}
+
+export function mergeLoadedMoreComments(
+  comments: RedditComment[],
+  parentFullname: string,
+  loaded: RedditComment[],
+  remainingIds: string[]
+): RedditComment[] {
+  return comments.map((comment) => {
+    if (comment.fullname === parentFullname) {
+      const existingIds = new Set(comment.replies.map((r) => r.id))
+      const appended = loaded.filter((c) => !existingIds.has(c.id))
+      const nextMore: RedditMoreComments | undefined =
+        remainingIds.length > 0
+          ? {
+              count: remainingIds.length,
+              children: remainingIds,
+              parentFullname,
+              depth: comment.depth + 1
+            }
+          : undefined
+      return {
+        ...comment,
+        replies: [...comment.replies, ...appended],
+        moreChildren: nextMore
+      }
+    }
+    if (comment.replies.length > 0) {
+      return {
+        ...comment,
+        replies: mergeLoadedMoreComments(comment.replies, parentFullname, loaded, remainingIds)
+      }
+    }
+    return comment
+  })
+}
+
+export function parseSubredditAbout(
+  aboutRaw: unknown,
+  rulesRaw: unknown,
+  flairsRaw: unknown,
+  fallbackName = ''
+): SubredditAbout {
+  const data = isRecord(aboutRaw) && isRecord(aboutRaw.data) ? aboutRaw.data : {}
+  const name =
+    typeof data.display_name === 'string' && data.display_name.trim()
+      ? data.display_name.trim()
+      : fallbackName
+  const title =
+    typeof data.title === 'string' && data.title.trim() ? data.title.trim() : `r/${name}`
+  const descRaw =
+    typeof data.public_description === 'string' && data.public_description.trim()
+      ? data.public_description.trim()
+      : typeof data.description === 'string'
+        ? data.description.trim()
+        : ''
+
+  const rules: SubredditRule[] = []
+  const ruleItems = isRecord(rulesRaw) && Array.isArray(rulesRaw.rules) ? rulesRaw.rules : []
+  for (const r of ruleItems) {
+    if (!isRecord(r)) continue
+    const shortName = typeof r.short_name === 'string' ? r.short_name.trim() : ''
+    if (!shortName) continue
+    rules.push({
+      shortName,
+      description: typeof r.description === 'string' ? r.description.trim() : '',
+      kind: typeof r.kind === 'string' ? r.kind : 'all'
+    })
+  }
+
+  const flairs: SubredditFlair[] = []
+  const seenFlairs = new Set<string>()
+  const flairItems = Array.isArray(flairsRaw) ? flairsRaw : []
+  for (const f of flairItems) {
+    if (!isRecord(f)) continue
+    const id = typeof f.id === 'string' ? f.id : ''
+    const text = typeof f.text === 'string' ? f.text.trim() : ''
+    if (!text) continue
+    const key = text.toLowerCase()
+    if (seenFlairs.has(key)) continue
+    seenFlairs.add(key)
+    flairs.push({
+      id,
+      text,
+      textColor: typeof f.text_color === 'string' ? f.text_color : undefined,
+      backgroundColor: typeof f.background_color === 'string' ? f.background_color : undefined
+    })
+  }
+
+  return {
+    name,
+    title,
+    description: descRaw,
+    subscribers: typeof data.subscribers === 'number' ? data.subscribers : 0,
+    activeUsers: typeof data.accounts_active === 'number' ? data.accounts_active : 0,
+    over18: Boolean(data.over18),
+    rules,
+    flairs
+  }
+}
+
+export function parseUserProfileListing(
+  listingRaw: unknown,
+  aboutRaw: unknown,
+  username: string,
+  tab: UserProfileTab
+): UserProfileResult {
+  const aboutData = isRecord(aboutRaw) && isRecord(aboutRaw.data) ? aboutRaw.data : {}
+  const resolvedName =
+    typeof aboutData.name === 'string' && aboutData.name.trim() ? aboutData.name.trim() : username
+  const linkKarma = typeof aboutData.link_karma === 'number' ? aboutData.link_karma : 0
+  const commentKarma = typeof aboutData.comment_karma === 'number' ? aboutData.comment_karma : 0
+  const createdUtc = typeof aboutData.created_utc === 'number' ? aboutData.created_utc : 0
+
+  const items: UserProfileEntry[] = []
+  let after: string | null = null
+  if (isRecord(listingRaw) && isRecord(listingRaw.data) && Array.isArray(listingRaw.data.children)) {
+    after = typeof listingRaw.data.after === 'string' ? listingRaw.data.after : null
+    for (const child of listingRaw.data.children) {
+      if (!isRecord(child) || !isRecord(child.data)) continue
+      if (child.kind === 't3') {
+        items.push({ kind: 'post', post: parsePostData(child.data) })
+      } else if (child.kind === 't1') {
+        const d = child.data
+        const id = typeof d.id === 'string' ? d.id : ''
+        const linkId = typeof d.link_id === 'string' ? d.link_id.replace(/^t3_/i, '') : ''
+        const subreddit = typeof d.subreddit === 'string' ? d.subreddit : ''
+        const fallbackLinkPermalink =
+          subreddit && linkId ? `/r/${subreddit}/comments/${linkId}/` : ''
+        const rawLinkPermalink =
+          typeof d.link_permalink === 'string' && d.link_permalink
+            ? d.link_permalink.replace(/^https?:\/\/[^/]+/i, '')
+            : fallbackLinkPermalink
+        items.push({
+          kind: 'comment',
+          comment: {
+            id,
+            fullname: typeof d.name === 'string' ? d.name : `t1_${id}`,
+            author: typeof d.author === 'string' ? d.author : resolvedName,
+            body: typeof d.body === 'string' ? d.body : '',
+            score: typeof d.score === 'number' ? d.score : 0,
+            createdUtc: typeof d.created_utc === 'number' ? d.created_utc : 0,
+            subreddit,
+            linkTitle: typeof d.link_title === 'string' ? d.link_title : 'View thread',
+            linkPermalink: rawLinkPermalink,
+            permalink:
+              typeof d.permalink === 'string' && d.permalink
+                ? d.permalink
+                : rawLinkPermalink
+          }
+        })
+      }
+    }
+  }
+
+  return {
+    username: resolvedName,
+    tab,
+    linkKarma,
+    commentKarma,
+    createdUtc,
+    items,
+    after
+  }
 }
 
 export function parseFeedListing(raw: unknown, sourceTitle: string): FeedPageResult {
@@ -645,9 +1004,11 @@ export function parseThreadResponse(raw: unknown, sort: CommentSort): ThreadResu
     throw new Error('Thread post data is missing.')
   }
 
+  const parsedComments = raw.length > 1 ? parseCommentsListing(raw[1], 0) : { comments: [] }
   return {
     post: parsePostData(firstChild),
-    comments: raw.length > 1 ? parseCommentsListing(raw[1], 0) : [],
+    comments: parsedComments.comments,
+    ...(parsedComments.more ? { moreComments: parsedComments.more } : {}),
     sort
   }
 }

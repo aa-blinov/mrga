@@ -1,0 +1,217 @@
+import { formatCompactScore, formatRelativeTime } from '@core/reddit-parser'
+import type { RedditPost, UserProfileResult, UserProfileTab } from '@core/reddit-types'
+import type { DensityMode } from '@core/settings-store'
+import { IconArrowLeft } from './Icons'
+import { MarkdownText } from './MarkdownText'
+
+export interface UserProfilePaneProps {
+  username: string
+  tab: UserProfileTab
+  profile: UserProfileResult | null
+  density: DensityMode
+  loading: boolean
+  loadingMore: boolean
+  error: string | null
+  activePostId: string | null
+  backLabel?: string | null
+  onGoBack?: () => void
+  onChangeTab: (tab: UserProfileTab) => void
+  onSelectPost: (post: RedditPost) => void
+  onSelectSubreddit: (subreddit: string) => void
+  onOpenThreadByPermalink: (permalink: string, title: string) => void
+  onOpenLink: (url: string) => void
+  onLoadMore: () => void
+  onRetry: () => void
+}
+
+const PROFILE_TABS: Array<{ id: UserProfileTab; label: string }> = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'submitted', label: 'Posts' },
+  { id: 'comments', label: 'Comments' }
+]
+
+export function UserProfilePane({
+  username,
+  tab,
+  profile,
+  density,
+  loading,
+  loadingMore,
+  error,
+  activePostId,
+  backLabel = null,
+  onGoBack,
+  onChangeTab,
+  onSelectPost,
+  onSelectSubreddit,
+  onOpenThreadByPermalink,
+  onOpenLink,
+  onLoadMore,
+  onRetry
+}: UserProfilePaneProps) {
+  const items = profile?.items ?? []
+
+  return (
+    <section className={`mrga-feed-pane density-${density}`} aria-label={`u/${username} profile`}>
+      <div className="mrga-pane-header">
+        <div className="mrga-pane-header-title-group">
+          {onGoBack && (
+            <button
+              type="button"
+              className="mrga-icon-btn mrga-pane-back-btn"
+              aria-label={backLabel ? `Back to ${backLabel}` : 'Back'}
+              onClick={onGoBack}
+            >
+              <IconArrowLeft width={15} height={15} />
+            </button>
+          )}
+          <h2 className="mrga-pane-title">u/{profile?.username || username}</h2>
+        </div>
+
+        <div className="mrga-sort-tabs" role="group" aria-label="Profile tab">
+          {PROFILE_TABS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className="mrga-sort-btn"
+              aria-pressed={tab === opt.id}
+              onClick={() => onChangeTab(opt.id)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {profile && (profile.linkKarma > 0 || profile.commentKarma > 0 || profile.createdUtc > 0) && (
+        <div className="mrga-profile-stats">
+          <span>
+            <strong>{formatCompactScore(profile.linkKarma)}</strong> post karma
+          </span>
+          <span className="mrga-meta-sep" aria-hidden="true">
+            ·
+          </span>
+          <span>
+            <strong>{formatCompactScore(profile.commentKarma)}</strong> comment karma
+          </span>
+          {profile.createdUtc > 0 && (
+            <>
+              <span className="mrga-meta-sep" aria-hidden="true">
+                ·
+              </span>
+              <span>joined {formatRelativeTime(profile.createdUtc)}</span>
+            </>
+          )}
+        </div>
+      )}
+
+      <div className="mrga-feed-scroll">
+        {loading ? (
+          <div className="mrga-inline-state" role="status">
+            <p>Loading profile u/{username}...</p>
+          </div>
+        ) : error ? (
+          <div className="mrga-inline-state" role="alert">
+            <p>{error}</p>
+            <button type="button" className="mrga-btn mrga-btn-accent" onClick={onRetry}>
+              Retry
+            </button>
+          </div>
+        ) : items.length === 0 ? (
+          <div className="mrga-inline-state">
+            <p>No items found for u/{username}.</p>
+          </div>
+        ) : (
+          <ul className="mrga-post-list">
+            {items.map((entry) => {
+              if (entry.kind === 'post') {
+                const post = entry.post
+                return (
+                  <li
+                    key={`post-${post.id}`}
+                    className={`mrga-post-row mrga-profile-row${activePostId === post.id ? ' is-active' : ''}`}
+                  >
+                    <div className="mrga-post-main">
+                      <button
+                        type="button"
+                        className="mrga-post-title-btn"
+                        onClick={() => onSelectPost(post)}
+                      >
+                        {post.title}
+                      </button>
+                      <div className="mrga-post-meta">
+                        <button
+                          type="button"
+                          className="mrga-post-sub-btn"
+                          onClick={() => onSelectSubreddit(post.subreddit)}
+                        >
+                          r/{post.subreddit}
+                        </button>
+                        <span className="mrga-meta-sep" aria-hidden="true">
+                          ·
+                        </span>
+                        <span>{formatCompactScore(post.score)} pts</span>
+                        <span className="mrga-meta-sep" aria-hidden="true">
+                          ·
+                        </span>
+                        <span>{post.numComments} comments</span>
+                        {post.createdUtc > 0 && (
+                          <>
+                            <span className="mrga-meta-sep" aria-hidden="true">
+                              ·
+                            </span>
+                            <span>{formatRelativeTime(post.createdUtc)}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                )
+              }
+
+              const c = entry.comment
+              return (
+                <li key={`comment-${c.id}`} className="mrga-inbox-row mrga-profile-comment">
+                  <div className="mrga-inbox-meta">
+                    <button
+                      type="button"
+                      className="mrga-post-sub-btn"
+                      onClick={() => onSelectSubreddit(c.subreddit)}
+                    >
+                      r/{c.subreddit}
+                    </button>
+                    <span>{formatCompactScore(c.score)} pts</span>
+                    {c.createdUtc > 0 && <span>{formatRelativeTime(c.createdUtc)}</span>}
+                  </div>
+                  <button
+                    type="button"
+                    className="mrga-profile-comment-title"
+                    onClick={() => onOpenThreadByPermalink(c.linkPermalink, c.linkTitle)}
+                  >
+                    {c.linkTitle}
+                  </button>
+                  <div className="mrga-inbox-body">
+                    <MarkdownText text={c.body} onOpenExternal={onOpenLink} />
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+
+        {profile?.after && !loading && !error && (
+          <div className="mrga-load-more">
+            <button
+              type="button"
+              className="mrga-btn"
+              disabled={loadingMore}
+              onClick={onLoadMore}
+            >
+              {loadingMore ? 'Loading more...' : 'Load more'}
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}

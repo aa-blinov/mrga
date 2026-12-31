@@ -24,6 +24,7 @@ const POST: RedditPost = {
   saved: false,
   stickied: false,
   over18: false,
+  spoiler: false,
   media: { kind: 'none' }
 }
 

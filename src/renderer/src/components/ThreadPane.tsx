@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   computeFittedBox,
   computeMediaAspectRatio,
@@ -10,21 +10,34 @@ import type {
   RedditComment,
   RedditCommentMedia,
   RedditInboxItem,
+  RedditMoreComments,
   RedditPost,
   RedgifsResolveResult,
-  ThreadResult
+  SaveMediaParams,
+  SaveMediaResult,
+  ThreadResult,
+  VideoAutoplayMode
 } from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
-import { useAnimatedPresence } from '../hooks/useAnimatedPresence'
+import { collectAncestorIds, findMatchingCommentIds, formatBlockquote } from '@core/thread-search'
 import {
   IconArrowLeft,
   IconBookmark,
   IconCheck,
+  IconChevronDown,
+  IconChevronUp,
   IconClose,
+  IconCopy,
+  IconDownload,
+  IconEdit,
   IconExpand,
   IconExternal,
-  IconLink
+  IconEyeOff,
+  IconLink,
+  IconSearch,
+  IconTrash
 } from './Icons'
+import { Lightbox, type LightboxItem } from './Lightbox'
 import { MarkdownText } from './MarkdownText'
 import { VideoPlayer } from './VideoPlayer'
 
@@ -37,19 +50,32 @@ export interface ThreadPaneProps {
   commentsError?: string | null
   onRetryComments?: () => void
   density?: DensityMode
+  currentUsername?: string | null
+  blurNsfw?: boolean
+  blurSpoilers?: boolean
+  videoAutoplay?: VideoAutoplayMode
+  findRequestNonce?: number
   isNarrow: boolean
   focusMode: boolean
   mediaPaused?: boolean
   onToggleFocusMode: () => void
   onOpenExternal: (url: string) => void
   onOpenModern?: (url: string) => void
+  onSelectSubreddit?: (subreddit: string) => void
+  onSelectUser?: (username: string) => void
   onCloseThread: () => void
   onRetry: () => void
   onChangeCommentSort: (sort: CommentSort) => void
   onVotePost: (dir: 1 | 0 | -1) => void
   onSavePost: (saved: boolean) => void
+  onHidePost?: () => void
   onVoteComment: (comment: RedditComment, dir: 1 | 0 | -1) => void
   onSubmitComment: (parentFullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
+  onEditComment?: (fullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
+  onDeleteComment?: (fullname: string) => Promise<{ ok: boolean; error?: string }>
+  onLoadMoreComments?: (more: RedditMoreComments, isRoot: boolean) => Promise<void>
+  onCopyImage?: (url: string) => Promise<{ ok: boolean; error?: string }>
+  onSaveMedia?: (params: SaveMediaParams) => Promise<SaveMediaResult>
   onMarkInboxItemRead?: (item: RedditInboxItem) => void
   onResolveRedgifs?: (slug: string) => Promise<RedgifsResolveResult>
 }
@@ -71,6 +97,32 @@ function countDescendants(comment: RedditComment): number {
   return total
 }
 
+async function copyTextSafe(text: string): Promise<boolean> {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // Fall through to execCommand fallback
+    }
+  }
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', '')
+  area.style.position = 'absolute'
+  area.style.left = '-9999px'
+  document.body.appendChild(area)
+  area.select()
+  let copied = false
+  try {
+    copied = document.execCommand('copy')
+  } catch {
+    copied = false
+  }
+  document.body.removeChild(area)
+  return copied
+}
+
 const CommentMediaItem = memo(function CommentMediaItem({
   item,
   onOpenExternal,
@@ -78,7 +130,7 @@ const CommentMediaItem = memo(function CommentMediaItem({
 }: {
   item: RedditCommentMedia
   onOpenExternal: (url: string) => void
-  onOpenLightbox: (url: string, fallbackUrl?: string) => void
+  onOpenLightbox: (items: LightboxItem[], index?: number) => void
 }) {
   const imgRef = useRef<HTMLImageElement>(null)
   const [loaded, setLoaded] = useState(false)
@@ -121,7 +173,7 @@ const CommentMediaItem = memo(function CommentMediaItem({
       className={`mrga-comment-media-btn${!loaded ? ' is-loading' : ''}`}
       style={btnStyle}
       aria-label={item.kind === 'gif' ? 'Open GIF fullscreen' : 'Open comment image fullscreen'}
-      onClick={() => onOpenLightbox(item.fullUrl || item.url, item.url)}
+      onClick={() => onOpenLightbox([{ url: item.fullUrl || item.url, fallbackUrl: item.url }], 0)}
     >
       <img
         ref={imgRef}
@@ -142,25 +194,68 @@ const CommentMediaItem = memo(function CommentMediaItem({
 
 interface CommentNodeProps {
   comment: RedditComment
+  isRoot?: boolean
+  currentUsername: string | null
+  activeMatchId: string | null
+  matchIdSet: Set<string>
+  forceExpandedIds: Set<string>
   onVoteComment: (comment: RedditComment, dir: 1 | 0 | -1) => void
   onSubmitComment: (parentFullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
+  onEditComment?: (fullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
+  onDeleteComment?: (fullname: string) => Promise<{ ok: boolean; error?: string }>
+  onLoadMoreComments?: (more: RedditMoreComments, isRoot: boolean) => Promise<void>
+  onSelectUser?: (username: string) => void
   onOpenExternal: (url: string) => void
-  onOpenLightbox: (url: string, fallbackUrl?: string) => void
+  onOpenLightbox: (items: LightboxItem[], index?: number) => void
 }
 
 const CommentNode = memo(function CommentNode({
   comment,
+  isRoot = false,
+  currentUsername,
+  activeMatchId,
+  matchIdSet,
+  forceExpandedIds,
   onVoteComment,
   onSubmitComment,
+  onEditComment,
+  onDeleteComment,
+  onLoadMoreComments,
+  onSelectUser,
   onOpenExternal,
   onOpenLightbox
 }: CommentNodeProps) {
   const [collapsed, setCollapsed] = useState(false)
   const [replyOpen, setReplyOpen] = useState(false)
   const [replyText, setReplyText] = useState('')
+  const [replyPreview, setReplyPreview] = useState(false)
   const [replyError, setReplyError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [editText, setEditText] = useState(comment.body)
+  const [editPreview, setEditPreview] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
+  const [editBusy, setEditBusy] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [copiedText, setCopiedText] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
 
+  useEffect(() => {
+    if (forceExpandedIds.has(comment.id) && collapsed) {
+      setCollapsed(false)
+    }
+  }, [forceExpandedIds, comment.id, collapsed])
+
+  useEffect(() => {
+    setEditText(comment.body)
+  }, [comment.body])
+
+  const isOwnComment = Boolean(
+    currentUsername && comment.author.toLowerCase() === currentUsername.toLowerCase()
+  )
+  const isMatch = matchIdSet.has(comment.id)
+  const isActiveMatch = activeMatchId === comment.id
   const hiddenCount = collapsed ? countDescendants(comment) : 0
 
   const handleReplySubmit = async (event: React.FormEvent) => {
@@ -172,14 +267,80 @@ const CommentNode = memo(function CommentNode({
     setSubmitting(false)
     if (res.ok) {
       setReplyText('')
+      setReplyPreview(false)
       setReplyOpen(false)
     } else {
       setReplyError(res.error || 'Could not post reply.')
     }
   }
 
+  const handleOpenReply = () => {
+    if (!replyOpen) {
+      const sel = window.getSelection?.()?.toString() || ''
+      if (sel.trim() && comment.body.includes(sel.trim())) {
+        setReplyText(formatBlockquote(sel))
+      }
+    }
+    setReplyOpen((r) => !r)
+  }
+
+  const handleQuoteSelection = () => {
+    const sel = window.getSelection?.()?.toString() || ''
+    const quoteSource = sel.trim() || comment.body.trim()
+    if (!quoteSource) return
+    setReplyOpen(true)
+    setReplyPreview(false)
+    setReplyText((prev) => `${prev}${prev && !prev.endsWith('\n') ? '\n\n' : ''}${formatBlockquote(quoteSource)}`)
+  }
+
+  const handleEditSubmit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!onEditComment || !editText.trim()) return
+    setEditBusy(true)
+    setEditError(null)
+    const res = await onEditComment(comment.fullname, editText.trim())
+    setEditBusy(false)
+    if (res.ok) {
+      setEditing(false)
+      setEditPreview(false)
+    } else {
+      setEditError(res.error || 'Could not update comment.')
+    }
+  }
+
+  const handleConfirmDelete = async () => {
+    if (!onDeleteComment) return
+    setDeleteBusy(true)
+    await onDeleteComment(comment.fullname)
+    setDeleteBusy(false)
+    setConfirmDelete(false)
+  }
+
+  const handleCopyComment = async () => {
+    const ok = await copyTextSafe(comment.body)
+    if (ok) {
+      setCopiedText(true)
+      window.setTimeout(() => setCopiedText(false), 1400)
+    }
+  }
+
+  const handleLoadMore = async () => {
+    if (!comment.moreChildren || !onLoadMoreComments || loadingMore) return
+    setLoadingMore(true)
+    await onLoadMoreComments(comment.moreChildren, false)
+    setLoadingMore(false)
+  }
+
+  const commentClass = `mrga-comment${collapsed ? ' is-collapsed' : ''}${
+    isMatch ? ' is-search-match' : ''
+  }${isActiveMatch ? ' is-active-match' : ''}`
+
   return (
-    <div className={`mrga-comment${collapsed ? ' is-collapsed' : ''}`}>
+    <div
+      className={commentClass}
+      data-comment-id={comment.id}
+      data-root-comment={isRoot ? 'true' : undefined}
+    >
       <button
         type="button"
         className="mrga-thread-rail"
@@ -190,7 +351,17 @@ const CommentNode = memo(function CommentNode({
 
       <div className="mrga-comment-inner">
         <div className="mrga-comment-meta">
-          <span className="mrga-comment-author">{comment.author}</span>
+          {onSelectUser && comment.author && comment.author !== '[deleted]' ? (
+            <button
+              type="button"
+              className="mrga-comment-author mrga-meta-link-btn"
+              onClick={() => onSelectUser(comment.author)}
+            >
+              {comment.author}
+            </button>
+          ) : (
+            <span className="mrga-comment-author">{comment.author}</span>
+          )}
           {comment.isSubmitter && <span className="mrga-op-badge">OP</span>}
           {comment.distinguished === 'moderator' && <span className="mrga-mod-badge">MOD</span>}
           <span className="mrga-comment-score">{formatCompactScore(comment.score)} pts</span>
@@ -204,7 +375,66 @@ const CommentNode = memo(function CommentNode({
 
         {!collapsed && (
           <>
-            <MarkdownText text={comment.body} onOpenExternal={onOpenExternal} />
+            {editing ? (
+              <form className="mrga-reply-form" onSubmit={handleEditSubmit}>
+                <div className="mrga-compose-bar">
+                  <span className="mrga-field-help">Edit comment</span>
+                  <div className="mrga-segmented" role="group" aria-label="Edit mode">
+                    <button
+                      type="button"
+                      className="mrga-segmented-btn"
+                      aria-pressed={!editPreview}
+                      onClick={() => setEditPreview(false)}
+                    >
+                      Write
+                    </button>
+                    <button
+                      type="button"
+                      className="mrga-segmented-btn"
+                      aria-pressed={editPreview}
+                      onClick={() => setEditPreview(true)}
+                    >
+                      Preview
+                    </button>
+                  </div>
+                </div>
+                {editPreview ? (
+                  <div className="mrga-md-preview">
+                    <MarkdownText text={editText} onOpenExternal={onOpenExternal} />
+                  </div>
+                ) : (
+                  <textarea
+                    className="mrga-textarea"
+                    rows={3}
+                    value={editText}
+                    onChange={(event) => setEditText(event.target.value)}
+                  />
+                )}
+                {editError && <p className="mrga-form-error">{editError}</p>}
+                <div className="mrga-state-actions">
+                  <button
+                    type="button"
+                    className="mrga-btn"
+                    onClick={() => {
+                      setEditing(false)
+                      setEditPreview(false)
+                      setEditText(comment.body)
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="mrga-btn mrga-btn-accent"
+                    disabled={editBusy || !editText.trim()}
+                  >
+                    {editBusy ? 'Saving...' : 'Save edit'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <MarkdownText text={comment.body} onOpenExternal={onOpenExternal} />
+            )}
 
             {comment.media && comment.media.length > 0 && (
               <div className="mrga-comment-media-list">
@@ -238,34 +468,107 @@ const CommentNode = memo(function CommentNode({
               >
                 Downvote
               </button>
-              <button
-                type="button"
-                className="mrga-vote-inline"
-                onClick={() => setReplyOpen((r) => !r)}
-              >
+              <button type="button" className="mrga-vote-inline" onClick={handleOpenReply}>
                 Reply
               </button>
+              <button type="button" className="mrga-vote-inline" onClick={handleQuoteSelection}>
+                Quote
+              </button>
+              <button type="button" className="mrga-vote-inline" onClick={() => void handleCopyComment()}>
+                {copiedText ? 'Copied' : 'Copy'}
+              </button>
+              {isOwnComment && onEditComment && !editing && (
+                <button
+                  type="button"
+                  className="mrga-vote-inline"
+                  onClick={() => setEditing(true)}
+                >
+                  <IconEdit width={11} height={11} /> Edit
+                </button>
+              )}
+              {isOwnComment && onDeleteComment && !confirmDelete && (
+                <button
+                  type="button"
+                  className="mrga-vote-inline mrga-vote-inline-danger"
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <IconTrash width={11} height={11} /> Delete
+                </button>
+              )}
+              {confirmDelete && (
+                <span className="mrga-inline-confirm">
+                  <button
+                    type="button"
+                    className="mrga-vote-inline mrga-vote-inline-danger"
+                    disabled={deleteBusy}
+                    onClick={() => void handleConfirmDelete()}
+                  >
+                    {deleteBusy ? 'Deleting...' : 'Confirm delete'}
+                  </button>
+                  <button
+                    type="button"
+                    className="mrga-vote-inline"
+                    onClick={() => setConfirmDelete(false)}
+                  >
+                    Cancel
+                  </button>
+                </span>
+              )}
             </div>
 
             {replyOpen && (
               <form className="mrga-reply-form" onSubmit={handleReplySubmit}>
-                <label className="sr-only" htmlFor={`reply-${comment.id}`}>
-                  Reply to {comment.author}
-                </label>
-                <textarea
-                  id={`reply-${comment.id}`}
-                  className="mrga-textarea"
-                  rows={3}
-                  value={replyText}
-                  placeholder="Write a reply..."
-                  onChange={(event) => setReplyText(event.target.value)}
-                />
+                <div className="mrga-compose-bar">
+                  <label className="sr-only" htmlFor={`reply-${comment.id}`}>
+                    Reply to {comment.author}
+                  </label>
+                  <span className="mrga-field-help">Reply to u/{comment.author}</span>
+                  <div className="mrga-segmented" role="group" aria-label="Reply mode">
+                    <button
+                      type="button"
+                      className="mrga-segmented-btn"
+                      aria-pressed={!replyPreview}
+                      onClick={() => setReplyPreview(false)}
+                    >
+                      Write
+                    </button>
+                    <button
+                      type="button"
+                      className="mrga-segmented-btn"
+                      aria-pressed={replyPreview}
+                      onClick={() => setReplyPreview(true)}
+                    >
+                      Preview
+                    </button>
+                  </div>
+                </div>
+                {replyPreview ? (
+                  <div className="mrga-md-preview">
+                    {replyText.trim() ? (
+                      <MarkdownText text={replyText} onOpenExternal={onOpenExternal} />
+                    ) : (
+                      <span className="mrga-field-help">Nothing to preview yet.</span>
+                    )}
+                  </div>
+                ) : (
+                  <textarea
+                    id={`reply-${comment.id}`}
+                    className="mrga-textarea"
+                    rows={3}
+                    value={replyText}
+                    placeholder="Write a reply..."
+                    onChange={(event) => setReplyText(event.target.value)}
+                  />
+                )}
                 {replyError && <p className="mrga-form-error">{replyError}</p>}
                 <div className="mrga-state-actions">
                   <button
                     type="button"
                     className="mrga-btn"
-                    onClick={() => setReplyOpen(false)}
+                    onClick={() => {
+                      setReplyOpen(false)
+                      setReplyPreview(false)
+                    }}
                   >
                     Cancel
                   </button>
@@ -286,12 +589,35 @@ const CommentNode = memo(function CommentNode({
                   <CommentNode
                     key={child.id}
                     comment={child}
+                    currentUsername={currentUsername}
+                    activeMatchId={activeMatchId}
+                    matchIdSet={matchIdSet}
+                    forceExpandedIds={forceExpandedIds}
                     onVoteComment={onVoteComment}
                     onSubmitComment={onSubmitComment}
+                    onEditComment={onEditComment}
+                    onDeleteComment={onDeleteComment}
+                    onLoadMoreComments={onLoadMoreComments}
+                    onSelectUser={onSelectUser}
                     onOpenExternal={onOpenExternal}
                     onOpenLightbox={onOpenLightbox}
                   />
                 ))}
+              </div>
+            )}
+
+            {comment.moreChildren && onLoadMoreComments && (
+              <div className="mrga-more-comments">
+                <button
+                  type="button"
+                  className="mrga-vote-inline mrga-more-comments-btn"
+                  disabled={loadingMore}
+                  onClick={() => void handleLoadMore()}
+                >
+                  {loadingMore
+                    ? 'Loading replies...'
+                    : `Load more replies (${comment.moreChildren.count})`}
+                </button>
               </div>
             )}
           </>
@@ -354,23 +680,29 @@ function FadeStageImage({
 function VideoMediaPlayer({
   post,
   media,
+  autoPlay,
   pausedExternally = false,
   onOpenExternal,
+  onSaveMedia,
   onResolveRedgifs
 }: {
   post: RedditPost
   media: Extract<RedditPost['media'], { kind: 'video' }>
+  autoPlay: boolean
   pausedExternally?: boolean
   onOpenExternal: (url: string) => void
+  onSaveMedia?: (params: SaveMediaParams) => Promise<SaveMediaResult>
   onResolveRedgifs: (slug: string) => Promise<RedgifsResolveResult>
 }) {
   const [resolving, setResolving] = useState(Boolean(media.redgifsSlug))
   const [resolved, setResolved] = useState<RedgifsResolveResult | null>(null)
   const [candidateIdx, setCandidateIdx] = useState(0)
+  const [saveState, setSaveState] = useState<'idle' | 'saved' | 'error'>('idle')
 
   useEffect(() => {
     setCandidateIdx(0)
     setResolved(null)
+    setSaveState('idle')
 
     if (!media.redgifsSlug) {
       setResolving(false)
@@ -436,10 +768,15 @@ function VideoMediaPlayer({
   const posterUrl = resolved?.posterUrl || media.posterUrl
   const stageRatio = computeMediaAspectRatio(media.width, media.height, 16 / 9)
   const active = candidates[candidateIdx]
-  const hdIdx = candidates.findIndex((c) => c.kind === 'video' && c.source === 'redgifs' && c.quality === 'HD')
-  const sdIdx = candidates.findIndex((c) => c.kind === 'video' && c.source === 'redgifs' && c.quality === 'SD')
-  const canToggleQuality =
-    Boolean(active && active.kind === 'video' && active.source === 'redgifs' && hdIdx >= 0 && sdIdx >= 0)
+  const hdIdx = candidates.findIndex(
+    (c) => c.kind === 'video' && c.source === 'redgifs' && c.quality === 'HD'
+  )
+  const sdIdx = candidates.findIndex(
+    (c) => c.kind === 'video' && c.source === 'redgifs' && c.quality === 'SD'
+  )
+  const canToggleQuality = Boolean(
+    active && active.kind === 'video' && active.source === 'redgifs' && hdIdx >= 0 && sdIdx >= 0
+  )
   const audioDisabled = Boolean(
     active &&
       active.kind === 'video' &&
@@ -476,6 +813,19 @@ function VideoMediaPlayer({
   const showFallbackNote = Boolean(media.redgifsSlug && active.source === 'reddit')
   const advanceCandidate = () => setCandidateIdx((i) => i + 1)
 
+  const handleSave = async () => {
+    if (!onSaveMedia) return
+    const res = await onSaveMedia({
+      url: active.url,
+      kind: active.kind === 'gif' ? 'gif' : 'video',
+      suggestedName: `${post.subreddit}-${post.id}`,
+      audioUrls: active.source === 'reddit' && !media.redgifsSlug ? media.audioUrls : undefined
+    })
+    if (res.canceled) return
+    setSaveState(res.ok ? 'saved' : 'error')
+    window.setTimeout(() => setSaveState('idle'), 1600)
+  }
+
   return (
     <div className="mrga-media-frame">
       <div className="mrga-media-stage" style={{ aspectRatio: String(stageRatio) }}>
@@ -487,7 +837,7 @@ function VideoMediaPlayer({
             initialMuted={active.muted}
             audioDisabled={audioDisabled}
             loop
-            autoPlay
+            autoPlay={autoPlay}
             pausedExternally={pausedExternally}
             quality={active.quality}
             canToggleQuality={canToggleQuality}
@@ -501,37 +851,107 @@ function VideoMediaPlayer({
           <FadeStageImage src={active.url} alt={post.title} onError={advanceCandidate} />
         )}
       </div>
-      {showFallbackNote && (
-        <p className="mrga-media-note">RedGIFs unavailable. Playing Reddit preview.</p>
-      )}
+      <div className="mrga-media-bar">
+        {showFallbackNote ? (
+          <p className="mrga-media-note">RedGIFs unavailable. Playing Reddit preview.</p>
+        ) : (
+          <span />
+        )}
+        {onSaveMedia && (
+          <button
+            type="button"
+            className="mrga-btn mrga-btn-sm"
+            onClick={() => void handleSave()}
+          >
+            {saveState === 'saved' ? <IconCheck width={12} height={12} /> : <IconDownload width={12} height={12} />}
+            <span>{saveState === 'saved' ? 'Saved' : saveState === 'error' ? 'Failed' : 'Save'}</span>
+          </button>
+        )}
+      </div>
     </div>
   )
 }
 
 const PostMedia = memo(function PostMedia({
   post,
+  blurNsfw,
+  blurSpoilers,
+  videoAutoplay,
   pausedExternally = false,
   onOpenExternal,
   onOpenLightbox,
+  onCopyImage,
+  onSaveMedia,
   onResolveRedgifs
 }: {
   post: RedditPost
+  blurNsfw: boolean
+  blurSpoilers: boolean
+  videoAutoplay: VideoAutoplayMode
   pausedExternally?: boolean
   onOpenExternal: (url: string) => void
-  onOpenLightbox: (url: string, fallbackUrl?: string) => void
+  onOpenLightbox: (items: LightboxItem[], index?: number) => void
+  onCopyImage?: (url: string) => Promise<{ ok: boolean; error?: string }>
+  onSaveMedia?: (params: SaveMediaParams) => Promise<SaveMediaResult>
   onResolveRedgifs: (slug: string) => Promise<RedgifsResolveResult>
 }) {
   const [slideIdx, setSlideIdx] = useState(0)
   const [imgError, setImgError] = useState(false)
+  const [revealed, setRevealed] = useState(false)
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
+  const [saveState, setSaveState] = useState<'idle' | 'saved' | 'error'>('idle')
 
   useEffect(() => {
     setSlideIdx(0)
     setImgError(false)
+    setRevealed(false)
+    setCopyState('idle')
+    setSaveState('idle')
   }, [post.id])
 
   useEffect(() => {
     setImgError(false)
   }, [slideIdx])
+
+  const shouldBlur =
+    !revealed &&
+    post.media.kind !== 'none' &&
+    post.media.kind !== 'link' &&
+    ((post.over18 && blurNsfw) || (post.spoiler && blurSpoilers))
+
+  if (shouldBlur) {
+    const label = post.over18 && post.spoiler ? 'NSFW & Spoiler' : post.over18 ? 'NSFW' : 'Spoiler'
+    return (
+      <div className="mrga-media-frame">
+        <div className="mrga-media-blur-curtain">
+          <span className="mrga-nsfw-tag">{label}</span>
+          <p>Media hidden by your safety settings.</p>
+          <button type="button" className="mrga-btn" onClick={() => setRevealed(true)}>
+            Reveal media
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const runCopy = async (url: string) => {
+    if (!onCopyImage) return
+    const res = await onCopyImage(url)
+    setCopyState(res.ok ? 'copied' : 'error')
+    window.setTimeout(() => setCopyState('idle'), 1500)
+  }
+
+  const runSave = async (url: string, suffix = '') => {
+    if (!onSaveMedia) return
+    const res = await onSaveMedia({
+      url,
+      kind: /\.gif(?:$|\?)/i.test(url) ? 'gif' : 'image',
+      suggestedName: `${post.subreddit}-${post.id}${suffix}`
+    })
+    if (res.canceled) return
+    setSaveState(res.ok ? 'saved' : 'error')
+    window.setTimeout(() => setSaveState('idle'), 1500)
+  }
 
   if (post.media.kind === 'image') {
     const imageUrl = post.media.url
@@ -554,7 +974,7 @@ const PostMedia = memo(function PostMedia({
             type="button"
             className="mrga-media-img-btn"
             aria-label="Open image fullscreen"
-            onClick={() => onOpenLightbox(fullUrl, imageUrl)}
+            onClick={() => onOpenLightbox([{ url: fullUrl, fallbackUrl: imageUrl }], 0)}
           >
             <FadeStageImage
               src={imageUrl}
@@ -565,6 +985,25 @@ const PostMedia = memo(function PostMedia({
             />
           </button>
         </div>
+        {(onCopyImage || onSaveMedia) && (
+          <div className="mrga-media-bar">
+            <span />
+            <div className="mrga-media-bar-actions">
+              {onCopyImage && (
+                <button type="button" className="mrga-btn mrga-btn-sm" onClick={() => void runCopy(fullUrl)}>
+                  {copyState === 'copied' ? <IconCheck width={12} height={12} /> : <IconCopy width={12} height={12} />}
+                  <span>{copyState === 'copied' ? 'Copied' : copyState === 'error' ? 'Failed' : 'Copy image'}</span>
+                </button>
+              )}
+              {onSaveMedia && (
+                <button type="button" className="mrga-btn mrga-btn-sm" onClick={() => void runSave(fullUrl)}>
+                  {saveState === 'saved' ? <IconCheck width={12} height={12} /> : <IconDownload width={12} height={12} />}
+                  <span>{saveState === 'saved' ? 'Saved' : saveState === 'error' ? 'Failed' : 'Save'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     )
   }
@@ -574,8 +1013,19 @@ const PostMedia = memo(function PostMedia({
     const active = items[slideIdx] || items[0]
     if (!active) return null
     const fullUrl = active.fullUrl || active.url
+    const lightboxItems: LightboxItem[] = items.map((it) => ({
+      url: it.fullUrl || it.url,
+      fallbackUrl: it.url,
+      caption: it.caption
+    }))
     const slideRatios = items
-      .filter((it) => typeof it.width === 'number' && typeof it.height === 'number' && it.width > 0 && it.height > 0)
+      .filter(
+        (it) =>
+          typeof it.width === 'number' &&
+          typeof it.height === 'number' &&
+          it.width > 0 &&
+          it.height > 0
+      )
       .map((it) => computeMediaAspectRatio(it.width, it.height, 4 / 3))
     const stageRatio = slideRatios.length > 0 ? Math.min(...slideRatios) : 4 / 3
     return (
@@ -593,7 +1043,7 @@ const PostMedia = memo(function PostMedia({
               type="button"
               className="mrga-media-img-btn"
               aria-label="Open gallery image fullscreen"
-              onClick={() => onOpenLightbox(fullUrl, active.url)}
+              onClick={() => onOpenLightbox(lightboxItems, slideIdx)}
             >
               <FadeStageImage
                 src={active.url}
@@ -618,14 +1068,36 @@ const PostMedia = memo(function PostMedia({
             {slideIdx + 1} / {items.length}
             {active.caption ? `: ${active.caption}` : ''}
           </span>
-          <button
-            type="button"
-            className="mrga-btn"
-            disabled={slideIdx >= items.length - 1}
-            onClick={() => setSlideIdx((i) => Math.min(items.length - 1, i + 1))}
-          >
-            Next
-          </button>
+          <div className="mrga-media-bar-actions">
+            {onCopyImage && (
+              <button
+                type="button"
+                className="mrga-btn mrga-btn-sm"
+                aria-label="Copy current gallery image"
+                onClick={() => void runCopy(fullUrl)}
+              >
+                {copyState === 'copied' ? <IconCheck width={12} height={12} /> : <IconCopy width={12} height={12} />}
+              </button>
+            )}
+            {onSaveMedia && (
+              <button
+                type="button"
+                className="mrga-btn mrga-btn-sm"
+                aria-label="Save current gallery image"
+                onClick={() => void runSave(fullUrl, `-${slideIdx + 1}`)}
+              >
+                {saveState === 'saved' ? <IconCheck width={12} height={12} /> : <IconDownload width={12} height={12} />}
+              </button>
+            )}
+            <button
+              type="button"
+              className="mrga-btn"
+              disabled={slideIdx >= items.length - 1}
+              onClick={() => setSlideIdx((i) => Math.min(items.length - 1, i + 1))}
+            >
+              Next
+            </button>
+          </div>
         </div>
       </div>
     )
@@ -636,8 +1108,10 @@ const PostMedia = memo(function PostMedia({
       <VideoMediaPlayer
         post={post}
         media={post.media}
+        autoPlay={videoAutoplay === 'autoplay-muted'}
         pausedExternally={pausedExternally}
         onOpenExternal={onOpenExternal}
+        onSaveMedia={onSaveMedia}
         onResolveRedgifs={onResolveRedgifs}
       />
     )
@@ -670,18 +1144,31 @@ export function ThreadPane({
   commentsError = null,
   onRetryComments,
   density = 'compact',
+  currentUsername = null,
+  blurNsfw = true,
+  blurSpoilers = true,
+  videoAutoplay = 'autoplay-muted',
+  findRequestNonce = 0,
   isNarrow,
   focusMode,
   mediaPaused = false,
   onToggleFocusMode,
   onOpenExternal,
+  onSelectSubreddit,
+  onSelectUser,
   onCloseThread,
   onRetry,
   onChangeCommentSort,
   onVotePost,
   onSavePost,
+  onHidePost,
   onVoteComment,
   onSubmitComment,
+  onEditComment,
+  onDeleteComment,
+  onLoadMoreComments,
+  onCopyImage,
+  onSaveMedia,
   onMarkInboxItemRead,
   onResolveRedgifs
 }: ThreadPaneProps) {
@@ -691,14 +1178,10 @@ export function ThreadPane({
   )
   const resolveRedgifsFn = onResolveRedgifs ?? defaultResolveRedgifs
   const [commentText, setCommentText] = useState('')
+  const [commentPreview, setCommentPreview] = useState(false)
   const [commentError, setCommentError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
-  const [lightbox, setLightbox] = useState<{ url: string; fallbackUrl?: string } | null>(null)
-  const [lastLightbox, setLastLightbox] = useState<{ url: string; fallbackUrl?: string } | null>(null)
-  const { mounted: lightboxMounted, state: lightboxState } = useAnimatedPresence(
-    Boolean(lightbox),
-    140
-  )
+  const [lightboxState, setLightboxState] = useState<{ items: LightboxItem[]; index: number } | null>(null)
   const [copiedLink, setCopiedLink] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
   const [pmReplyText, setPmReplyText] = useState('')
@@ -706,6 +1189,14 @@ export function ThreadPane({
   const [pmReplySent, setPmReplySent] = useState(false)
   const [pmSubmitting, setPmSubmitting] = useState(false)
   const [visibleTopCount, setVisibleTopCount] = useState(COMMENTS_BATCH_SIZE)
+  const [rootMoreLoading, setRootMoreLoading] = useState(false)
+
+  // In-thread search & branch navigation
+  const [findOpen, setFindOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [findIdx, setFindIdx] = useState(0)
+  const findInputRef = useRef<HTMLInputElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
 
   const post = thread?.post ?? null
   const fullPermalink = post ? `https://old.reddit.com${post.permalink}` : null
@@ -716,10 +1207,14 @@ export function ThreadPane({
   }, [post?.id, thread?.sort])
 
   useEffect(() => {
-    setLightbox(null)
+    setLightboxState(null)
     setCommentText('')
+    setCommentPreview(false)
     setCommentError(null)
     setCopiedLink(false)
+    setFindOpen(false)
+    setFindQuery('')
+    setFindIdx(0)
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = null
@@ -727,10 +1222,15 @@ export function ThreadPane({
   }, [post?.id])
 
   useEffect(() => {
+    if (findRequestNonce > 0 && post) {
+      setFindOpen(true)
+      window.setTimeout(() => findInputRef.current?.focus(), 20)
+    }
+  }, [findRequestNonce, post])
+
+  useEffect(() => {
     return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current)
-      }
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
     }
   }, [])
 
@@ -740,50 +1240,80 @@ export function ThreadPane({
     setPmReplySent(false)
   }, [inboxItem?.id])
 
+  const matchIds = useMemo(() => {
+    if (!thread || !findOpen || !findQuery.trim()) return []
+    return findMatchingCommentIds(thread.comments, findQuery)
+  }, [thread, findOpen, findQuery])
+
+  const matchIdSet = useMemo(() => new Set(matchIds), [matchIds])
+  const forceExpandedIds = useMemo(() => {
+    if (!thread || matchIdSet.size === 0) return new Set<string>()
+    return collectAncestorIds(thread.comments, matchIdSet)
+  }, [thread, matchIdSet])
+
+  const activeMatchId = matchIds.length > 0 ? matchIds[findIdx % matchIds.length] : null
+
   useEffect(() => {
-    if (!lightbox) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        setLightbox(null)
+    setFindIdx(0)
+  }, [findQuery])
+
+  useEffect(() => {
+    if (!activeMatchId || !thread) return
+    // Ensure the top-level branch containing the match is rendered
+    const topIdx = thread.comments.findIndex(
+      (root) =>
+        root.id === activeMatchId ||
+        collectAncestorIds([root], new Set([activeMatchId])).size > 0
+    )
+    if (topIdx >= visibleTopCount) {
+      setVisibleTopCount(topIdx + 10)
+    }
+    const timer = window.setTimeout(() => {
+      const el = scrollRef.current?.querySelector(`[data-comment-id="${activeMatchId}"]`)
+      el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    }, 30)
+    return () => window.clearTimeout(timer)
+  }, [activeMatchId, thread, visibleTopCount])
+
+  const stepMatch = useCallback(
+    (delta: number) => {
+      if (matchIds.length === 0) return
+      setFindIdx((prev) => (prev + delta + matchIds.length) % matchIds.length)
+    },
+    [matchIds.length]
+  )
+
+  const jumpRootBranch = useCallback((direction: 1 | -1) => {
+    const container = scrollRef.current
+    if (!container) return
+    const roots = Array.from(container.querySelectorAll<HTMLElement>('[data-root-comment="true"]'))
+    if (roots.length === 0) return
+    const cRect = container.getBoundingClientRect()
+    const scrollTop = container.scrollTop
+    const tops = roots.map((el) => el.getBoundingClientRect().top - cRect.top + scrollTop)
+    let targetTop: number | null = null
+    if (direction === 1) {
+      targetTop = tops.find((t) => t > scrollTop + 16) ?? null
+    } else {
+      for (let i = tops.length - 1; i >= 0; i -= 1) {
+        if (tops[i] < scrollTop - 16) {
+          targetTop = tops[i]
+          break
+        }
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [lightbox])
+    if (targetTop !== null) {
+      container.scrollTo({ top: Math.max(0, targetTop - 8), behavior: 'smooth' })
+    }
+  }, [])
 
-  const openLightbox = useCallback((url: string, fallbackUrl?: string) => {
-    const next = { url, fallbackUrl }
-    setLastLightbox(next)
-    setLightbox(next)
+  const openLightbox = useCallback((items: LightboxItem[], index = 0) => {
+    setLightboxState({ items, index })
   }, [])
 
   const handleCopyLink = useCallback(async () => {
     if (!sharePermalink) return
-    let copied = false
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      try {
-        await navigator.clipboard.writeText(sharePermalink)
-        copied = true
-      } catch {
-        copied = false
-      }
-    }
-    if (!copied) {
-      const area = document.createElement('textarea')
-      area.value = sharePermalink
-      area.setAttribute('readonly', '')
-      area.style.position = 'absolute'
-      area.style.left = '-9999px'
-      document.body.appendChild(area)
-      area.select()
-      try {
-        copied = document.execCommand('copy')
-      } catch {
-        copied = false
-      }
-      document.body.removeChild(area)
-    }
+    const copied = await copyTextSafe(sharePermalink)
     if (copied) {
       setCopiedLink(true)
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
@@ -803,6 +1333,7 @@ export function ThreadPane({
     setSubmitting(false)
     if (res.ok) {
       setCommentText('')
+      setCommentPreview(false)
     } else {
       setCommentError(res.error || 'Could not post comment.')
     }
@@ -824,8 +1355,19 @@ export function ThreadPane({
     }
   }
 
+  const handleLoadRootMore = async () => {
+    if (!thread?.moreComments || !onLoadMoreComments || rootMoreLoading) return
+    setRootMoreLoading(true)
+    await onLoadMoreComments(thread.moreComments, true)
+    setRootMoreLoading(false)
+  }
+
   const showInboxReader = status === 'empty' && Boolean(inboxItem)
-  const headerTitle = post ? `r/${post.subreddit}` : showInboxReader && inboxItem ? inboxItem.subject : 'Reader'
+  const headerTitle = post
+    ? `r/${post.subreddit}`
+    : showInboxReader && inboxItem
+      ? inboxItem.subject
+      : 'Reader'
 
   return (
     <section className={`mrga-thread-pane density-${density}`} aria-label="Post and comments reader">
@@ -841,12 +1383,38 @@ export function ThreadPane({
               <IconArrowLeft />
             </button>
           )}
-          <span className="mrga-pane-title">{headerTitle}</span>
+          {post && onSelectSubreddit ? (
+            <button
+              type="button"
+              className="mrga-pane-title mrga-pane-title-btn"
+              onClick={() => onSelectSubreddit(post.subreddit)}
+            >
+              {headerTitle}
+            </button>
+          ) : (
+            <span className="mrga-pane-title">{headerTitle}</span>
+          )}
         </div>
 
         <div className="mrga-detail-actions">
           {fullPermalink && (
             <>
+              <button
+                type="button"
+                className="mrga-icon-btn"
+                aria-label="Find in comments"
+                aria-pressed={findOpen}
+                title="Find in comments (Cmd/Ctrl+F)"
+                onClick={() => {
+                  setFindOpen((prev) => {
+                    const next = !prev
+                    if (next) window.setTimeout(() => findInputRef.current?.focus(), 20)
+                    return next
+                  })
+                }}
+              >
+                <IconSearch width={15} height={15} />
+              </button>
               <button
                 type="button"
                 className="mrga-icon-btn"
@@ -882,7 +1450,63 @@ export function ThreadPane({
         </div>
       </div>
 
-      <div className="mrga-thread-scroll">
+      {findOpen && post && (
+        <div className="mrga-find-bar" role="search" aria-label="Find in comments">
+          <IconSearch width={13} height={13} />
+          <input
+            ref={findInputRef}
+            type="text"
+            className="mrga-find-input"
+            placeholder="Find in comments..."
+            value={findQuery}
+            onChange={(event) => setFindQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                stepMatch(event.shiftKey ? -1 : 1)
+              } else if (event.key === 'Escape') {
+                event.preventDefault()
+                setFindOpen(false)
+              }
+            }}
+          />
+          <span className="mrga-find-count">
+            {findQuery.trim()
+              ? matchIds.length > 0
+                ? `${(findIdx % matchIds.length) + 1} / ${matchIds.length}`
+                : '0 / 0'
+              : ''}
+          </span>
+          <button
+            type="button"
+            className="mrga-icon-btn mrga-find-btn"
+            aria-label="Previous match"
+            disabled={matchIds.length === 0}
+            onClick={() => stepMatch(-1)}
+          >
+            <IconChevronUp width={14} height={14} />
+          </button>
+          <button
+            type="button"
+            className="mrga-icon-btn mrga-find-btn"
+            aria-label="Next match"
+            disabled={matchIds.length === 0}
+            onClick={() => stepMatch(1)}
+          >
+            <IconChevronDown width={14} height={14} />
+          </button>
+          <button
+            type="button"
+            className="mrga-icon-btn mrga-find-btn"
+            aria-label="Close find"
+            onClick={() => setFindOpen(false)}
+          >
+            <IconClose width={13} height={13} />
+          </button>
+        </div>
+      )}
+
+      <div className="mrga-thread-scroll" ref={scrollRef}>
         {status === 'empty' && !inboxItem && (
           <div className="mrga-thread-empty">
             <div className="mrga-state-card">
@@ -892,7 +1516,7 @@ export function ThreadPane({
                 scroll position intact.
               </p>
               <p className="mrga-field-help">
-                Keyboard: J and K to move, Enter or O to open, U and D to vote, ? for help.
+                Keyboard: J/K to move, Enter/O to open, U/D to vote, H to hide, ? for help.
               </p>
             </div>
           </div>
@@ -902,8 +1526,20 @@ export function ThreadPane({
           <article className="mrga-article">
             <header className="mrga-article-header">
               <div className="mrga-post-meta">
-                <span>u/{inboxItem.author}</span>
-                {inboxItem.subreddit && <span className="mrga-post-sub">r/{inboxItem.subreddit}</span>}
+                {onSelectUser && inboxItem.author && inboxItem.author !== '[deleted]' ? (
+                  <button
+                    type="button"
+                    className="mrga-meta-link-btn"
+                    onClick={() => onSelectUser(inboxItem.author)}
+                  >
+                    u/{inboxItem.author}
+                  </button>
+                ) : (
+                  <span>u/{inboxItem.author}</span>
+                )}
+                {inboxItem.subreddit && (
+                  <span className="mrga-post-sub">r/{inboxItem.subreddit}</span>
+                )}
                 {inboxItem.createdUtc > 0 && <span>{formatRelativeTime(inboxItem.createdUtc)}</span>}
               </div>
 
@@ -981,11 +1617,33 @@ export function ThreadPane({
           <article className="mrga-article">
             <header className="mrga-article-header">
               <div className="mrga-post-meta">
-                <span className="mrga-post-sub">r/{post.subreddit}</span>
-                <span>u/{post.author}</span>
+                {onSelectSubreddit ? (
+                  <button
+                    type="button"
+                    className="mrga-post-sub-btn"
+                    onClick={() => onSelectSubreddit(post.subreddit)}
+                  >
+                    r/{post.subreddit}
+                  </button>
+                ) : (
+                  <span className="mrga-post-sub">r/{post.subreddit}</span>
+                )}
+                {onSelectUser && post.author && post.author !== '[deleted]' ? (
+                  <button
+                    type="button"
+                    className="mrga-meta-link-btn"
+                    onClick={() => onSelectUser(post.author)}
+                  >
+                    u/{post.author}
+                  </button>
+                ) : (
+                  <span>u/{post.author}</span>
+                )}
                 {post.createdUtc > 0 && <span>{formatRelativeTime(post.createdUtc)}</span>}
                 {post.domain && <span>{post.domain}</span>}
                 {post.flairText && <span className="mrga-flair">{post.flairText}</span>}
+                {post.over18 && <span className="mrga-nsfw-tag">NSFW</span>}
+                {post.spoiler && <span className="mrga-spoiler-tag">Spoiler</span>}
               </div>
 
               <h2 className="mrga-article-title">{post.title}</h2>
@@ -1031,14 +1689,32 @@ export function ThreadPane({
                   {copiedLink ? <IconCheck width={14} height={14} /> : <IconLink width={14} height={14} />}
                   <span>{copiedLink ? 'Copied' : 'Copy link'}</span>
                 </button>
+
+                {onHidePost && (
+                  <button
+                    type="button"
+                    className="mrga-btn"
+                    aria-label="Hide post"
+                    title="Hide post (H)"
+                    onClick={onHidePost}
+                  >
+                    <IconEyeOff width={14} height={14} />
+                    <span>Hide</span>
+                  </button>
+                )}
               </div>
             </header>
 
             <PostMedia
               post={post}
-              pausedExternally={mediaPaused || Boolean(lightbox)}
+              blurNsfw={blurNsfw}
+              blurSpoilers={blurSpoilers}
+              videoAutoplay={videoAutoplay}
+              pausedExternally={mediaPaused || Boolean(lightboxState)}
               onOpenExternal={onOpenExternal}
               onOpenLightbox={openLightbox}
+              onCopyImage={onCopyImage}
+              onSaveMedia={onSaveMedia}
               onResolveRedgifs={resolveRedgifsFn}
             />
 
@@ -1050,7 +1726,20 @@ export function ThreadPane({
 
             <section className="mrga-comments-section" aria-label="Comments">
               <div className="mrga-comments-header">
-                <h3>Comments ({post.numComments})</h3>
+                <div className="mrga-comments-title-group">
+                  <h3>Comments ({post.numComments})</h3>
+                  {thread.comments.length > 1 && (
+                    <button
+                      type="button"
+                      className="mrga-btn mrga-btn-sm"
+                      title="Jump to next top-level comment (N)"
+                      onClick={() => jumpRootBranch(1)}
+                    >
+                      <IconChevronDown width={12} height={12} />
+                      <span>Next branch</span>
+                    </button>
+                  )}
+                </div>
                 <div className="mrga-sort-tabs" role="group" aria-label="Comment sort">
                   {COMMENT_SORTS.map((opt) => (
                     <button
@@ -1067,17 +1756,48 @@ export function ThreadPane({
               </div>
 
               <form className="mrga-reply-form mrga-top-comment-form" onSubmit={handleTopComment}>
-                <label className="sr-only" htmlFor="mrga-new-comment">
-                  Add a comment
-                </label>
-                <textarea
-                  id="mrga-new-comment"
-                  className="mrga-textarea"
-                  rows={3}
-                  value={commentText}
-                  placeholder="Write a comment..."
-                  onChange={(event) => setCommentText(event.target.value)}
-                />
+                <div className="mrga-compose-bar">
+                  <label className="sr-only" htmlFor="mrga-new-comment">
+                    Add a comment
+                  </label>
+                  <span className="mrga-field-help">Markdown supported</span>
+                  <div className="mrga-segmented" role="group" aria-label="Comment mode">
+                    <button
+                      type="button"
+                      className="mrga-segmented-btn"
+                      aria-pressed={!commentPreview}
+                      onClick={() => setCommentPreview(false)}
+                    >
+                      Write
+                    </button>
+                    <button
+                      type="button"
+                      className="mrga-segmented-btn"
+                      aria-pressed={commentPreview}
+                      onClick={() => setCommentPreview(true)}
+                    >
+                      Preview
+                    </button>
+                  </div>
+                </div>
+                {commentPreview ? (
+                  <div className="mrga-md-preview">
+                    {commentText.trim() ? (
+                      <MarkdownText text={commentText} onOpenExternal={onOpenExternal} />
+                    ) : (
+                      <span className="mrga-field-help">Nothing to preview yet.</span>
+                    )}
+                  </div>
+                ) : (
+                  <textarea
+                    id="mrga-new-comment"
+                    className="mrga-textarea"
+                    rows={3}
+                    value={commentText}
+                    placeholder="Write a comment..."
+                    onChange={(event) => setCommentText(event.target.value)}
+                  />
+                )}
                 {commentError && <p className="mrga-form-error">{commentError}</p>}
                 <div className="mrga-state-actions">
                   <button
@@ -1111,8 +1831,17 @@ export function ThreadPane({
                     <CommentNode
                       key={comment.id}
                       comment={comment}
+                      isRoot
+                      currentUsername={currentUsername}
+                      activeMatchId={activeMatchId}
+                      matchIdSet={matchIdSet}
+                      forceExpandedIds={forceExpandedIds}
                       onVoteComment={onVoteComment}
                       onSubmitComment={onSubmitComment}
+                      onEditComment={onEditComment}
+                      onDeleteComment={onDeleteComment}
+                      onLoadMoreComments={onLoadMoreComments}
+                      onSelectUser={onSelectUser}
                       onOpenExternal={onOpenExternal}
                       onOpenLightbox={openLightbox}
                     />
@@ -1128,6 +1857,22 @@ export function ThreadPane({
                       </button>
                     </div>
                   )}
+                  {visibleTopCount >= thread.comments.length &&
+                    thread.moreComments &&
+                    onLoadMoreComments && (
+                      <div className="mrga-state-actions">
+                        <button
+                          type="button"
+                          className="mrga-btn"
+                          disabled={rootMoreLoading}
+                          onClick={() => void handleLoadRootMore()}
+                        >
+                          {rootMoreLoading
+                            ? 'Loading more comments...'
+                            : `Load more comments (${thread.moreComments.count})`}
+                        </button>
+                      </div>
+                    )}
                 </div>
               )}
             </section>
@@ -1135,41 +1880,25 @@ export function ThreadPane({
         )}
       </div>
 
-      {lightboxMounted && lastLightbox && (
-        <div
-          className="mrga-lightbox"
-          data-state={lightboxState}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Image preview"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setLightbox(null)
-          }}
-        >
-          <button
-            type="button"
-            className="mrga-icon-btn mrga-lightbox-close"
-            aria-label="Close image preview"
-            onClick={() => setLightbox(null)}
-          >
-            <IconClose />
-          </button>
-          <img
-            src={lastLightbox.url}
-            alt={post?.title || 'Preview'}
-            decoding="async"
-            className="mrga-lightbox-img"
-            referrerPolicy="no-referrer"
-            onError={() => {
-              if (lastLightbox.fallbackUrl && lastLightbox.fallbackUrl !== lastLightbox.url) {
-                const next = { url: lastLightbox.fallbackUrl }
-                setLastLightbox(next)
-                setLightbox((prev) => (prev ? next : prev))
-              }
-            }}
-          />
-        </div>
-      )}
+      <Lightbox
+        open={Boolean(lightboxState)}
+        items={lightboxState?.items ?? []}
+        initialIndex={lightboxState?.index ?? 0}
+        alt={post?.title || 'Preview'}
+        suggestedName={post ? `${post.subreddit}-${post.id}` : 'mrga-image'}
+        onCopyImage={onCopyImage}
+        onSaveImage={
+          onSaveMedia
+            ? (url, suggestedName) =>
+                onSaveMedia({
+                  url,
+                  kind: /\.gif(?:$|\?)/i.test(url) ? 'gif' : 'image',
+                  suggestedName
+                })
+            : undefined
+        }
+        onClose={() => setLightboxState(null)}
+      />
     </section>
   )
 }

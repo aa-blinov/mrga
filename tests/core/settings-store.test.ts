@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_SETTINGS,
+  normalizeDomainFilter,
+  normalizeTextFilter,
+  recordHiddenPostId,
+  recordReadPostId,
   recordRecentSubreddit,
   sanitizeSettings,
   toggleFavorite
@@ -57,5 +61,34 @@ describe('settings-store', () => {
 
     s = recordRecentSubreddit(s, 'science', 3)
     expect(s.recentSubreddits).toEqual(['science', 'design', 'hardware'])
+  })
+
+  it('sanitizes v1.1 media, mute filters, and bounded read/hidden post ID lists', () => {
+    const out = sanitizeSettings({
+      blurNsfw: false,
+      blurSpoilers: false,
+      videoAutoplay: 'click-to-play',
+      mutedSubreddits: ['r/Politics', 'politics'],
+      mutedDomains: ['https://www.Example.COM/foo', 'example.com'],
+      mutedKeywords: ['  AI   Hype ', 'ai hype'],
+      mutedFlairs: ['Meme', 'meme'],
+      readPostIds: ['p1', 'p2', 'p1'],
+      hiddenPostIds: ['h1', 'h2', '']
+    })
+
+    expect(out.blurNsfw).toBe(false)
+    expect(out.blurSpoilers).toBe(false)
+    expect(out.videoAutoplay).toBe('click-to-play')
+    expect(out.mutedSubreddits).toEqual(['politics'])
+    expect(out.mutedDomains).toEqual(['example.com'])
+    expect(out.mutedKeywords).toEqual(['ai hype'])
+    expect(out.mutedFlairs).toEqual(['meme'])
+    expect(out.readPostIds).toEqual(['p1', 'p2'])
+    expect(out.hiddenPostIds).toEqual(['h1', 'h2'])
+
+    expect(normalizeDomainFilter('https://www.Sub.Example.com/path?a=1')).toBe('sub.example.com')
+    expect(normalizeTextFilter('  Hello   World  ')).toBe('hello world')
+    expect(recordReadPostId(['a', 'b'], 'c', 2)).toEqual(['b', 'c'])
+    expect(recordHiddenPostId(['a', 'b'], 'a', 2)).toEqual(['b', 'a'])
   })
 })

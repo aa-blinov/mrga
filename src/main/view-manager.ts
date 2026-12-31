@@ -1,4 +1,4 @@
-import { BrowserWindow, WebContentsView, session, shell } from 'electron'
+import { app, BrowserWindow, WebContentsView, session, shell } from 'electron'
 import {
   computeLayoutBounds,
   computeResponsiveSidebarWidth
@@ -9,11 +9,21 @@ import type {
   CommentSort,
   FeedPageResult,
   FeedSort,
+  FeedTimeRange,
   InboxFilter,
+  RedditComment,
   RedditCustomFeed,
   RedgifsResolveResult,
+  SaveMediaParams,
+  SaveMediaResult,
+  SubmitPostParams,
+  SubmitPostResult,
+  SubredditAbout,
   SubredditSuggestion,
-  ThreadResult
+  ThreadResult,
+  UpdateCheckResult,
+  UserProfileResult,
+  UserProfileTab
 } from '../core/reddit-types'
 import {
   normalizeSubredditName,
@@ -34,9 +44,11 @@ import {
   type NavSection
 } from '../core/url-router'
 import { IPC, type ActiveThreadState, type ShellCommand, type ShellStateSnapshot } from '../shared/ipc'
+import { copyImageToClipboard, saveMediaToDisk } from './media-actions'
 import { RedditService } from './reddit-service'
 import { RedgifsResolver } from './redgifs-resolver'
 import { loadPersistedSettings, savePersistedSettings } from './settings-persistence'
+import { checkLatestRelease } from './update-checker'
 
 type SignInStage = 'idle' | 'bootstrapping' | 'login'
 
@@ -59,10 +71,15 @@ export class ViewManager {
   private accountLoading = true
   private activeSection: NavSection | null = 'home'
   private activeSubreddit: string | null = null
+  private activeFlair: string | null = null
   private activeCustomFeed: RedditCustomFeed | null = null
   private activeQuery: string | null = null
+  private activeUser: string | null = null
+  private activeUserTab: UserProfileTab = 'overview'
   private feedSort: FeedSort = 'best'
+  private feedTimeRange: FeedTimeRange = 'week'
   private feedUrl = 'https://old.reddit.com/best/'
+  private updateInfo: UpdateCheckResult | null = null
   private thread: ActiveThreadState = {
     url: null,
     title: '',
@@ -213,6 +230,18 @@ export class ViewManager {
 
   public start(): void {
     void this.syncAccount()
+    if (!process.env.MRGA_SMOKE_SCREENSHOT) {
+      void this.checkUpdates(false)
+    }
+  }
+
+  public async checkUpdates(force = false): Promise<UpdateCheckResult | null> {
+    const info = await checkLatestRelease(app.getVersion(), force)
+    if (info && !this.isDestroyed && !this.win.isDestroyed()) {
+      this.updateInfo = info
+      this.emitState()
+    }
+    return info
   }
 
   private async syncAccount(): Promise<void> {
@@ -246,9 +275,13 @@ export class ViewManager {
       accountLoading: this.accountLoading,
       activeSection: this.activeSection,
       activeSubreddit: this.activeSubreddit,
+      activeFlair: this.activeFlair,
       activeCustomFeed: this.activeCustomFeed,
       activeQuery: this.activeQuery,
+      activeUser: this.activeUser,
+      activeUserTab: this.activeUserTab,
       feedSort: this.feedSort,
+      feedTimeRange: this.feedTimeRange,
       feedUrl: this.feedUrl,
       thread: this.thread,
       focusMode: this.focusMode,
@@ -257,7 +290,8 @@ export class ViewManager {
       authRequired: this.authRequired,
       signingIn: this.signInStage !== 'idle',
       isNarrow: this.isNarrow,
-      platform: process.platform
+      platform: process.platform,
+      updateInfo: this.updateInfo
     }
   }
 
@@ -383,9 +417,11 @@ export class ViewManager {
         {
           section: this.activeSection,
           subreddit: this.activeSubreddit,
+          flair: this.activeFlair,
           customFeed: this.activeCustomFeed,
           query: this.activeQuery,
           sort: this.feedSort,
+          timeRange: this.feedTimeRange,
           after: params?.after ?? null,
           inboxFilter: params?.inboxFilter,
           username: this.account.username
@@ -614,14 +650,100 @@ export class ViewManager {
     return this.redditService.submitComment(parentFullname, text)
   }
 
+  public async fetchMoreComments(
+    linkFullname: string,
+    children: string[],
+    sort: CommentSort,
+    parentFullname: string,
+    depth: number
+  ): Promise<RedditComment[]> {
+    return this.redditService.fetchMoreComments(linkFullname, children, sort, parentFullname, depth)
+  }
+
+  public async fetchUserProfile(
+    username: string,
+    tab: UserProfileTab,
+    after?: string | null
+  ): Promise<UserProfileResult> {
+    return this.redditService.fetchUserProfile(username, tab, after)
+  }
+
+  public async fetchSubredditAbout(subreddit: string): Promise<SubredditAbout> {
+    return this.redditService.fetchSubredditAbout(subreddit)
+  }
+
+  public async hidePost(fullname: string, hide: boolean): Promise<{ ok: boolean }> {
+    return this.redditService.hidePost(fullname, hide)
+  }
+
+  public async editComment(
+    fullname: string,
+    text: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    return this.redditService.editComment(fullname, text)
+  }
+
+  public async deleteThing(fullname: string): Promise<{ ok: boolean; error?: string }> {
+    return this.redditService.deleteThing(fullname)
+  }
+
+  public async submitPost(params: SubmitPostParams): Promise<SubmitPostResult> {
+    return this.redditService.submitPost(params)
+  }
+
+  public async saveMedia(params: SaveMediaParams): Promise<SaveMediaResult> {
+    return saveMediaToDisk(this.win, this.partitionSession, this.cleanUA, params)
+  }
+
+  public async copyImage(url: string): Promise<{ ok: boolean; error?: string }> {
+    return copyImageToClipboard(this.partitionSession, this.cleanUA, url)
+  }
+
+  public async signOut(): Promise<void> {
+    this.signInStage = 'idle'
+    this.modernOverlayUrl = null
+    this.destroyModernView()
+    this.redditService.clearAuth()
+    this.activeFeedAbort?.abort()
+    this.activeThreadAbort?.abort()
+    try {
+      await this.partitionSession.clearStorageData({ storages: ['cookies', 'localstorage'] })
+    } catch {
+      // Fallback cleanup below
+    }
+    try {
+      const redditCookies = await this.partitionSession.cookies.get({ domain: 'reddit.com' })
+      for (const cookie of redditCookies) {
+        const domain = cookie.domain?.startsWith('.') ? cookie.domain.slice(1) : cookie.domain
+        if (!domain) continue
+        const protocol = cookie.secure ? 'https:' : 'http:'
+        await this.partitionSession.cookies
+          .remove(`${protocol}//${domain}${cookie.path || '/'}`, cookie.name)
+          .catch(() => undefined)
+      }
+    } catch {
+      // Ignore partial cookie cleanup failure
+    }
+    this.account = { loggedIn: false, username: null, unreadCount: 0, subreddits: [], customFeeds: [] }
+    this.authRequired = true
+    this.activeUser = null
+    this.activeFlair = null
+    this.thread = { url: null, title: '', status: 'empty', errorMessage: null }
+    this.focusMode = false
+    this.updateBounds()
+    this.emitState()
+  }
+
   public navigateSection(section: NavSection): void {
     this.signInStage = 'idle'
     this.modernOverlayUrl = null
     this.destroyModernView()
     this.activeSection = section
     this.activeSubreddit = null
+    this.activeFlair = null
     this.activeCustomFeed = null
     this.activeQuery = null
+    this.activeUser = null
     this.feedUrl = buildSectionUrl(section, this.account.username, 'old.reddit.com')
     this.updateBounds()
     this.emitState()
@@ -634,6 +756,8 @@ export class ViewManager {
     this.activeSection = null
     this.activeCustomFeed = null
     this.activeQuery = null
+    this.activeUser = null
+    this.activeFlair = null
     const clean = subreddit.trim().replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '').toLowerCase()
     this.activeSubreddit = clean || null
     this.settings = recordRecentSubreddit(this.settings, clean)
@@ -653,7 +777,9 @@ export class ViewManager {
     this.destroyModernView()
     this.activeSection = null
     this.activeSubreddit = null
+    this.activeFlair = null
     this.activeQuery = null
+    this.activeUser = null
     const cleanPath = `/${feed.path.trim().replace(/^\/+|\/+$/g, '')}/`
     this.activeCustomFeed = { ...feed, path: cleanPath }
     this.feedUrl = `https://old.reddit.com${cleanPath}`
@@ -667,15 +793,51 @@ export class ViewManager {
     this.destroyModernView()
     this.activeSection = null
     this.activeSubreddit = null
+    this.activeFlair = null
     this.activeCustomFeed = null
+    this.activeUser = null
     this.activeQuery = query.trim() || null
     this.feedUrl = buildSubredditUrl(query, undefined, 'old.reddit.com')
     this.updateBounds()
     this.emitState()
   }
 
+  public navigateUser(username: string, tab: UserProfileTab = 'overview'): void {
+    this.signInStage = 'idle'
+    this.modernOverlayUrl = null
+    this.destroyModernView()
+    this.activeSection = null
+    this.activeSubreddit = null
+    this.activeFlair = null
+    this.activeCustomFeed = null
+    this.activeQuery = null
+    const clean = username.trim().replace(/^\/?(?:u|user)\//i, '').replace(/\/+$/g, '')
+    this.activeUser = clean || null
+    this.activeUserTab = tab
+    this.feedUrl = clean
+      ? `https://old.reddit.com/user/${encodeURIComponent(clean)}/${tab}/`
+      : 'https://old.reddit.com/best/'
+    this.updateBounds()
+    this.emitState()
+  }
+
+  public setUserTab(tab: UserProfileTab): void {
+    this.activeUserTab = tab
+    this.emitState()
+  }
+
   public setSort(sort: FeedSort): void {
     this.feedSort = sort
+    this.emitState()
+  }
+
+  public setTimeRange(range: FeedTimeRange): void {
+    this.feedTimeRange = range
+    this.emitState()
+  }
+
+  public setFlairFilter(flair: string | null): void {
+    this.activeFlair = flair?.trim() || null
     this.emitState()
   }
 

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatCompactScore } from '@core/reddit-parser'
 import type { RedditCustomFeed, SubredditSuggestion } from '@core/reddit-types'
+import { parseInternalRedditTarget } from '@core/url-router'
 import { useAnimatedPresence } from '../hooks/useAnimatedPresence'
 import { IconClose } from './Icons'
 
@@ -12,6 +13,8 @@ export interface QuickSwitcherProps {
   recentSubreddits: string[]
   onSelectSubreddit: (subreddit: string) => void
   onSelectCustomFeed?: (feed: RedditCustomFeed) => void
+  onSelectUser?: (username: string) => void
+  onOpenThread?: (permalink: string, title: string) => void
   onSearchSubreddits?: (query: string) => Promise<SubredditSuggestion[]>
   onSearch: (query: string) => void
   onClose: () => void
@@ -29,6 +32,8 @@ export function QuickSwitcher({
   recentSubreddits,
   onSelectSubreddit,
   onSelectCustomFeed,
+  onSelectUser,
+  onOpenThread,
   onSearchSubreddits,
   onSearch,
   onClose
@@ -56,14 +61,22 @@ export function QuickSwitcher({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [open, onClose])
 
+  const parsedTarget = useMemo(() => parseInternalRedditTarget(query), [query])
+
   useEffect(() => {
     if (!open || !onSearchSubreddits) {
       setRemoteResults([])
       setSearching(false)
       return
     }
+    if (parsedTarget?.kind === 'thread' || parsedTarget?.kind === 'user') {
+      searchSeqRef.current += 1
+      setRemoteResults([])
+      setSearching(false)
+      return
+    }
     const cleanQuery = query.trim().replace(/^\/?r\//i, '')
-    if (cleanQuery.length < 2) {
+    if (cleanQuery.length < 2 || /^https?:\/\//i.test(cleanQuery)) {
       searchSeqRef.current += 1
       setRemoteResults([])
       setSearching(false)
@@ -89,7 +102,7 @@ export function QuickSwitcher({
     }, 180)
 
     return () => window.clearTimeout(timer)
-  }, [open, query, onSearchSubreddits])
+  }, [open, query, parsedTarget, onSearchSubreddits])
 
   const localSubSet = useMemo(() => {
     const set = new Set<string>()
@@ -159,9 +172,27 @@ export function QuickSwitcher({
 
   const trimmedQuery = query.trim()
 
+  const activateTarget = () => {
+    if (!parsedTarget) return false
+    if (parsedTarget.kind === 'thread' && onOpenThread) {
+      onOpenThread(parsedTarget.permalink, 'Reddit Thread')
+      return true
+    }
+    if (parsedTarget.kind === 'user' && onSelectUser) {
+      onSelectUser(parsedTarget.username)
+      return true
+    }
+    if (parsedTarget.kind === 'subreddit') {
+      onSelectSubreddit(parsedTarget.subreddit)
+      return true
+    }
+    return false
+  }
+
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
     if (!trimmedQuery) return
+    if (activateTarget()) return
     if (/\s/.test(trimmedQuery)) {
       onSearch(trimmedQuery)
       return
@@ -203,17 +234,38 @@ export function QuickSwitcher({
 
         <form className="mrga-modal-body" onSubmit={handleSubmit}>
           <div className="mrga-field">
-            <label htmlFor="mrga-switcher-input">Jump to subreddit or search Reddit</label>
+            <label htmlFor="mrga-switcher-input">
+              Jump to subreddit, u/user, post URL, or search
+            </label>
             <input
               ref={inputRef}
               id="mrga-switcher-input"
               className="mrga-input"
               type="text"
               value={query}
-              placeholder="r/programming or search query"
+              placeholder="r/programming, u/name, Reddit URL, or query"
               onChange={(event) => setQuery(event.target.value)}
             />
           </div>
+
+          {parsedTarget &&
+            ((parsedTarget.kind === 'thread' && onOpenThread) ||
+              (parsedTarget.kind === 'user' && onSelectUser)) && (
+              <button
+                type="button"
+                className="mrga-option-btn mrga-switcher-search-btn"
+                onClick={() => void activateTarget()}
+              >
+                <span>
+                  {parsedTarget.kind === 'thread'
+                    ? `Open thread ${parsedTarget.permalink}`
+                    : `Open profile u/${parsedTarget.username}`}
+                </span>
+                <span className="mrga-option-meta">
+                  {parsedTarget.kind === 'thread' ? 'Thread' : 'User'}
+                </span>
+              </button>
+            )}
 
           {items.length > 0 && (
             <ul className="mrga-option-list" aria-label="Matching subreddits">
@@ -264,7 +316,7 @@ export function QuickSwitcher({
             </div>
           )}
 
-          {trimmedQuery && (
+          {trimmedQuery && !parsedTarget && (
             <button
               type="button"
               className="mrga-option-btn mrga-switcher-search-btn"
@@ -275,11 +327,11 @@ export function QuickSwitcher({
             </button>
           )}
 
-          {items.length === 0 && !searching && uniqueRemoteResults.length === 0 && (
+          {items.length === 0 && !searching && uniqueRemoteResults.length === 0 && !parsedTarget && (
             <p className="mrga-field-help">
               {trimmedQuery
                 ? 'Press Enter to open this subreddit or search Reddit.'
-                : 'Type a subreddit name or search query and press Enter.'}
+                : 'Type a subreddit name, u/user, Reddit URL, or search query.'}
             </p>
           )}
         </form>

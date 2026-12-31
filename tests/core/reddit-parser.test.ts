@@ -9,11 +9,15 @@ import {
   isExternalDomain,
   MAX_FEED_POSTS,
   mergeFeedPosts,
+  mergeLoadedMoreComments,
   parseCustomFeeds,
   parseFeedListing,
   parseInboxListing,
+  parseMoreChildrenResponse,
+  parseSubredditAbout,
   parseSubredditSearch,
-  parseThreadResponse
+  parseThreadResponse,
+  parseUserProfileListing
 } from '@core/reddit-parser'
 
 describe('reddit-parser', () => {
@@ -1319,6 +1323,7 @@ describe('reddit-parser', () => {
       saved: false,
       stickied: false,
       over18: false,
+      spoiler: false,
       media: { kind: 'none' as const }
     })
 
@@ -1455,6 +1460,243 @@ describe('reddit-parser', () => {
           'https://v.redd.it/vid3/CMAF_AUDIO_128.mp4'
         ]
       })
+    })
+  })
+
+  describe('v1.1 parsers', () => {
+    it('parses spoiler flag and more comments stubs in threads', () => {
+      const raw = [
+        {
+          data: {
+            children: [
+              {
+                kind: 't3',
+                data: {
+                  id: 'sp1',
+                  name: 't3_sp1',
+                  title: 'Spoiler thread',
+                  spoiler: true,
+                  permalink: '/r/movies/comments/sp1/spoiler/'
+                }
+              }
+            ]
+          }
+        },
+        {
+          data: {
+            children: [
+              {
+                kind: 't1',
+                data: {
+                  id: 'c1',
+                  name: 't1_c1',
+                  author: 'alice',
+                  body: 'Top',
+                  depth: 0,
+                  replies: {
+                    data: {
+                      children: [
+                        {
+                          kind: 'more',
+                          data: {
+                            count: 3,
+                            depth: 1,
+                            parent_id: 't1_c1',
+                            children: ['m1', 'm2', 'm3']
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                kind: 'more',
+                data: {
+                  count: 2,
+                  depth: 0,
+                  parent_id: 't3_sp1',
+                  children: ['r1', 'r2']
+                }
+              }
+            ]
+          }
+        }
+      ]
+
+      const thread = parseThreadResponse(raw, 'confidence')
+      expect(thread.post.spoiler).toBe(true)
+      expect(thread.comments[0].moreChildren).toEqual({
+        count: 3,
+        children: ['m1', 'm2', 'm3'],
+        parentFullname: 't1_c1',
+        depth: 1
+      })
+      expect(thread.moreComments).toEqual({
+        count: 2,
+        children: ['r1', 'r2'],
+        parentFullname: 't3_sp1',
+        depth: 0
+      })
+
+      const loaded = parseMoreChildrenResponse(
+        {
+          json: {
+            data: {
+              things: [
+                {
+                  kind: 't1',
+                  data: { id: 'm1', name: 't1_m1', parent_id: 't1_c1', author: 'bob', body: 'Loaded 1' }
+                },
+                {
+                  kind: 't1',
+                  data: { id: 'm2', name: 't1_m2', parent_id: 't1_m1', author: 'carol', body: 'Nested 2' }
+                }
+              ]
+            }
+          }
+        },
+        't1_c1',
+        1
+      )
+      expect(loaded).toHaveLength(1)
+      expect(loaded[0].replies[0].id).toBe('m2')
+
+      const merged = mergeLoadedMoreComments(thread.comments, 't1_c1', loaded, ['m3'])
+      expect(merged[0].replies).toHaveLength(1)
+      expect(merged[0].moreChildren?.children).toEqual(['m3'])
+    })
+
+    it('parses live old.reddit.com HTML-wrapped morechildren payloads', () => {
+      const loaded = parseMoreChildrenResponse(
+        {
+          json: {
+            errors: [],
+            data: {
+              things: [
+                {
+                  kind: 't1',
+                  data: {
+                    id: 't1_abc123',
+                    parent: 't1_root1',
+                    contentText: 'First HTML-wrapped reply',
+                    content: `<div class="thing id-t1_abc123 comment" data-fullname="t1_abc123" data-author="Dminik" data-permalink="/r/rust/comments/p1/title/abc123/"><div class="entry unvoted"><p class="tagline"><a class="author submitter">Dminik</a><span class="score unvoted" title="32">32 points</span><time datetime="2026-12-31T10:04:29+00:00" class="live-timestamp">1 hour ago</time></p></div></div>`
+                  }
+                },
+                {
+                  kind: 't1',
+                  data: {
+                    id: 't1_def456',
+                    parent: 't1_abc123',
+                    contentText: 'Nested HTML-wrapped reply',
+                    content: `<div class="thing id-t1_def456 comment" data-fullname="t1_def456" data-author="mod_alice" data-permalink="/r/rust/comments/p1/title/def456/"><div class="entry likes"><p class="tagline"><a class="author moderator">mod_alice</a><span class="score unvoted" title="10">10 points</span><time datetime="2026-12-31T10:05:00+00:00" class="live-timestamp">1 hour ago</time></p></div></div>`
+                  }
+                }
+              ]
+            }
+          }
+        },
+        't1_root1',
+        2
+      )
+
+      expect(loaded).toHaveLength(1)
+      expect(loaded[0]).toMatchObject({
+        id: 'abc123',
+        fullname: 't1_abc123',
+        author: 'Dminik',
+        body: 'First HTML-wrapped reply',
+        score: 32,
+        likes: null,
+        isSubmitter: true,
+        distinguished: null,
+        depth: 2,
+        permalink: '/r/rust/comments/p1/title/abc123/'
+      })
+      expect(loaded[0].createdUtc).toBe(Math.floor(Date.parse('2026-12-31T10:04:29+00:00') / 1000))
+      expect(loaded[0].replies).toHaveLength(1)
+      expect(loaded[0].replies[0]).toMatchObject({
+        id: 'def456',
+        fullname: 't1_def456',
+        author: 'mod_alice',
+        body: 'Nested HTML-wrapped reply',
+        score: 11,
+        likes: true,
+        distinguished: 'moderator',
+        depth: 3
+      })
+    })
+
+    it('parses subreddit about, rules, and flairs cleanly', () => {
+      const about = parseSubredditAbout(
+        {
+          data: {
+            display_name: 'rust',
+            title: 'The Rust Language',
+            public_description: 'Systems programming.',
+            subscribers: 320000,
+            accounts_active: 420,
+            over18: false
+          }
+        },
+        {
+          rules: [{ short_name: 'Be constructive', description: 'Stay polite.', kind: 'all' }]
+        },
+        [
+          { id: 'f1', text: 'News', text_color: 'dark', background_color: '#ffd635' },
+          { id: 'f2', text: 'news' }
+        ],
+        'fallback'
+      )
+      expect(about.name).toBe('rust')
+      expect(about.subscribers).toBe(320000)
+      expect(about.rules).toHaveLength(1)
+      expect(about.flairs).toEqual([
+        { id: 'f1', text: 'News', textColor: 'dark', backgroundColor: '#ffd635' }
+      ])
+    })
+
+    it('parses user profile listing with mixed posts and comments', () => {
+      const profile = parseUserProfileListing(
+        {
+          data: {
+            after: 't1_next',
+            children: [
+              {
+                kind: 't3',
+                data: { id: 'p1', name: 't3_p1', title: 'My post', subreddit: 'rust', permalink: '/r/rust/comments/p1/my_post/' }
+              },
+              {
+                kind: 't1',
+                data: {
+                  id: 'c1',
+                  name: 't1_c1',
+                  author: 'alice',
+                  body: 'My comment',
+                  score: 9,
+                  subreddit: 'rust',
+                  link_id: 't3_p9',
+                  link_title: 'Parent post',
+                  permalink: '/r/rust/comments/p9/parent/c1/'
+                }
+              }
+            ]
+          }
+        },
+        { data: { name: 'alice', link_karma: 1200, comment_karma: 3400, created_utc: 1600000000 } },
+        'alice',
+        'overview'
+      )
+      expect(profile.username).toBe('alice')
+      expect(profile.linkKarma).toBe(1200)
+      expect(profile.commentKarma).toBe(3400)
+      expect(profile.after).toBe('t1_next')
+      expect(profile.items).toHaveLength(2)
+      expect(profile.items[0].kind).toBe('post')
+      expect(profile.items[1].kind).toBe('comment')
+      if (profile.items[1].kind === 'comment') {
+        expect(profile.items[1].comment.linkPermalink).toBe('/r/rust/comments/p9/')
+      }
     })
   })
 })

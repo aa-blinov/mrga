@@ -12,7 +12,16 @@ import {
 import { isAllowedPermission, isSafeAppNavigation } from '../core/app-security'
 import { computeInitialWindowSize } from '../core/layout-bounds'
 import type { AccountSnapshot } from '../core/reddit-dom'
-import type { CommentSort, FeedSort, InboxFilter, RedditCustomFeed } from '../core/reddit-types'
+import type {
+  CommentSort,
+  FeedSort,
+  FeedTimeRange,
+  InboxFilter,
+  RedditCustomFeed,
+  SaveMediaParams,
+  SubmitPostParams,
+  UserProfileTab
+} from '../core/reddit-types'
 import type { MrgaSettings } from '../core/settings-store'
 import type { NavSection } from '../core/url-router'
 import { sanitizeUserAgent } from '../core/url-router'
@@ -67,7 +76,13 @@ function registerIpcHandlers(getVm: () => ViewManager | null): void {
     getVm()?.navigateCustomFeed(feed)
   )
   ipcMain.handle(IPC.NAVIGATE_QUERY, (_e, query: string) => getVm()?.navigateQuery(query))
+  ipcMain.handle(IPC.NAVIGATE_USER, (_e, username: string, tab?: UserProfileTab) =>
+    getVm()?.navigateUser(username, tab)
+  )
+  ipcMain.handle(IPC.SET_USER_TAB, (_e, tab: UserProfileTab) => getVm()?.setUserTab(tab))
   ipcMain.handle(IPC.SET_SORT, (_e, sort: FeedSort) => getVm()?.setSort(sort))
+  ipcMain.handle(IPC.SET_TIME_RANGE, (_e, range: FeedTimeRange) => getVm()?.setTimeRange(range))
+  ipcMain.handle(IPC.SET_FLAIR_FILTER, (_e, flair: string | null) => getVm()?.setFlairFilter(flair))
   ipcMain.handle(IPC.OPEN_THREAD, (_e, url: string, title: string) => getVm()?.openThread(url, title))
   ipcMain.handle(IPC.CLOSE_THREAD, () => getVm()?.closeThread())
   ipcMain.handle(IPC.RETRY_THREAD, () => getVm()?.retryThread())
@@ -75,6 +90,7 @@ function registerIpcHandlers(getVm: () => ViewManager | null): void {
   ipcMain.handle(IPC.OPEN_MODERN, (_e, url?: string) => getVm()?.openModern(url))
   ipcMain.handle(IPC.CLOSE_MODERN, () => getVm()?.closeModern())
   ipcMain.handle(IPC.OPEN_SIGN_IN, () => getVm()?.openSignIn())
+  ipcMain.handle(IPC.SIGN_OUT, () => getVm()?.signOut())
   ipcMain.handle(IPC.UPDATE_SETTINGS, (_e, partial: Partial<MrgaSettings>) => getVm()?.updateSettings(partial))
   ipcMain.handle(IPC.TOGGLE_FAVORITE, (_e, sub: string) => getVm()?.toggleFavorite(sub))
   ipcMain.handle(IPC.TOGGLE_FOCUS_MODE, () => getVm()?.toggleFocusMode())
@@ -87,11 +103,41 @@ function registerIpcHandlers(getVm: () => ViewManager | null): void {
   ipcMain.handle(IPC.FETCH_THREAD, (_e, permalink: string, sort: CommentSort) =>
     getVm()?.fetchThread(permalink, sort)
   )
+  ipcMain.handle(
+    IPC.FETCH_MORE_COMMENTS,
+    (
+      _e,
+      linkFullname: string,
+      children: string[],
+      sort: CommentSort,
+      parentFullname: string,
+      depth: number
+    ) => getVm()?.fetchMoreComments(linkFullname, children, sort, parentFullname, depth)
+  )
+  ipcMain.handle(
+    IPC.FETCH_USER_PROFILE,
+    (_e, username: string, tab: UserProfileTab, after?: string | null) =>
+      getVm()?.fetchUserProfile(username, tab, after)
+  )
+  ipcMain.handle(IPC.FETCH_SUBREDDIT_ABOUT, (_e, subreddit: string) =>
+    getVm()?.fetchSubredditAbout(subreddit)
+  )
   ipcMain.handle(IPC.VOTE, (_e, fullname: string, dir: 1 | 0 | -1) => getVm()?.vote(fullname, dir))
   ipcMain.handle(IPC.SAVE, (_e, fullname: string, saved: boolean) => getVm()?.save(fullname, saved))
+  ipcMain.handle(IPC.HIDE_POST, (_e, fullname: string, hide: boolean) =>
+    getVm()?.hidePost(fullname, hide)
+  )
   ipcMain.handle(IPC.SUBMIT_COMMENT, (_e, parentFullname: string, text: string) =>
     getVm()?.submitComment(parentFullname, text)
   )
+  ipcMain.handle(IPC.EDIT_COMMENT, (_e, fullname: string, text: string) =>
+    getVm()?.editComment(fullname, text)
+  )
+  ipcMain.handle(IPC.DELETE_THING, (_e, fullname: string) => getVm()?.deleteThing(fullname))
+  ipcMain.handle(IPC.SUBMIT_POST, (_e, params: SubmitPostParams) => getVm()?.submitPost(params))
+  ipcMain.handle(IPC.SAVE_MEDIA, (_e, params: SaveMediaParams) => getVm()?.saveMedia(params))
+  ipcMain.handle(IPC.COPY_IMAGE, (_e, url: string) => getVm()?.copyImage(url))
+  ipcMain.handle(IPC.CHECK_UPDATES, (_e, force?: boolean) => getVm()?.checkUpdates(force))
   ipcMain.handle(IPC.RESOLVE_REDGIFS, (_e, slug: string) => getVm()?.resolveRedgifs(slug))
   ipcMain.handle(IPC.CREATE_CUSTOM_FEED, (_e, displayName: string, subreddits: string[]) =>
     getVm()?.createCustomFeed(displayName, subreddits)
@@ -185,6 +231,11 @@ function buildAppMenu(getVm: () => ViewManager | null): void {
     {
       label: 'View',
       submenu: [
+        {
+          label: 'Find in Thread',
+          accelerator: 'CmdOrCtrl+F',
+          click: () => getVm()?.sendShellCommand('find-in-thread')
+        },
         {
           label: 'Quick Switcher',
           accelerator: 'CmdOrCtrl+K',

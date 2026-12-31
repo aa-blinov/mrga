@@ -47,6 +47,21 @@ describe('feed-history', () => {
         activeQuery: ' sqlite '
       })
     ).toEqual({ kind: 'search', query: 'sqlite', label: 'Search: sqlite' })
+
+    expect(
+      getCurrentFeedLocation({
+        activeSection: null,
+        activeSubreddit: null,
+        activeCustomFeed: null,
+        activeQuery: null,
+        activeUser: 'u/Alice'
+      })
+    ).toEqual({ kind: 'user', username: 'Alice', label: 'u/Alice' })
+
+    expect(
+      feedLocationKey({ kind: 'subreddit', subreddit: 'rust', label: 'r/rust', flair: 'News' })
+    ).toBe('sub:rust:flair:news')
+    expect(feedLocationKey({ kind: 'user', username: 'Alice', label: 'u/Alice' })).toBe('user:alice')
   })
 
   it('pushes distinct locations, ignores duplicates, and enforces maxDepth', () => {

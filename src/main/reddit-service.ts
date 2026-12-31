@@ -6,17 +6,27 @@ import {
   parseCustomFeeds,
   parseFeedListing,
   parseInboxListing,
+  parseMoreChildrenResponse,
+  parseSubredditAbout,
   parseSubredditSearch,
-  parseThreadResponse
+  parseThreadResponse,
+  parseUserProfileListing
 } from '../core/reddit-parser'
 import type {
   CommentSort,
   FeedPageResult,
   FeedSort,
+  FeedTimeRange,
   InboxFilter,
+  RedditComment,
   RedditCustomFeed,
+  SubmitPostParams,
+  SubmitPostResult,
+  SubredditAbout,
   SubredditSuggestion,
-  ThreadResult
+  ThreadResult,
+  UserProfileResult,
+  UserProfileTab
 } from '../core/reddit-types'
 import { normalizeSubredditName } from '../core/settings-store'
 import { isLoggedOutRedirectUrl, type NavSection } from '../core/url-router'
@@ -24,9 +34,11 @@ import { isLoggedOutRedirectUrl, type NavSection } from '../core/url-router'
 export interface FetchFeedParams {
   section: NavSection | null
   subreddit: string | null
+  flair?: string | null
   customFeed?: RedditCustomFeed | null
   query: string | null
   sort: FeedSort
+  timeRange?: FeedTimeRange
   after?: string | null
   inboxFilter?: InboxFilter
   username?: string | null
@@ -46,6 +58,10 @@ export class RedditService {
   constructor(ses: Session, userAgent: string) {
     this.ses = ses
     this.userAgent = userAgent
+  }
+
+  public clearAuth(): void {
+    this.modhash = null
   }
 
   private jsonHeaders(): Record<string, string> {
@@ -227,13 +243,25 @@ export class RedditService {
     params: FetchFeedParams,
     externalSignal?: AbortSignal
   ): Promise<FeedPageResult> {
-    const { section, subreddit, customFeed, query, sort, after, inboxFilter, username } = params
+    const {
+      section,
+      subreddit,
+      flair,
+      customFeed,
+      query,
+      sort,
+      timeRange,
+      after,
+      inboxFilter,
+      username
+    } = params
 
     if (query && query.trim()) {
       const q = query.trim()
+      const tParam = timeRange ? `&t=${encodeURIComponent(timeRange)}` : ''
       const sourceTitle = `Search: ${q}`
       const jsonSearchUrl = appendAfter(
-        `https://old.reddit.com/search.json?q=${encodeURIComponent(q)}&limit=25&raw_json=1`,
+        `https://old.reddit.com/search.json?q=${encodeURIComponent(q)}${tParam}&limit=25&raw_json=1`,
         after
       )
       try {
@@ -259,7 +287,10 @@ export class RedditService {
         }
         // Fall back to HTML search on timeout or transient JSON error
       }
-      const url = appendAfter(`https://old.reddit.com/search/?q=${encodeURIComponent(q)}`, after)
+      const url = appendAfter(
+        `https://old.reddit.com/search/?q=${encodeURIComponent(q)}${tParam}`,
+        after
+      )
       return this.fetchHtmlFeed(url, sourceTitle, externalSignal)
     }
 
@@ -295,9 +326,10 @@ export class RedditService {
     if (customFeed) {
       const cleanPath = `/${customFeed.path.trim().replace(/^\/+|\/+$/g, '')}`
       sourceTitle = customFeed.displayName || customFeed.name
+      const tVal = timeRange || 'week'
       if (sort === 'top') {
-        jsonUrl = `https://old.reddit.com${cleanPath}/top/.json?t=week&limit=25&raw_json=1`
-        htmlUrl = `https://old.reddit.com${cleanPath}/top/?t=week`
+        jsonUrl = `https://old.reddit.com${cleanPath}/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
+        htmlUrl = `https://old.reddit.com${cleanPath}/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'new' || sort === 'rising') {
         jsonUrl = `https://old.reddit.com${cleanPath}/${sort}/.json?limit=25&raw_json=1`
         htmlUrl = `https://old.reddit.com${cleanPath}/${sort}/`
@@ -308,9 +340,17 @@ export class RedditService {
     } else if (subreddit) {
       const clean = subreddit.trim().replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '')
       sourceTitle = `r/${clean}`
-      if (sort === 'top') {
-        jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/top/.json?t=week&limit=25&raw_json=1`
-        htmlUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/top/?t=week`
+      const cleanFlair = flair?.trim()
+      if (cleanFlair) {
+        const q = `flair:"${cleanFlair}"`
+        const searchSort = sort === 'best' ? 'relevance' : sort
+        const tVal = sort === 'top' ? timeRange || 'all' : timeRange || 'all'
+        jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/search.json?q=${encodeURIComponent(q)}&restrict_sr=1&sort=${encodeURIComponent(searchSort)}&t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
+        htmlUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/search/?q=${encodeURIComponent(q)}&restrict_sr=1&sort=${encodeURIComponent(searchSort)}&t=${encodeURIComponent(tVal)}`
+      } else if (sort === 'top') {
+        const tVal = timeRange || 'week'
+        jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
+        htmlUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'new' || sort === 'rising') {
         htmlUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/${sort}/`
       } else {
@@ -320,8 +360,9 @@ export class RedditService {
     } else if (section === 'popular') {
       sourceTitle = 'Popular'
       if (sort === 'top') {
-        jsonUrl = 'https://old.reddit.com/r/popular/top/.json?t=day&limit=25&raw_json=1'
-        htmlUrl = 'https://old.reddit.com/r/popular/top/?t=day'
+        const tVal = timeRange || 'day'
+        jsonUrl = `https://old.reddit.com/r/popular/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
+        htmlUrl = `https://old.reddit.com/r/popular/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'new' || sort === 'rising') {
         htmlUrl = `https://old.reddit.com/r/popular/${sort}/`
       } else {
@@ -331,8 +372,9 @@ export class RedditService {
     } else if (section === 'all') {
       sourceTitle = 'All'
       if (sort === 'top') {
-        jsonUrl = 'https://old.reddit.com/r/all/top/.json?t=day&limit=25&raw_json=1'
-        htmlUrl = 'https://old.reddit.com/r/all/top/?t=day'
+        const tVal = timeRange || 'day'
+        jsonUrl = `https://old.reddit.com/r/all/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
+        htmlUrl = `https://old.reddit.com/r/all/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'new' || sort === 'rising') {
         htmlUrl = `https://old.reddit.com/r/all/${sort}/`
       } else {
@@ -348,8 +390,9 @@ export class RedditService {
     } else {
       sourceTitle = 'Home'
       if (sort === 'top') {
-        jsonUrl = 'https://old.reddit.com/top/.json?t=day&limit=25&raw_json=1'
-        htmlUrl = 'https://old.reddit.com/top/?t=day'
+        const tVal = timeRange || 'day'
+        jsonUrl = `https://old.reddit.com/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
+        htmlUrl = `https://old.reddit.com/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'hot' || sort === 'new' || sort === 'rising') {
         htmlUrl = `https://old.reddit.com/${sort}/`
       } else {
@@ -819,5 +862,256 @@ export class RedditService {
       }
       return { ok: false }
     }
+  }
+
+  public async fetchMoreComments(
+    linkFullname: string,
+    children: string[],
+    sort: CommentSort,
+    parentFullname: string,
+    depth: number
+  ): Promise<RedditComment[]> {
+    const batch = children.map((id) => id.trim()).filter(Boolean).slice(0, 50)
+    if (batch.length === 0) return []
+    const uh = await this.ensureModhash()
+    const body = new URLSearchParams({
+      api_type: 'json',
+      raw_json: '1',
+      link_id: linkFullname,
+      children: batch.join(','),
+      sort,
+      ...(uh ? { uh } : {})
+    })
+    try {
+      // Live old.reddit.com blocks GET/POST on /api/morechildren.json (403) but serves POST /api/morechildren.
+      const res = await this.fetchWithTimeout(
+        'https://old.reddit.com/api/morechildren',
+        {
+          method: 'POST',
+          headers: {
+            ...this.jsonHeaders(),
+            ...(uh ? { 'X-Modhash': uh } : {}),
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
+        },
+        10000
+      )
+      if (!res.ok) return []
+      const payload = (await res.json()) as { json?: { errors?: unknown[] } }
+      if (Array.isArray(payload?.json?.errors) && payload.json.errors.length > 0) return []
+      return parseMoreChildrenResponse(payload, parentFullname, depth)
+    } catch {
+      return []
+    }
+  }
+
+  public async hidePost(fullname: string, hide: boolean): Promise<{ ok: boolean }> {
+    const uh = await this.ensureModhash()
+    if (!uh) return { ok: false }
+    const endpoint = hide ? 'hide' : 'unhide'
+    const body = new URLSearchParams({ id: fullname, uh })
+    try {
+      const res = await this.fetchWithTimeout(
+        `https://old.reddit.com/api/${endpoint}`,
+        {
+          method: 'POST',
+          headers: {
+            ...this.jsonHeaders(),
+            'X-Modhash': uh,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
+        },
+        8000
+      )
+      return { ok: res.ok }
+    } catch {
+      return { ok: false }
+    }
+  }
+
+  public async editComment(
+    fullname: string,
+    text: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    const uh = await this.ensureModhash()
+    if (!uh) return { ok: false, error: 'Sign in required to edit comments.' }
+    const body = new URLSearchParams({
+      thing_id: fullname,
+      text,
+      uh,
+      api_type: 'json'
+    })
+    try {
+      const res = await this.fetchWithTimeout(
+        'https://old.reddit.com/api/editusertext',
+        {
+          method: 'POST',
+          headers: {
+            ...this.jsonHeaders(),
+            'X-Modhash': uh,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
+        },
+        8000
+      )
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status} editing comment.` }
+      const json = (await res.json()) as {
+        json?: { errors?: Array<[string, string, string]> }
+      }
+      const firstError = json?.json?.errors?.[0]
+      if (firstError) return { ok: false, error: firstError[1] || firstError[0] }
+      return { ok: true }
+    } catch {
+      return { ok: false, error: 'Could not edit comment.' }
+    }
+  }
+
+  public async deleteThing(fullname: string): Promise<{ ok: boolean; error?: string }> {
+    const uh = await this.ensureModhash()
+    if (!uh) return { ok: false, error: 'Sign in required to delete.' }
+    const body = new URLSearchParams({ id: fullname, uh })
+    try {
+      const res = await this.fetchWithTimeout(
+        'https://old.reddit.com/api/del',
+        {
+          method: 'POST',
+          headers: {
+            ...this.jsonHeaders(),
+            'X-Modhash': uh,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
+        },
+        8000
+      )
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status} deleting item.` }
+      return { ok: true }
+    } catch {
+      return { ok: false, error: 'Could not delete item.' }
+    }
+  }
+
+  public async submitPost(params: SubmitPostParams): Promise<SubmitPostResult> {
+    const cleanSub = normalizeSubredditName(params.subreddit)
+    if (!cleanSub) return { ok: false, error: 'Subreddit is required.' }
+    if (!params.title.trim()) return { ok: false, error: 'Title is required.' }
+    const uh = await this.ensureModhash()
+    if (!uh) return { ok: false, error: 'Sign in required to create posts.' }
+
+    const body = new URLSearchParams({
+      sr: cleanSub,
+      kind: params.kind,
+      title: params.title.trim(),
+      resubmit: 'true',
+      sendreplies: 'true',
+      api_type: 'json',
+      uh
+    })
+    if (params.kind === 'self') {
+      body.set('text', params.text || '')
+    } else {
+      body.set('url', (params.url || '').trim())
+    }
+    if (params.flairId) body.set('flair_id', params.flairId)
+    if (params.flairText) body.set('flair_text', params.flairText)
+    if (params.nsfw) body.set('nsfw', 'true')
+    if (params.spoiler) body.set('spoiler', 'true')
+
+    try {
+      const res = await this.fetchWithTimeout(
+        'https://old.reddit.com/api/submit',
+        {
+          method: 'POST',
+          headers: {
+            ...this.jsonHeaders(),
+            'X-Modhash': uh,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
+        },
+        10000
+      )
+      if (!res.ok) return { ok: false, error: `Reddit returned HTTP ${res.status}.` }
+      const json = (await res.json()) as {
+        json?: {
+          errors?: Array<[string, string, string]>
+          data?: { url?: string; name?: string }
+        }
+      }
+      const firstError = json?.json?.errors?.[0]
+      if (firstError) return { ok: false, error: firstError[1] || firstError[0] }
+      const createdUrl = typeof json?.json?.data?.url === 'string' ? json.json.data.url : ''
+      let permalink = ''
+      if (createdUrl) {
+        try {
+          permalink = new URL(createdUrl).pathname
+        } catch {
+          permalink = createdUrl
+        }
+      }
+      return { ok: true, url: createdUrl || undefined, permalink: permalink || undefined }
+    } catch {
+      return { ok: false, error: 'Could not submit post.' }
+    }
+  }
+
+  public async fetchSubredditAbout(subreddit: string): Promise<SubredditAbout> {
+    const clean = normalizeSubredditName(subreddit)
+    const encoded = encodeURIComponent(clean)
+    const [aboutRes, rulesRes, flairsRes] = await Promise.all([
+      this.fetchWithTimeout(
+        `https://old.reddit.com/r/${encoded}/about.json?raw_json=1`,
+        { headers: this.jsonHeaders() },
+        8000
+      ).catch(() => null),
+      this.fetchWithTimeout(
+        `https://old.reddit.com/r/${encoded}/about/rules.json?raw_json=1`,
+        { headers: this.jsonHeaders() },
+        6000
+      ).catch(() => null),
+      this.fetchWithTimeout(
+        `https://old.reddit.com/r/${encoded}/api/link_flair_v2.json?raw_json=1`,
+        { headers: this.jsonHeaders() },
+        6000
+      ).catch(() => null)
+    ])
+
+    const aboutRaw = aboutRes?.ok ? await aboutRes.json().catch(() => null) : null
+    const rulesRaw = rulesRes?.ok ? await rulesRes.json().catch(() => null) : null
+    const flairsRaw = flairsRes?.ok ? await flairsRes.json().catch(() => null) : null
+    return parseSubredditAbout(aboutRaw, rulesRaw, flairsRaw, clean)
+  }
+
+  public async fetchUserProfile(
+    username: string,
+    tab: UserProfileTab,
+    after?: string | null
+  ): Promise<UserProfileResult> {
+    const clean = username.trim().replace(/^\/?(?:u|user)\//i, '').replace(/\/+$/g, '')
+    const encoded = encodeURIComponent(clean)
+    const listUrl = appendAfter(
+      `https://old.reddit.com/user/${encoded}/${tab}.json?limit=25&raw_json=1`,
+      after
+    )
+    const [aboutRes, listRes] = await Promise.all([
+      after
+        ? Promise.resolve(null)
+        : this.fetchWithTimeout(
+            `https://old.reddit.com/user/${encoded}/about.json?raw_json=1`,
+            { headers: this.jsonHeaders() },
+            8000
+          ).catch(() => null),
+      this.fetchWithTimeout(listUrl, { headers: this.jsonHeaders() }, 10000)
+    ])
+
+    if (!listRes.ok) {
+      throw new Error(`Reddit returned HTTP ${listRes.status} loading u/${clean}.`)
+    }
+    const aboutRaw = aboutRes?.ok ? await aboutRes.json().catch(() => null) : null
+    const listingRaw = await listRes.json()
+    return parseUserProfileListing(listingRaw, aboutRaw, clean, tab)
   }
 }

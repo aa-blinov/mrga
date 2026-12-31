@@ -107,6 +107,7 @@ function parseSiteTablePosts(html: string): RedditPost[] {
       saved: false,
       stickied: /\bstickied\b/.test(classAttr),
       over18: /\bover18\b/.test(classAttr),
+      spoiler: /\bspoiler\b/.test(classAttr),
       media: resolveHtmlMedia(rawUrl, domain, isSelf)
     })
   }
@@ -190,6 +191,7 @@ function parseSearchResultPosts(html: string): RedditPost[] {
       saved: false,
       stickied: false,
       over18: false,
+      spoiler: false,
       media: { kind: 'none' }
     })
   }

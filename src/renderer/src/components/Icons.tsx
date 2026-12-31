@@ -333,3 +333,122 @@ export function IconCheck(props: IconProps) {
     </svg>
   )
 }
+
+export function IconDownload(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <line x1="8" y1="2.5" x2="8" y2="10.25" />
+      <polyline points="4.75 7.25 8 10.5 11.25 7.25" />
+      <path d="M2.5 12.25v.5A1.25 1.25 0 0 0 3.75 14h8.5a1.25 1.25 0 0 0 1.25-1.25v-.5" />
+    </svg>
+  )
+}
+
+export function IconCopy(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1.25" />
+      <path d="M10.5 5.5V3.75A1.25 1.25 0 0 0 9.25 2.5H3.75A1.25 1.25 0 0 0 2.5 3.75v5.5a1.25 1.25 0 0 0 1.25 1.25H5.5" />
+    </svg>
+  )
+}
+
+export function IconEdit(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M10.8 2.75 13.25 5.2 6.2 12.25H3.75V9.8L10.8 2.75Z" />
+      <line x1="2.5" y1="14" x2="13.5" y2="14" />
+    </svg>
+  )
+}
+
+export function IconInfo(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="8" cy="8" r="5.5" />
+      <line x1="8" y1="7.25" x2="8" y2="11" />
+      <circle cx="8" cy="5.1" r="0.6" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function IconEyeOff(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M2 8s2.25-4 6-4 6 4 6 4-2.25 4-6 4-6-4-6-4Z" />
+      <line x1="2.5" y1="2.5" x2="13.5" y2="13.5" />
+    </svg>
+  )
+}
+
+export function IconChevronDown(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="4 6.25 8 10.25 12 6.25" />
+    </svg>
+  )
+}
+
+export function IconChevronUp(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="4 9.75 8 5.75 12 9.75" />
+    </svg>
+  )
+}
+
+export function IconChevronLeft(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="9.75 4 5.75 8 9.75 12" />
+    </svg>
+  )
+}
+
+export function IconChevronRight(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="6.25 4 10.25 8 6.25 12" />
+    </svg>
+  )
+}
+
+export function IconZoomIn(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="7" cy="7" r="4.25" />
+      <line x1="10.2" y1="10.2" x2="13.5" y2="13.5" />
+      <line x1="7" y1="5" x2="7" y2="9" />
+      <line x1="5" y1="7" x2="9" y2="7" />
+    </svg>
+  )
+}
+
+export function IconZoomOut(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="7" cy="7" r="4.25" />
+      <line x1="10.2" y1="10.2" x2="13.5" y2="13.5" />
+      <line x1="5" y1="7" x2="9" y2="7" />
+    </svg>
+  )
+}
+
+export function IconLogOut(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M6.25 2.75H3.75A1.25 1.25 0 0 0 2.5 4v8a1.25 1.25 0 0 0 1.25 1.25h2.5" />
+      <polyline points="10.25 5 13.25 8 10.25 11" />
+      <line x1="6.25" y1="8" x2="13.25" y2="8" />
+    </svg>
+  )
+}
+
+export function IconSquarePen(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M7.5 2.75H3.75A1.25 1.25 0 0 0 2.5 4v8.25A1.25 1.25 0 0 0 3.75 13.5H12a1.25 1.25 0 0 0 1.25-1.25V8.5" />
+      <path d="M11.6 2.35a1.2 1.2 0 0 1 1.7 1.7L8 9.35 6 9.85l.5-2 5.1-5.5Z" />
+    </svg>
+  )
+}

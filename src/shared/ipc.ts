@@ -4,11 +4,21 @@ import type {
   CommentSort,
   FeedPageResult,
   FeedSort,
+  FeedTimeRange,
   InboxFilter,
+  RedditComment,
   RedditCustomFeed,
   RedgifsResolveResult,
+  SaveMediaParams,
+  SaveMediaResult,
+  SubmitPostParams,
+  SubmitPostResult,
+  SubredditAbout,
   SubredditSuggestion,
-  ThreadResult
+  ThreadResult,
+  UpdateCheckResult,
+  UserProfileResult,
+  UserProfileTab
 } from '../core/reddit-types'
 import type { MrgaSettings } from '../core/settings-store'
 import type { NavSection } from '../core/url-router'
@@ -26,9 +36,13 @@ export interface ShellStateSnapshot {
   accountLoading: boolean
   activeSection: NavSection | null
   activeSubreddit: string | null
+  activeFlair: string | null
   activeCustomFeed: RedditCustomFeed | null
   activeQuery: string | null
+  activeUser: string | null
+  activeUserTab: UserProfileTab
   feedSort: FeedSort
+  feedTimeRange: FeedTimeRange
   feedUrl: string
   thread: ActiveThreadState
   focusMode: boolean
@@ -38,6 +52,7 @@ export interface ShellStateSnapshot {
   signingIn: boolean
   isNarrow: boolean
   platform: string
+  updateInfo: UpdateCheckResult | null
 }
 
 export const IPC = {
@@ -47,7 +62,11 @@ export const IPC = {
   NAVIGATE_SUBREDDIT: 'mrga:navigate-subreddit',
   NAVIGATE_CUSTOM_FEED: 'mrga:navigate-custom-feed',
   NAVIGATE_QUERY: 'mrga:navigate-query',
+  NAVIGATE_USER: 'mrga:navigate-user',
+  SET_USER_TAB: 'mrga:set-user-tab',
   SET_SORT: 'mrga:set-sort',
+  SET_TIME_RANGE: 'mrga:set-time-range',
+  SET_FLAIR_FILTER: 'mrga:set-flair-filter',
   OPEN_THREAD: 'mrga:open-thread',
   CLOSE_THREAD: 'mrga:close-thread',
   RETRY_THREAD: 'mrga:retry-thread',
@@ -55,6 +74,7 @@ export const IPC = {
   OPEN_MODERN: 'mrga:open-modern',
   CLOSE_MODERN: 'mrga:close-modern',
   OPEN_SIGN_IN: 'mrga:open-sign-in',
+  SIGN_OUT: 'mrga:sign-out',
   UPDATE_SETTINGS: 'mrga:update-settings',
   TOGGLE_FAVORITE: 'mrga:toggle-favorite',
   TOGGLE_FOCUS_MODE: 'mrga:toggle-focus-mode',
@@ -63,9 +83,19 @@ export const IPC = {
   // Structured Reddit data IPC
   FETCH_FEED: 'mrga:fetch-feed',
   FETCH_THREAD: 'mrga:fetch-thread',
+  FETCH_MORE_COMMENTS: 'mrga:fetch-more-comments',
+  FETCH_USER_PROFILE: 'mrga:fetch-user-profile',
+  FETCH_SUBREDDIT_ABOUT: 'mrga:fetch-subreddit-about',
   VOTE: 'mrga:vote',
   SAVE: 'mrga:save',
+  HIDE_POST: 'mrga:hide-post',
   SUBMIT_COMMENT: 'mrga:submit-comment',
+  EDIT_COMMENT: 'mrga:edit-comment',
+  DELETE_THING: 'mrga:delete-thing',
+  SUBMIT_POST: 'mrga:submit-post',
+  SAVE_MEDIA: 'mrga:save-media',
+  COPY_IMAGE: 'mrga:copy-image',
+  CHECK_UPDATES: 'mrga:check-updates',
   RESOLVE_REDGIFS: 'mrga:resolve-redgifs',
   CREATE_CUSTOM_FEED: 'mrga:create-custom-feed',
   UPDATE_CUSTOM_FEED: 'mrga:update-custom-feed',
@@ -85,7 +115,13 @@ export const IPC = {
   SHELL_COMMAND: 'mrga:shell-command'
 } as const
 
-export type ShellCommand = 'quick-switcher' | 'shortcuts' | 'escape' | 'toggle-sidebar' | 'toggle-focus'
+export type ShellCommand =
+  | 'quick-switcher'
+  | 'shortcuts'
+  | 'escape'
+  | 'toggle-sidebar'
+  | 'toggle-focus'
+  | 'find-in-thread'
 
 export interface MrgaBridge {
   getState: () => Promise<ShellStateSnapshot>
@@ -95,7 +131,11 @@ export interface MrgaBridge {
   navigateSubreddit: (subreddit: string) => Promise<void>
   navigateCustomFeed: (feed: RedditCustomFeed) => Promise<void>
   navigateQuery: (query: string) => Promise<void>
+  navigateUser: (username: string, tab?: UserProfileTab) => Promise<void>
+  setUserTab: (tab: UserProfileTab) => Promise<void>
   setSort: (sort: FeedSort) => Promise<void>
+  setTimeRange: (range: FeedTimeRange) => Promise<void>
+  setFlairFilter: (flair: string | null) => Promise<void>
   openThread: (url: string, title: string) => Promise<void>
   closeThread: () => Promise<void>
   retryThread: () => Promise<void>
@@ -103,6 +143,7 @@ export interface MrgaBridge {
   openModern: (url?: string) => Promise<void>
   closeModern: () => Promise<void>
   openSignIn: () => Promise<void>
+  signOut: () => Promise<void>
   updateSettings: (partial: Partial<MrgaSettings>) => Promise<void>
   toggleFavorite: (subreddit: string) => Promise<void>
   toggleFocusMode: () => Promise<void>
@@ -110,12 +151,32 @@ export interface MrgaBridge {
   refreshFeed: () => Promise<void>
   fetchFeed: (params?: { after?: string | null; inboxFilter?: InboxFilter }) => Promise<FeedPageResult>
   fetchThread: (permalink: string, sort: CommentSort) => Promise<ThreadResult>
+  fetchMoreComments: (
+    linkFullname: string,
+    children: string[],
+    sort: CommentSort,
+    parentFullname: string,
+    depth: number
+  ) => Promise<RedditComment[]>
+  fetchUserProfile: (
+    username: string,
+    tab: UserProfileTab,
+    after?: string | null
+  ) => Promise<UserProfileResult>
+  fetchSubredditAbout: (subreddit: string) => Promise<SubredditAbout>
   vote: (fullname: string, dir: 1 | 0 | -1) => Promise<{ ok: boolean }>
   save: (fullname: string, saved: boolean) => Promise<{ ok: boolean }>
+  hidePost: (fullname: string, hide: boolean) => Promise<{ ok: boolean }>
   submitComment: (
     parentFullname: string,
     text: string
   ) => Promise<{ ok: boolean; error?: string }>
+  editComment: (fullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
+  deleteThing: (fullname: string) => Promise<{ ok: boolean; error?: string }>
+  submitPost: (params: SubmitPostParams) => Promise<SubmitPostResult>
+  saveMedia: (params: SaveMediaParams) => Promise<SaveMediaResult>
+  copyImage: (url: string) => Promise<{ ok: boolean; error?: string }>
+  checkUpdates: (force?: boolean) => Promise<UpdateCheckResult | null>
   resolveRedgifs: (slug: string) => Promise<RedgifsResolveResult>
   createCustomFeed: (
     displayName: string,

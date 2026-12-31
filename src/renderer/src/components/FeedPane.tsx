@@ -1,8 +1,14 @@
 import { Fragment, memo, useEffect, useState, type ReactNode } from 'react'
 import { formatCompactScore, formatRelativeTime, isExternalDomain } from '@core/reddit-parser'
-import type { FeedSort, InboxFilter, RedditInboxItem, RedditPost } from '@core/reddit-types'
+import type {
+  FeedSort,
+  FeedTimeRange,
+  InboxFilter,
+  RedditInboxItem,
+  RedditPost
+} from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
-import { IconArrowLeft } from './Icons'
+import { IconArrowLeft, IconClose, IconEyeOff, IconInfo, IconSquarePen } from './Icons'
 import { MarkdownText } from './MarkdownText'
 
 const noopExternal = () => undefined
@@ -12,9 +18,15 @@ export interface FeedPaneProps {
   items: RedditPost[]
   inboxItems: RedditInboxItem[]
   isInbox: boolean
+  isSearch?: boolean
   sort: FeedSort
+  timeRange?: FeedTimeRange
+  activeFlair?: string | null
   showSortBar: boolean
   density: DensityMode
+  blurNsfw?: boolean
+  blurSpoilers?: boolean
+  readPostIds?: Set<string>
   loading: boolean
   loadingMore: boolean
   error: string | null
@@ -23,9 +35,13 @@ export interface FeedPaneProps {
   selectedPostId: string | null
   hasMore: boolean
   onChangeSort: (sort: FeedSort) => void
+  onChangeTimeRange?: (range: FeedTimeRange) => void
+  onSelectFlair?: (flair: string | null) => void
   onSelectPost: (post: RedditPost) => void
   onSelectSubreddit: (subreddit: string) => void
+  onSelectUser?: (username: string) => void
   onVote: (post: RedditPost, dir: 1 | 0 | -1) => void
+  onHidePost?: (post: RedditPost) => void
   onLoadMore: () => void
   onRetry: () => void
   onOpenInboxContext: (item: RedditInboxItem) => void
@@ -37,6 +53,8 @@ export interface FeedPaneProps {
   onMarkInboxItemRead?: (item: RedditInboxItem) => void
   onMarkAllInboxRead?: () => void
   onManageCustomFeed?: () => void
+  onOpenSubredditInfo?: () => void
+  onOpenNewPost?: () => void
   subscriptionState?: { subreddit: string; subscribed: boolean; busy?: boolean } | null
   onToggleSubscription?: (subreddit: string, subscribe: boolean) => void
   backLabel?: string | null
@@ -50,13 +68,24 @@ const SORT_OPTIONS: Array<{ id: FeedSort; label: string }> = [
   { id: 'top', label: 'Top' }
 ]
 
+const TIME_RANGE_OPTIONS: Array<{ id: FeedTimeRange; label: string }> = [
+  { id: 'hour', label: 'Hour' },
+  { id: 'day', label: 'Day' },
+  { id: 'week', label: 'Week' },
+  { id: 'month', label: 'Month' },
+  { id: 'year', label: 'Year' },
+  { id: 'all', label: 'All' }
+]
+
 function FeedThumbnail({
   src,
   title,
+  blurred,
   onClick
 }: {
   src: string
   title: string
+  blurred: boolean
   onClick: () => void
 }) {
   const [failed, setFailed] = useState(false)
@@ -70,7 +99,7 @@ function FeedThumbnail({
   return (
     <button
       type="button"
-      className="mrga-post-thumb-btn"
+      className={`mrga-post-thumb-btn${blurred ? ' is-blurred' : ''}`}
       aria-label={`Preview ${title}`}
       onClick={onClick}
     >
@@ -94,19 +123,32 @@ const FeedPostRow = memo(function FeedPostRow({
   density,
   isActive,
   isSelected,
+  isRead,
+  blurNsfw,
+  blurSpoilers,
   onSelectPost,
   onSelectSubreddit,
+  onSelectUser,
+  onSelectFlair,
+  onHidePost,
   onVote
 }: {
   post: RedditPost
   density: DensityMode
   isActive: boolean
   isSelected: boolean
+  isRead: boolean
+  blurNsfw: boolean
+  blurSpoilers: boolean
   onSelectPost: (post: RedditPost) => void
   onSelectSubreddit: (subreddit: string) => void
+  onSelectUser?: (username: string) => void
+  onSelectFlair?: (flair: string | null) => void
+  onHidePost?: (post: RedditPost) => void
   onVote: (post: RedditPost, dir: 1 | 0 | -1) => void
 }) {
-  const rowClass = `mrga-post-row${isActive ? ' is-active' : ''}${isSelected ? ' is-kb-selected' : ''}`
+  const rowClass = `mrga-post-row${isActive ? ' is-active' : ''}${isSelected ? ' is-kb-selected' : ''}${isRead ? ' is-read' : ''}`
+  const thumbBlurred = (post.over18 && blurNsfw) || (post.spoiler && blurSpoilers)
   return (
     <li className={rowClass} data-post-id={post.id}>
       <div className="mrga-vote-col">
@@ -165,8 +207,21 @@ const FeedPostRow = memo(function FeedPostRow({
                 </button>
               )
             }
-            if (density === 'cozy' && post.author) {
-              metaParts.push(<span key="author">u/{post.author}</span>)
+            if (density === 'cozy' && post.author && post.author !== '[deleted]') {
+              metaParts.push(
+                onSelectUser ? (
+                  <button
+                    key="author"
+                    type="button"
+                    className="mrga-meta-link-btn"
+                    onClick={() => onSelectUser(post.author)}
+                  >
+                    u/{post.author}
+                  </button>
+                ) : (
+                  <span key="author">u/{post.author}</span>
+                )
+              )
             }
             if (post.createdUtc > 0) {
               metaParts.push(
@@ -190,8 +245,21 @@ const FeedPostRow = memo(function FeedPostRow({
               </Fragment>
             ))
           })()}
-          {post.flairText && <span className="mrga-flair">{post.flairText}</span>}
+          {post.flairText &&
+            (onSelectFlair ? (
+              <button
+                type="button"
+                className="mrga-flair mrga-flair-btn"
+                title={`Filter by ${post.flairText}`}
+                onClick={() => onSelectFlair(post.flairText)}
+              >
+                {post.flairText}
+              </button>
+            ) : (
+              <span className="mrga-flair">{post.flairText}</span>
+            ))}
           {post.over18 && <span className="mrga-nsfw-tag">NSFW</span>}
+          {post.spoiler && <span className="mrga-spoiler-tag">Spoiler</span>}
         </div>
       </div>
 
@@ -199,8 +267,21 @@ const FeedPostRow = memo(function FeedPostRow({
         <FeedThumbnail
           src={post.thumbnailUrl}
           title={post.title}
+          blurred={thumbBlurred}
           onClick={() => onSelectPost(post)}
         />
+      )}
+
+      {onHidePost && (
+        <button
+          type="button"
+          className="mrga-post-hide-btn"
+          aria-label={`Hide ${post.title}`}
+          title="Hide post (H)"
+          onClick={() => onHidePost(post)}
+        >
+          <IconEyeOff width={12} height={12} />
+        </button>
       )}
     </li>
   )
@@ -211,9 +292,15 @@ export function FeedPane({
   items,
   inboxItems,
   isInbox,
+  isSearch = false,
   sort,
+  timeRange = 'week',
+  activeFlair = null,
   showSortBar,
   density,
+  blurNsfw = true,
+  blurSpoilers = true,
+  readPostIds,
   loading,
   loadingMore,
   error,
@@ -222,9 +309,13 @@ export function FeedPane({
   selectedPostId,
   hasMore,
   onChangeSort,
+  onChangeTimeRange,
+  onSelectFlair,
   onSelectPost,
   onSelectSubreddit,
+  onSelectUser,
   onVote,
+  onHidePost,
   onLoadMore,
   onRetry,
   onOpenInboxContext,
@@ -236,6 +327,8 @@ export function FeedPane({
   onMarkInboxItemRead,
   onMarkAllInboxRead,
   onManageCustomFeed,
+  onOpenSubredditInfo,
+  onOpenNewPost,
   subscriptionState = null,
   onToggleSubscription,
   backLabel = null,
@@ -244,6 +337,7 @@ export function FeedPane({
   const isEmpty = isInbox ? inboxItems.length === 0 : items.length === 0
   const hasUnread = inboxUnreadCount > 0 || inboxItems.some((m) => m.isNew)
   const handleExternal = onOpenExternal ?? noopExternal
+  const showTimeRange = !isInbox && onChangeTimeRange && (sort === 'top' || isSearch)
 
   return (
     <section className={`mrga-feed-pane density-${density}`} aria-label={`${sourceTitle} feed`}>
@@ -274,6 +368,28 @@ export function FeedPane({
           {onManageCustomFeed && (
             <button type="button" className="mrga-btn mrga-btn-sm" onClick={onManageCustomFeed}>
               Manage
+            </button>
+          )}
+          {onOpenSubredditInfo && (
+            <button
+              type="button"
+              className="mrga-icon-btn"
+              aria-label="Community info and rules"
+              title="Community info and rules"
+              onClick={onOpenSubredditInfo}
+            >
+              <IconInfo width={15} height={15} />
+            </button>
+          )}
+          {onOpenNewPost && (
+            <button
+              type="button"
+              className="mrga-icon-btn"
+              aria-label="Create new post"
+              title="Create new post"
+              onClick={onOpenNewPost}
+            >
+              <IconSquarePen width={15} height={15} />
             </button>
           )}
           {subscriptionState && onToggleSubscription && (
@@ -327,6 +443,37 @@ export function FeedPane({
         )}
       </div>
 
+      {(showTimeRange || activeFlair) && (
+        <div className="mrga-subbar">
+          {showTimeRange && onChangeTimeRange && (
+            <div className="mrga-range-tabs" role="group" aria-label="Time range">
+              {TIME_RANGE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className="mrga-range-btn"
+                  aria-pressed={timeRange === opt.id}
+                  onClick={() => onChangeTimeRange(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {activeFlair && onSelectFlair && (
+            <button
+              type="button"
+              className="mrga-active-flair-pill"
+              aria-label={`Clear flair filter ${activeFlair}`}
+              onClick={() => onSelectFlair(null)}
+            >
+              <span>Flair: {activeFlair}</span>
+              <IconClose width={12} height={12} />
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="mrga-feed-scroll">
         {loading ? (
           <div className="mrga-inline-state" role="status">
@@ -354,7 +501,17 @@ export function FeedPane({
                 >
                   <div className="mrga-inbox-meta">
                     <span className="mrga-post-sub">{msg.subject}</span>
-                    <span>u/{msg.author}</span>
+                    {onSelectUser && msg.author && msg.author !== '[deleted]' ? (
+                      <button
+                        type="button"
+                        className="mrga-meta-link-btn"
+                        onClick={() => onSelectUser(msg.author)}
+                      >
+                        u/{msg.author}
+                      </button>
+                    ) : (
+                      <span>u/{msg.author}</span>
+                    )}
                     {msg.subreddit && <span>r/{msg.subreddit}</span>}
                     <span>{formatRelativeTime(msg.createdUtc)}</span>
                   </div>
@@ -392,8 +549,14 @@ export function FeedPane({
                 density={density}
                 isActive={activePostId === post.id}
                 isSelected={selectedPostId === post.id}
+                isRead={Boolean(readPostIds?.has(post.id))}
+                blurNsfw={blurNsfw}
+                blurSpoilers={blurSpoilers}
                 onSelectPost={onSelectPost}
                 onSelectSubreddit={onSelectSubreddit}
+                onSelectUser={onSelectUser}
+                onSelectFlair={onSelectFlair}
+                onHidePost={onHidePost}
                 onVote={onVote}
               />
             ))}

@@ -195,4 +195,61 @@ describe('RedditService resilience', () => {
     await expect(pending).rejects.toThrow(/aborted/i)
     expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function))
   })
+
+  it('fetches more comments via POST /api/morechildren with modhash and form encoding', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/me.json')) {
+        return jsonRes({ data: { name: 'alice', modhash: 'uh_test' } }, url)
+      }
+      expect(url).toBe('https://old.reddit.com/api/morechildren')
+      expect(init?.method).toBe('POST')
+      const headers = init?.headers as Record<string, string>
+      expect(headers['X-Modhash']).toBe('uh_test')
+      expect(headers['Content-Type']).toBe('application/x-www-form-urlencoded')
+      const body = String(init?.body || '')
+      expect(body).toContain('api_type=json')
+      expect(body).toContain('raw_json=1')
+      expect(body).toContain('link_id=t3_post1')
+      expect(body).toContain('children=c1%2Cc2')
+      expect(body).toContain('uh=uh_test')
+      return jsonRes(
+        {
+          json: {
+            errors: [],
+            data: {
+              things: [
+                {
+                  kind: 't1',
+                  data: {
+                    id: 't1_c1',
+                    parent: 't1_p1',
+                    contentText: 'Loaded reply',
+                    content: `<div class="thing id-t1_c1 comment" data-author="bob" data-permalink="/r/rust/comments/post1/t/c1/"><div class="entry unvoted"><p class="tagline"><span class="score unvoted" title="5">5 points</span><time datetime="2026-12-31T10:00:00+00:00" class="live-timestamp">now</time></p></div></div>`
+                  }
+                }
+              ]
+            }
+          }
+        },
+        url
+      )
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const comments = await svc.fetchMoreComments('t3_post1', ['c1', 'c2'], 'confidence', 't1_p1', 1)
+    expect(comments).toHaveLength(1)
+    expect(comments[0]).toMatchObject({ id: 'c1', author: 'bob', body: 'Loaded reply', score: 5 })
+  })
+
+  it('returns empty array when /api/morechildren reports errors or HTTP failure', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/api/me.json')) {
+        return jsonRes({ data: { name: 'alice', modhash: 'uh_test' } }, url)
+      }
+      return jsonRes({ json: { errors: [['RATELIMIT', 'too fast', '']], data: {} } }, url)
+    })
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const comments = await svc.fetchMoreComments('t3_post1', ['c1'], 'confidence', 't1_p1', 1)
+    expect(comments).toEqual([])
+  })
 })
