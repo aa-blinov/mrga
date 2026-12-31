@@ -199,6 +199,7 @@ function createWindow(): void {
 
     const smokePath = process.env.MRGA_SMOKE_SCREENSHOT
     if (smokePath && mainWindow) {
+      const delayMs = Number(process.env.MRGA_SMOKE_DELAY_MS) || 3500
       setTimeout(async () => {
         try {
           if (mainWindow && !mainWindow.isDestroyed()) {
@@ -208,7 +209,7 @@ function createWindow(): void {
         } finally {
           app.quit()
         }
-      }, 3500)
+      }, delayMs)
     }
   })
 

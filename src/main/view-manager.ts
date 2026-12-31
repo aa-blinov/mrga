@@ -178,14 +178,23 @@ export class ViewManager {
     this.accountLoading = true
     this.emitState()
 
-    const result = await this.redditService.fetchAccount()
-    if (this.isDestroyed || this.win.isDestroyed()) return
+    try {
+      const result = await this.redditService.fetchAccount()
+      if (this.isDestroyed || this.win.isDestroyed()) return
 
-    this.account = result.account
-    this.accountLoading = false
-    this.authRequired = result.authRequired || !result.account.loggedIn
-    this.updateBounds()
-    this.emitState()
+      this.account = result.account
+      this.authRequired = result.authRequired || !result.account.loggedIn
+    } catch (err) {
+      if (process.env.MRGA_DEBUG_FETCH === '1') {
+        console.error('[mrga-syncAccount] error:', err)
+      }
+    } finally {
+      if (!this.isDestroyed && !this.win.isDestroyed()) {
+        this.accountLoading = false
+        this.updateBounds()
+        this.emitState()
+      }
+    }
   }
 
   public getState(): ShellStateSnapshot {

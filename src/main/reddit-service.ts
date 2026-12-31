@@ -62,6 +62,36 @@ export class RedditService {
     }
   }
 
+  private async fetchWithTimeout(
+    url: string,
+    init: RequestInit,
+    timeoutMs = 10000
+  ): Promise<Response> {
+    const debug = process.env.MRGA_DEBUG_FETCH === '1'
+    const started = Date.now()
+    if (debug) {
+      console.error(`[mrga-fetch] START ${url}`)
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const res = await this.ses.fetch(url, { ...init, signal: controller.signal })
+      if (debug) {
+        console.error(`[mrga-fetch] ${res.status} ${Date.now() - started}ms ${url} -> ${res.url}`)
+      }
+      return res
+    } catch (err) {
+      if (debug) {
+        console.error(
+          `[mrga-fetch] ERR ${Date.now() - started}ms ${url}: ${err instanceof Error ? err.name + ' ' + err.message : String(err)}`
+        )
+      }
+      throw err
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   public async fetchAccount(): Promise<{
     account: AccountSnapshot
     modhash: string | null
@@ -69,9 +99,11 @@ export class RedditService {
   }> {
     const empty: AccountSnapshot = { loggedIn: false, username: null, unreadCount: 0, subreddits: [] }
     try {
-      const meRes = await this.ses.fetch('https://old.reddit.com/api/me.json', {
-        headers: this.jsonHeaders()
-      })
+      const meRes = await this.fetchWithTimeout(
+        'https://old.reddit.com/api/me.json',
+        { headers: this.jsonHeaders() },
+        8000
+      )
       if (meRes.status === 401 || isLoggedOutRedirectUrl(meRes.url)) {
         return { account: empty, modhash: null, authRequired: true }
       }
@@ -94,21 +126,21 @@ export class RedditService {
           ? meData.data.inbox_count
           : 0
       const [subsRes, multiRes, unreadRes] = await Promise.all([
-        this.ses
-          .fetch('https://old.reddit.com/subreddits/mine/subscriber.json?limit=100', {
-            headers: this.jsonHeaders()
-          })
-          .catch(() => null),
-        this.ses
-          .fetch('https://old.reddit.com/api/multi/mine.json?expand_srs=false', {
-            headers: this.jsonHeaders()
-          })
-          .catch(() => null),
-        this.ses
-          .fetch('https://old.reddit.com/message/unread/.json?limit=100&raw_json=1', {
-            headers: this.jsonHeaders()
-          })
-          .catch(() => null)
+        this.fetchWithTimeout(
+          'https://old.reddit.com/subreddits/mine/subscriber.json?limit=100',
+          { headers: this.jsonHeaders() },
+          5000
+        ).catch(() => null),
+        this.fetchWithTimeout(
+          'https://old.reddit.com/api/multi/mine.json?expand_srs=false',
+          { headers: this.jsonHeaders() },
+          5000
+        ).catch(() => null),
+        this.fetchWithTimeout(
+          'https://old.reddit.com/message/unread/.json?limit=100&raw_json=1',
+          { headers: this.jsonHeaders() },
+          5000
+        ).catch(() => null)
       ])
       if (subsRes?.ok) {
         const subsData = (await subsRes.json()) as {
@@ -152,7 +184,15 @@ export class RedditService {
   }
 
   private async fetchHtmlFeed(url: string, sourceTitle: string): Promise<FeedPageResult> {
-    const res = await this.ses.fetch(url, { headers: this.htmlHeaders() })
+    let res: Response
+    try {
+      res = await this.fetchWithTimeout(url, { headers: this.htmlHeaders() }, 10000)
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new Error(`Timed out loading ${sourceTitle} from old.reddit.com.`)
+      }
+      throw new Error(`Network error loading ${sourceTitle} from old.reddit.com.`)
+    }
     if (res.status === 401 || isLoggedOutRedirectUrl(res.url)) {
       return { items: [], after: null, sourceTitle, authRequired: true }
     }
@@ -184,7 +224,15 @@ export class RedditService {
           ? 'https://old.reddit.com/message/unread/.json?limit=50&raw_json=1'
           : 'https://old.reddit.com/message/inbox/.json?limit=25&raw_json=1'
       const url = appendAfter(base, after)
-      const res = await this.ses.fetch(url, { headers: this.jsonHeaders() })
+      let res: Response
+      try {
+        res = await this.fetchWithTimeout(url, { headers: this.jsonHeaders() }, 10000)
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          throw new Error('Timed out loading Inbox from old.reddit.com.')
+        }
+        throw new Error('Network error loading Inbox from old.reddit.com.')
+      }
       if (res.status === 401 || isLoggedOutRedirectUrl(res.url)) {
         return { items: [], inboxItems: [], after: null, sourceTitle: 'Inbox', authRequired: true }
       }
@@ -266,15 +314,22 @@ export class RedditService {
 
     if (jsonUrl) {
       const target = appendAfter(jsonUrl, after)
-      const res = await this.ses.fetch(target, { headers: this.jsonHeaders() })
-      if (res.status === 401 || isLoggedOutRedirectUrl(res.url)) {
-        return { items: [], after: null, sourceTitle, authRequired: true }
-      }
-      if (res.ok) {
-        return parseFeedListing(await res.json(), sourceTitle)
-      }
-      if (res.status !== 403) {
-        throw new Error(`Reddit returned HTTP ${res.status} while loading ${sourceTitle}.`)
+      try {
+        const res = await this.fetchWithTimeout(target, { headers: this.jsonHeaders() }, 10000)
+        if (res.status === 401 || isLoggedOutRedirectUrl(res.url)) {
+          return { items: [], after: null, sourceTitle, authRequired: true }
+        }
+        if (res.ok) {
+          return parseFeedListing(await res.json(), sourceTitle)
+        }
+        if (res.status !== 403) {
+          throw new Error(`Reddit returned HTTP ${res.status} while loading ${sourceTitle}.`)
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.startsWith('Reddit returned HTTP')) {
+          throw err
+        }
+        // Fall back to HTML listing on timeout or transient JSON fetch error
       }
     }
 
@@ -290,7 +345,15 @@ export class RedditService {
       .replace(/\/+$/, '')
 
     const url = `https://old.reddit.com${cleanPath.startsWith('/') ? '' : '/'}${cleanPath}.json?raw_json=1&sort=${encodeURIComponent(sort)}&limit=200`
-    const res = await this.ses.fetch(url, { headers: this.jsonHeaders() })
+    let res: Response
+    try {
+      res = await this.fetchWithTimeout(url, { headers: this.jsonHeaders() }, 10000)
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new Error('Timed out loading thread from old.reddit.com.')
+      }
+      throw new Error('Network error loading thread from old.reddit.com.')
+    }
     if (res.status === 401 || isLoggedOutRedirectUrl(res.url)) {
       throw new Error('Authentication required to read this thread.')
     }
