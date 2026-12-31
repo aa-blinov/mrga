@@ -55,7 +55,6 @@ export class ViewManager {
   private shellOverlayOpen = false
   private authRequired = false
   private signInStage: SignInStage = 'idle'
-  private wwwBootstrapped = false
   private isNarrow = false
   private isDestroyed = false
   private animatedSidebarWidth: number | null = null
@@ -131,13 +130,18 @@ export class ViewManager {
 
   private installNetworkFilter(): void {
     this.partitionSession.webRequest.onBeforeRequest((details, callback) => {
+      const modernId = this.modernView.webContents.id
+      if (this.signInStage !== 'idle' && details.webContentsId === modernId) {
+        callback({ cancel: false })
+        return
+      }
+
       if (shouldBlockRequest(details.url, this.settings.adBlockEnabled)) {
         callback({ cancel: true })
         return
       }
 
       if (details.resourceType === 'mainFrame') {
-        const modernId = this.modernView.webContents.id
         if (details.webContentsId !== modernId) {
           const rewritten = toOldRedditUrl(details.url)
           if (rewritten) {
@@ -211,39 +215,7 @@ export class ViewManager {
       this.emitState()
     })
 
-    this.modernView.webContents.on('did-finish-load', () => {
-      if (this.signInStage !== 'bootstrapping') return
-      const currentUrl = this.modernView.webContents.getURL()
-      if (currentUrl.includes('js_challenge=1')) {
-        this.wwwBootstrapped = true
-        this.signInStage = 'login'
-        this.emitState()
-        this.modernView.webContents.loadURL('https://www.reddit.com/login/').catch(() => undefined)
-        return
-      }
-      if (currentUrl.startsWith('https://www.reddit.com/')) {
-        // Give any Reddit client-side challenge script a brief moment to redirect if present.
-        setTimeout(() => {
-          if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) {
-            return
-          }
-          const settledUrl = this.modernView.webContents.getURL()
-          if (settledUrl.startsWith('https://www.reddit.com/')) {
-            this.wwwBootstrapped = true
-            this.signInStage = 'login'
-            this.emitState()
-            this.modernView.webContents
-              .loadURL('https://www.reddit.com/login/')
-              .catch(() => undefined)
-          }
-        }, 1200)
-      }
-    })
-
     this.modernView.webContents.on('did-navigate', (_event, url) => {
-      if (url.startsWith('https://www.reddit.com/') && !isAuthRedirectUrl(url)) {
-        this.wwwBootstrapped = true
-      }
       if (this.signInStage !== 'login') return
       if (
         classifyUrl(url) === 'feed' &&
@@ -257,7 +229,7 @@ export class ViewManager {
         this.accountLoading = true
         this.updateBounds()
         this.emitState()
-        this.feedView.webContents.loadURL(this.feedUrl).catch(() => undefined)
+        this.safeLoadUrl(this.feedView, this.feedUrl)
       }
     })
 
@@ -301,7 +273,13 @@ export class ViewManager {
     })
   }
 
+  private safeLoadUrl(view: WebContentsView, url: string): void {
+    if (this.isDestroyed || this.win.isDestroyed() || view.webContents.isDestroyed()) return
+    view.webContents.loadURL(url).catch(() => undefined)
+  }
+
   public start(): void {
+    if (this.isDestroyed || this.win.isDestroyed()) return
     this.feedView.webContents.loadURL(this.feedUrl).catch(() => {
       this.accountLoading = false
       this.emitState()
@@ -529,22 +507,57 @@ export class ViewManager {
   }
 
   public openSignIn(): void {
-    this.modernOverlayUrl = 'https://www.reddit.com/login/'
-    if (!this.wwwBootstrapped) {
-      this.signInStage = 'bootstrapping'
-      this.updateBounds()
-      this.emitState()
-      this.modernView.webContents.loadURL('https://www.reddit.com/').catch(() => {
-        this.signInStage = 'login'
-        this.emitState()
-        this.modernView.webContents.loadURL('https://www.reddit.com/login/').catch(() => undefined)
+    if (this.signInStage !== 'idle') return
+    void this.openSignInFlow()
+  }
+
+  private async openSignInFlow(): Promise<void> {
+    this.signInStage = 'bootstrapping'
+    this.modernOverlayUrl = null
+    this.updateBounds()
+    this.emitState()
+
+    try {
+      await this.partitionSession.clearStorageData({
+        storages: ['cookies', 'localstorage', 'serviceworkers', 'cachestorage']
       })
-    } else {
-      this.signInStage = 'login'
-      this.updateBounds()
-      this.emitState()
-      this.modernView.webContents.loadURL('https://www.reddit.com/login/').catch(() => undefined)
+    } catch {
+      // Proceed even if storage clear fails partially
     }
+
+    if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) return
+
+    try {
+      await this.modernView.webContents.loadURL('https://www.reddit.com/')
+    } catch {
+      // Continue polling or fallback to login URL below
+    }
+
+    for (let i = 0; i < 32; i++) {
+      if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) {
+        return
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) {
+        return
+      }
+      try {
+        const ready = await this.modernView.webContents.executeJavaScript(
+          `Boolean(document.querySelector("shreddit-post, a[href*='/login'], #login-button"))`
+        )
+        if (ready) break
+      } catch {
+        // Page may be mid-redirect during JS challenge
+      }
+    }
+
+    if (this.signInStage !== 'bootstrapping' || this.isDestroyed || this.win.isDestroyed()) return
+
+    this.signInStage = 'login'
+    this.modernOverlayUrl = 'https://www.reddit.com/login/'
+    this.updateBounds()
+    this.emitState()
+    this.safeLoadUrl(this.modernView, 'https://www.reddit.com/login/')
   }
 
   public refreshFeed(): void {
