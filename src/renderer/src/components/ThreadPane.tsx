@@ -1,5 +1,10 @@
-import { useEffect, useState } from 'react'
-import { formatCompactScore, formatRelativeTime } from '@core/reddit-parser'
+import { useEffect, useRef, useState } from 'react'
+import {
+  computeFittedBox,
+  computeMediaAspectRatio,
+  formatCompactScore,
+  formatRelativeTime
+} from '@core/reddit-parser'
 import type {
   CommentSort,
   RedditComment,
@@ -60,10 +65,17 @@ function CommentMediaItem({
   onOpenExternal: (url: string) => void
   onOpenLightbox: (url: string) => void
 }) {
+  const imgRef = useRef<HTMLImageElement>(null)
+  const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     setFailed(false)
+    if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+      setLoaded(true)
+    } else {
+      setLoaded(false)
+    }
   }, [item.url])
 
   if (failed) {
@@ -76,21 +88,36 @@ function CommentMediaItem({
     )
   }
 
+  const hasDims =
+    typeof item.width === 'number' &&
+    item.width > 0 &&
+    typeof item.height === 'number' &&
+    item.height > 0
+  const fitted = hasDims ? computeFittedBox(item.width!, item.height!, 340, 280) : null
+  const btnStyle = fitted
+    ? { width: `${fitted.width}px`, aspectRatio: String(item.width! / item.height!) }
+    : !loaded
+      ? { width: '240px', aspectRatio: String(4 / 3) }
+      : undefined
+
   return (
     <button
       type="button"
-      className="mrga-comment-media-btn"
+      className={`mrga-comment-media-btn${!loaded ? ' is-loading' : ''}`}
+      style={btnStyle}
       aria-label={item.kind === 'gif' ? 'Open GIF fullscreen' : 'Open comment image fullscreen'}
       onClick={() => onOpenLightbox(item.url)}
     >
       <img
+        ref={imgRef}
         src={item.url}
         alt={item.kind === 'gif' ? 'Comment GIF' : 'Comment image'}
-        className="mrga-comment-media-img"
+        className={`mrga-comment-media-img${loaded ? ' is-loaded' : ''}`}
         width={item.width}
         height={item.height}
         loading="lazy"
         referrerPolicy="no-referrer"
+        onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)}
       />
     </button>
@@ -268,6 +295,45 @@ type PlaybackCandidate =
     }
   | { kind: 'gif'; url: string; source: 'reddit' }
 
+function FadeStageImage({
+  src,
+  alt,
+  width,
+  height,
+  onError
+}: {
+  src: string
+  alt: string
+  width?: number
+  height?: number
+  onError?: () => void
+}) {
+  const imgRef = useRef<HTMLImageElement>(null)
+  const [loaded, setLoaded] = useState(false)
+
+  useEffect(() => {
+    if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+      setLoaded(true)
+    } else {
+      setLoaded(false)
+    }
+  }, [src])
+
+  return (
+    <img
+      ref={imgRef}
+      src={src}
+      alt={alt}
+      width={width}
+      height={height}
+      className={`mrga-media-img${loaded ? ' is-loaded' : ''}`}
+      referrerPolicy="no-referrer"
+      onLoad={() => setLoaded(true)}
+      onError={onError}
+    />
+  )
+}
+
 function VideoMediaPlayer({
   post,
   media,
@@ -349,6 +415,7 @@ function VideoMediaPlayer({
   }
 
   const posterUrl = resolved?.posterUrl || media.posterUrl
+  const stageRatio = computeMediaAspectRatio(media.width, media.height, 16 / 9)
   const active = candidates[candidateIdx]
   const hdIdx = candidates.findIndex((c) => c.kind === 'video' && c.source === 'redgifs' && c.quality === 'HD')
   const sdIdx = candidates.findIndex((c) => c.kind === 'video' && c.source === 'redgifs' && c.quality === 'SD')
@@ -364,15 +431,13 @@ function VideoMediaPlayer({
   if (resolving) {
     return (
       <div className="mrga-media-frame">
-        {posterUrl && (
-          <img
-            src={posterUrl}
-            alt={post.title}
-            className="mrga-media-img"
-            referrerPolicy="no-referrer"
-          />
-        )}
-        <p className="mrga-media-note">Resolving RedGIFs video...</p>
+        <div
+          className={`mrga-media-stage${!posterUrl ? ' is-loading' : ''}`}
+          style={{ aspectRatio: String(stageRatio) }}
+        >
+          {posterUrl && <FadeStageImage src={posterUrl} alt={post.title} />}
+          <span className="mrga-media-pill-status">Resolving RedGIFs video...</span>
+        </div>
       </div>
     )
   }
@@ -393,31 +458,27 @@ function VideoMediaPlayer({
 
   return (
     <div className="mrga-media-frame">
-      {active.kind === 'video' ? (
-        <VideoPlayer
-          src={active.url}
-          poster={posterUrl}
-          initialMuted={active.muted}
-          audioDisabled={audioDisabled}
-          loop
-          autoPlay
-          quality={active.quality}
-          canToggleQuality={canToggleQuality}
-          onToggleQuality={() => {
-            if (active.quality === 'HD' && sdIdx >= 0) setCandidateIdx(sdIdx)
-            else if (active.quality === 'SD' && hdIdx >= 0) setCandidateIdx(hdIdx)
-          }}
-          onError={advanceCandidate}
-        />
-      ) : (
-        <img
-          src={active.url}
-          alt={post.title}
-          className="mrga-media-img"
-          referrerPolicy="no-referrer"
-          onError={advanceCandidate}
-        />
-      )}
+      <div className="mrga-media-stage" style={{ aspectRatio: String(stageRatio) }}>
+        {active.kind === 'video' ? (
+          <VideoPlayer
+            src={active.url}
+            poster={posterUrl}
+            initialMuted={active.muted}
+            audioDisabled={audioDisabled}
+            loop
+            autoPlay
+            quality={active.quality}
+            canToggleQuality={canToggleQuality}
+            onToggleQuality={() => {
+              if (active.quality === 'HD' && sdIdx >= 0) setCandidateIdx(sdIdx)
+              else if (active.quality === 'SD' && hdIdx >= 0) setCandidateIdx(hdIdx)
+            }}
+            onError={advanceCandidate}
+          />
+        ) : (
+          <FadeStageImage src={active.url} alt={post.title} onError={advanceCandidate} />
+        )}
+      </div>
       {showFallbackNote && (
         <p className="mrga-media-note">RedGIFs unavailable. Playing Reddit preview.</p>
       )}
@@ -450,6 +511,7 @@ function PostMedia({
 
   if (post.media.kind === 'image') {
     const imageUrl = post.media.url
+    const stageRatio = computeMediaAspectRatio(post.media.width, post.media.height, 16 / 10)
     if (imgError) {
       return (
         <div className="mrga-link-card">
@@ -462,22 +524,22 @@ function PostMedia({
     }
     return (
       <div className="mrga-media-frame">
-        <button
-          type="button"
-          className="mrga-media-img-btn"
-          aria-label="Open image fullscreen"
-          onClick={() => onOpenLightbox(imageUrl)}
-        >
-          <img
-            src={imageUrl}
-            alt={post.title}
-            className="mrga-media-img"
-            width={post.media.width}
-            height={post.media.height}
-            referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
-          />
-        </button>
+        <div className="mrga-media-stage" style={{ aspectRatio: String(stageRatio) }}>
+          <button
+            type="button"
+            className="mrga-media-img-btn"
+            aria-label="Open image fullscreen"
+            onClick={() => onOpenLightbox(imageUrl)}
+          >
+            <FadeStageImage
+              src={imageUrl}
+              alt={post.title}
+              width={post.media.width}
+              height={post.media.height}
+              onError={() => setImgError(true)}
+            />
+          </button>
+        </div>
       </div>
     )
   }
@@ -486,6 +548,10 @@ function PostMedia({
     const items = post.media.items
     const active = items[slideIdx] || items[0]
     if (!active) return null
+    const slideRatios = items
+      .filter((it) => typeof it.width === 'number' && typeof it.height === 'number' && it.width > 0 && it.height > 0)
+      .map((it) => computeMediaAspectRatio(it.width, it.height, 4 / 3))
+    const stageRatio = slideRatios.length > 0 ? Math.min(...slideRatios) : 4 / 3
     return (
       <div className="mrga-media-frame">
         {imgError ? (
@@ -496,20 +562,22 @@ function PostMedia({
             </button>
           </div>
         ) : (
-          <button
-            type="button"
-            className="mrga-media-img-btn"
-            aria-label="Open gallery image fullscreen"
-            onClick={() => onOpenLightbox(active.url)}
-          >
-            <img
-              src={active.url}
-              alt={active.caption || post.title}
-              className="mrga-media-img"
-              referrerPolicy="no-referrer"
-              onError={() => setImgError(true)}
-            />
-          </button>
+          <div className="mrga-media-stage" style={{ aspectRatio: String(stageRatio) }}>
+            <button
+              type="button"
+              className="mrga-media-img-btn"
+              aria-label="Open gallery image fullscreen"
+              onClick={() => onOpenLightbox(active.url)}
+            >
+              <FadeStageImage
+                src={active.url}
+                alt={active.caption || post.title}
+                width={active.width}
+                height={active.height}
+                onError={() => setImgError(true)}
+              />
+            </button>
+          </div>
         )}
         <div className="mrga-gallery-bar">
           <button

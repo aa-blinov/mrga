@@ -4,11 +4,13 @@ export type CommentSort = 'confidence' | 'top' | 'new' | 'controversial'
 export type RedditMedia =
   | { kind: 'none' }
   | { kind: 'image'; url: string; width?: number; height?: number }
-  | { kind: 'gallery'; items: Array<{ url: string; caption?: string }> }
+  | { kind: 'gallery'; items: Array<{ url: string; caption?: string; width?: number; height?: number }> }
   | {
       kind: 'video'
       url: string
       posterUrl?: string
+      width?: number
+      height?: number
       redgifsSlug?: string
       fallbackUrl?: string
       fallbackGifUrl?: string

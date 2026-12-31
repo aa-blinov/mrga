@@ -64,6 +64,7 @@ export function VideoPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [controlsVisible, setControlsVisible] = useState(true)
   const [hoveringControls, setHoveringControls] = useState(false)
+  const [mediaReady, setMediaReady] = useState(false)
 
   const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -103,6 +104,7 @@ export function VideoPlayer({
   }, [audioDisabled])
 
   useEffect(() => {
+    setMediaReady(false)
     if (prevSrcRef.current !== src) {
       if (videoRef.current && Number.isFinite(videoRef.current.currentTime) && videoRef.current.currentTime > 0) {
         pendingSeekRef.current = videoRef.current.currentTime
@@ -249,11 +251,13 @@ export function VideoPlayer({
         autoPlay={autoPlay}
         playsInline
         muted={audioDisabled ? true : muted}
-        className="mrga-media-video"
+        className={`mrga-media-video${mediaReady ? ' is-loaded' : ''}`}
         onClick={togglePlay}
         onDoubleClick={toggleFullscreen}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
+        onLoadedData={() => setMediaReady(true)}
+        onCanPlay={() => setMediaReady(true)}
         onLoadedMetadata={(event) => {
           const video = event.currentTarget
           if (Number.isFinite(video.duration)) setDuration(video.duration)

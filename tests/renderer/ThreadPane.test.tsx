@@ -348,4 +348,88 @@ describe('ThreadPane', () => {
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(onRetryComments).toHaveBeenCalledTimes(1)
   })
+
+  it('reserves aspect-ratio stages and fades images in on load to prevent layout shift', async () => {
+    const imagePost: RedditPost = {
+      ...POST,
+      isSelf: false,
+      url: 'https://i.redd.it/duet.jpg',
+      media: { kind: 'image', url: 'https://i.redd.it/duet.jpg', width: 1200, height: 800 }
+    }
+
+    const { container, rerender } = render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: imagePost, comments: [], sort: 'confidence' }}
+      />
+    )
+
+    const stage = container.querySelector('.mrga-media-stage') as HTMLElement
+    expect(stage).not.toBeNull()
+    expect(stage.style.aspectRatio).toBe('1.5')
+
+    const img = screen.getByRole('img', { name: 'Duet on CarPlay' })
+    expect(img).not.toHaveClass('is-loaded')
+    fireEvent.load(img)
+    expect(img).toHaveClass('is-loaded')
+
+    // RedGIFs resolving keeps the same reserved aspect-ratio stage and keeps status inside it
+    let resolveFn!: (v: { ok: boolean; hdUrl?: string }) => void
+    const onResolveRedgifs = vi.fn(
+      () => new Promise<{ ok: boolean; hdUrl?: string }>((resolve) => { resolveFn = resolve })
+    )
+    const verticalVideoPost: RedditPost = {
+      ...POST,
+      id: 'p_tall',
+      isSelf: false,
+      media: {
+        kind: 'video',
+        url: 'https://v.redd.it/tall/DASH_720.mp4',
+        width: 1080,
+        height: 1920,
+        redgifsSlug: 'tall'
+      }
+    }
+
+    rerender(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: verticalVideoPost, comments: [], sort: 'confidence' }}
+        onResolveRedgifs={onResolveRedgifs}
+      />
+    )
+
+    const videoStage = container.querySelector('.mrga-media-stage') as HTMLElement
+    expect(videoStage).not.toBeNull()
+    expect(Number(videoStage.style.aspectRatio)).toBeCloseTo(1080 / 1920, 3)
+    expect(videoStage.querySelector('.mrga-media-pill-status')).toHaveTextContent(/resolving redgifs/i)
+
+    resolveFn({ ok: true, hdUrl: 'https://media.redgifs.com/Tall.mp4' })
+    await vi.waitFor(() => {
+      expect(container.querySelector('video.mrga-media-video')).not.toBeNull()
+    })
+    const videoStageAfter = container.querySelector('.mrga-media-stage') as HTMLElement
+    expect(Number(videoStageAfter.style.aspectRatio)).toBeCloseTo(1080 / 1920, 3)
+
+    // Comment media reserves fitted box and fades in on load
+    const commentsWithMedia: RedditComment[] = [
+      {
+        ...COMMENTS[0],
+        media: [{ id: 'cm1', kind: 'image', url: 'https://preview.redd.it/c.jpg', width: 800, height: 600 }]
+      }
+    ]
+    rerender(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: POST, comments: commentsWithMedia, sort: 'confidence' }}
+      />
+    )
+    const cmBtn = screen.getByRole('button', { name: 'Open comment image fullscreen' })
+    expect(cmBtn.style.width).toBe('340px')
+    expect(Number(cmBtn.style.aspectRatio)).toBeCloseTo(800 / 600, 3)
+    const cmImg = screen.getByRole('img', { name: 'Comment image' })
+    expect(cmImg).not.toHaveClass('is-loaded')
+    fireEvent.load(cmImg)
+    expect(cmImg).toHaveClass('is-loaded')
+  })
 })

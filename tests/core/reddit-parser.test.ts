@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildCustomFeedSlug,
+  computeFittedBox,
+  computeMediaAspectRatio,
   formatCompactScore,
   formatRelativeTime,
   isExternalDomain,
@@ -902,6 +904,112 @@ describe('reddit-parser', () => {
         { name: 'programming', title: 'Computer Programming', subscribers: 6000000 }
       ])
       expect(parseSubredditSearch(null)).toEqual([])
+    })
+  })
+
+  describe('media dimensions and aspect ratio helpers', () => {
+    it('extracts width and height for gallery items and videos', () => {
+      const raw = {
+        data: {
+          after: null,
+          children: [
+            {
+              kind: 't3',
+              data: {
+                id: 'galdim',
+                name: 't3_galdim',
+                title: 'Gallery dims',
+                author: 'a',
+                subreddit: 'design',
+                permalink: '/r/design/comments/galdim/g/',
+                url: 'https://www.reddit.com/gallery/galdim',
+                gallery_data: {
+                  items: [{ media_id: 'm1', caption: 'One' }]
+                },
+                media_metadata: {
+                  m1: { s: { u: 'https://preview.redd.it/1.jpg', x: 1080, y: 1350 } }
+                }
+              }
+            },
+            {
+              kind: 't3',
+              data: {
+                id: 'viddim',
+                name: 't3_viddim',
+                title: 'Video dims',
+                author: 'b',
+                subreddit: 'videos',
+                permalink: '/r/videos/comments/viddim/v/',
+                url: 'https://v.redd.it/clip',
+                secure_media: {
+                  reddit_video: {
+                    fallback_url: 'https://v.redd.it/clip/DASH_720.mp4',
+                    width: 1280,
+                    height: 720
+                  }
+                }
+              }
+            },
+            {
+              kind: 't3',
+              data: {
+                id: 'rgdim',
+                name: 't3_rgdim',
+                title: 'RedGIFs dims',
+                author: 'c',
+                subreddit: 'gifs',
+                domain: 'v3.redgifs.com',
+                permalink: '/r/gifs/comments/rgdim/rg/',
+                url: 'https://www.redgifs.com/watch/TallClip',
+                preview: {
+                  reddit_video_preview: {
+                    fallback_url: 'https://v.redd.it/tall/DASH_720.mp4',
+                    width: 720,
+                    height: 1280
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+
+      const res = parseFeedListing(raw, 'r/design')
+      expect(res.items[0].media).toEqual({
+        kind: 'gallery',
+        items: [{ url: 'https://preview.redd.it/1.jpg', caption: 'One', width: 1080, height: 1350 }]
+      })
+      expect(res.items[1].media).toEqual({
+        kind: 'video',
+        url: 'https://v.redd.it/clip/DASH_720.mp4',
+        posterUrl: undefined,
+        width: 1280,
+        height: 720
+      })
+      expect(res.items[2].media).toEqual({
+        kind: 'video',
+        url: 'https://v.redd.it/tall/DASH_720.mp4',
+        posterUrl: undefined,
+        width: 720,
+        height: 1280,
+        redgifsSlug: 'tallclip',
+        fallbackUrl: 'https://v.redd.it/tall/DASH_720.mp4',
+        fallbackGifUrl: undefined
+      })
+    })
+
+    it('clamps extreme aspect ratios and falls back safely', () => {
+      expect(computeMediaAspectRatio(1600, 900)).toBeCloseTo(16 / 9, 4)
+      expect(computeMediaAspectRatio(4000, 500)).toBe(2.4)
+      expect(computeMediaAspectRatio(500, 4000)).toBe(0.55)
+      expect(computeMediaAspectRatio(undefined, 900, 4 / 3)).toBeCloseTo(4 / 3, 4)
+      expect(computeMediaAspectRatio(0, 0, 1.6)).toBe(1.6)
+    })
+
+    it('fits boxes proportionally inside max bounds without upscaling', () => {
+      expect(computeFittedBox(800, 600, 340, 280)).toEqual({ width: 340, height: 255 })
+      expect(computeFittedBox(600, 1200, 340, 280)).toEqual({ width: 140, height: 280 })
+      expect(computeFittedBox(200, 150, 340, 280)).toEqual({ width: 200, height: 150 })
     })
   })
 })

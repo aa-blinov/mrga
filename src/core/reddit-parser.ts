@@ -95,7 +95,7 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
   const galleryData = isRecord(data.gallery_data) ? data.gallery_data : null
   const mediaMetadata = isRecord(data.media_metadata) ? data.media_metadata : null
   if (galleryData && mediaMetadata && Array.isArray(galleryData.items)) {
-    const items: Array<{ url: string; caption?: string }> = []
+    const items: Array<{ url: string; caption?: string; width?: number; height?: number }> = []
     for (const entry of galleryData.items) {
       if (!isRecord(entry) || typeof entry.media_id !== 'string') continue
       const meta = mediaMetadata[entry.media_id]
@@ -104,9 +104,13 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
       if (!rawUrl) continue
       const normalized = normalizeExternalUrl(rawUrl)
       if (!normalized) continue
+      const width = typeof meta.s.x === 'number' && meta.s.x > 0 ? meta.s.x : undefined
+      const height = typeof meta.s.y === 'number' && meta.s.y > 0 ? meta.s.y : undefined
       items.push({
         url: normalized,
-        caption: typeof entry.caption === 'string' ? entry.caption : undefined
+        caption: typeof entry.caption === 'string' ? entry.caption : undefined,
+        ...(width !== undefined ? { width } : {}),
+        ...(height !== undefined ? { height } : {})
       })
     }
     if (items.length > 0) return { kind: 'gallery', items }
@@ -161,8 +165,25 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
       : null) ?? oembedThumbUrl
 
   const redditVideo = secureMedia && isRecord(secureMedia.reddit_video) ? secureMedia.reddit_video : null
+  const pickPositive = (...vals: unknown[]): number | undefined => {
+    for (const v of vals) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v
+    }
+    return undefined
+  }
+  const previewW = pickPositive(previewSource?.width, oembed?.thumbnail_width, oembed?.width)
+  const previewH = pickPositive(previewSource?.height, oembed?.thumbnail_height, oembed?.height)
+
   if (redditVideo && typeof redditVideo.fallback_url === 'string') {
-    return { kind: 'video', url: unescapeUrl(redditVideo.fallback_url), posterUrl }
+    const width = pickPositive(redditVideo.width, previewW)
+    const height = pickPositive(redditVideo.height, previewH)
+    return {
+      kind: 'video',
+      url: unescapeUrl(redditVideo.fallback_url),
+      posterUrl,
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {})
+    }
   }
 
   const rawUrl = typeof data.url === 'string' ? unescapeUrl(data.url) : ''
@@ -184,10 +205,14 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
       extractRedgifsSlug(oembedThumbRaw) ||
       extractRedgifsSlug(rawThumb)
     if (slug) {
+      const width = pickPositive(redditVideoPreview?.width, mp4VariantSource?.width, previewW)
+      const height = pickPositive(redditVideoPreview?.height, mp4VariantSource?.height, previewH)
       return {
         kind: 'video',
         url: previewVideoUrl || previewGifUrl || '',
         posterUrl,
+        ...(width !== undefined ? { width } : {}),
+        ...(height !== undefined ? { height } : {}),
         redgifsSlug: slug,
         fallbackUrl: previewVideoUrl,
         fallbackGifUrl: previewGifUrl
@@ -196,10 +221,14 @@ function resolveMedia(data: Record<string, unknown>): RedditMedia {
   }
 
   if (!isSelf && previewVideoUrl) {
+    const width = pickPositive(redditVideoPreview?.width, mp4VariantSource?.width, previewW)
+    const height = pickPositive(redditVideoPreview?.height, mp4VariantSource?.height, previewH)
     return {
       kind: 'video',
       url: previewVideoUrl,
       posterUrl,
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {}),
       fallbackGifUrl: previewGifUrl
     }
   }
@@ -601,6 +630,38 @@ export function parseSubredditSearch(raw: unknown): SubredditSuggestion[] {
     })
   }
   return results
+}
+
+export function computeMediaAspectRatio(
+  width?: number,
+  height?: number,
+  fallback = 16 / 9
+): number {
+  if (
+    typeof width !== 'number' ||
+    typeof height !== 'number' ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return fallback
+  }
+  const ratio = width / height
+  return Math.min(2.4, Math.max(0.55, ratio))
+}
+
+export function computeFittedBox(
+  width: number,
+  height: number,
+  maxW: number,
+  maxH: number
+): { width: number; height: number } {
+  const scale = Math.min(1, maxW / width, maxH / height)
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale))
+  }
 }
 
 export function formatRelativeTime(createdUtc: number, nowSec = Math.floor(Date.now() / 1000)): string {
