@@ -3,7 +3,7 @@
 - **Date:** 2026-12-31
 - **Product:** MRGA (cross-platform desktop Reddit client)
 - **Visual Direction:** Obsidian Studio (Dark, default) + Editorial Paper (Light, companion)
-- **Related ADRs:** [ADR 0001](../adr/0001-electron-webcontentsview-architecture.md), [ADR 0002](../adr/0002-old-reddit-modernization-base.md), [ADR 0003](../adr/0003-split-pane-master-detail-layout.md), [ADR 0004](../adr/0004-network-filtering-and-preload-injection.md), [ADR 0005](../adr/0005-obsidian-studio-design-system-and-a11y.md)
+- **Related ADRs:** [ADR 0001](../../adr/0001-electron-webcontentsview-architecture.md), [ADR 0002](../../adr/0002-old-reddit-modernization-base.md), [ADR 0003](../../adr/0003-split-pane-master-detail-layout.md), [ADR 0004](../../adr/0004-network-filtering-and-preload-injection.md), [ADR 0005](../../adr/0005-obsidian-studio-design-system-and-a11y.md)
 
 ## Intent & Goals
 

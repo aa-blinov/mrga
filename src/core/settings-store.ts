@@ -15,7 +15,7 @@ export interface MrgaSettings {
 }
 
 export const MIN_FONT_SCALE = 0.85
-export const MAX_FONT_SCALE = 1.3
+export const MAX_FONT_SCALE = 1.5
 
 export const DEFAULT_SETTINGS: MrgaSettings = {
   theme: 'dark',

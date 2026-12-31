@@ -31,7 +31,7 @@ describe('settings-store', () => {
 
     expect(out.theme).toBe('dark')
     expect(out.density).toBe('compact')
-    expect(out.fontScale).toBe(1.3)
+    expect(out.fontScale).toBe(1.5)
     expect(out.splitRatio).toBe(0.26)
     expect(out.sidebarCollapsed).toBe(true)
     expect(out.adBlockEnabled).toBe(false)

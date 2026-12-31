@@ -1,0 +1,34 @@
+# Security Policy
+
+## Supported versions
+
+| Version | Supported |
+| --- | --- |
+| 1.0.x | Yes |
+
+## Reporting a vulnerability
+
+Report it privately through GitHub's [private vulnerability reporting](https://github.com/aa-blinov/mrga/security/advisories/new), or to the address in the repository owner's profile.
+
+Please include:
+
+- what the problem is, and which file or command is involved,
+- how to reproduce it,
+- the impact you expect.
+
+You should get an acknowledgement within a few days. If the report is valid, a fix and a release follow; if it is not, you will be told why.
+
+## What counts as a vulnerability
+
+The security surface of this project is:
+
+- **Electron renderer/preload isolation and IPC handlers** (`src/main/`, `src/preload/`, `src/core/app-security.ts`).
+- **Session cookie handling, external navigation guards, and HTML/Markdown parsing** (`src/core/url-router.ts`, `src/core/reddit-html-parser.ts`, `src/renderer/`).
+
+A bug that makes the app misbehave without crossing a trust boundary is welcome as a regular issue. A bug that allows arbitrary code execution, navigation bypass, XSS, or unintended credential/cookie exposure should be reported privately.
+
+## What is not a vulnerability
+
+- A missing hardening that has no exploit path.
+- A finding that depends on an already-compromised machine.
+- Unsigned binary warnings from OS Gatekeeper or SmartScreen (known state documented in `README.md`).

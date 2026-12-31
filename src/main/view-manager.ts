@@ -1,5 +1,9 @@
 import { BrowserWindow, WebContentsView, session, shell } from 'electron'
-import { computeLayoutBounds, DEFAULT_SIDEBAR_WIDTH } from '../core/layout-bounds'
+import {
+  computeLayoutBounds,
+  computeResponsiveSidebarWidth,
+  DEFAULT_SIDEBAR_WIDTH
+} from '../core/layout-bounds'
 import { shouldBlockRequest } from '../core/network-filter'
 import type { AccountSnapshot } from '../core/reddit-dom'
 import type {
@@ -137,7 +141,8 @@ export class ViewManager {
         session: this.partitionSession,
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: true
+        sandbox: true,
+        devTools: Boolean(process.env.ELECTRON_RENDERER_URL)
       }
     })
     view.setBackgroundColor(this.themeBg())
@@ -306,11 +311,12 @@ export class ViewManager {
     if (this.isDestroyed || this.win.isDestroyed()) return
     const [windowWidth, windowHeight] = this.win.getContentSize()
     const isAnimatingSidebar = this.animatedSidebarWidth !== null
+    const responsiveSidebarWidth = computeResponsiveSidebarWidth(windowWidth, windowHeight)
     const bounds = computeLayoutBounds({
       windowWidth,
       windowHeight,
       sidebarCollapsed: isAnimatingSidebar ? false : this.settings.sidebarCollapsed,
-      sidebarWidth: isAnimatingSidebar ? this.animatedSidebarWidth! : undefined,
+      sidebarWidth: isAnimatingSidebar ? this.animatedSidebarWidth! : responsiveSidebarWidth,
       splitRatio: this.settings.splitRatio,
       hasActiveThread: Boolean(this.thread.url),
       threadStatus: this.thread.status,

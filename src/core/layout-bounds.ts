@@ -49,6 +49,25 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
+export function computeInitialWindowSize(
+  workAreaWidth: number,
+  workAreaHeight: number
+): { width: number; height: number } {
+  const safeW = Math.max(1, Math.floor(workAreaWidth))
+  const safeH = Math.max(1, Math.floor(workAreaHeight))
+  const targetW = Math.round(safeW * 0.86)
+  const targetH = Math.round(safeH * 0.88)
+  const width = safeW < 720 ? safeW : clamp(targetW, 720, Math.min(safeW, 1960))
+  const height = safeH < 540 ? safeH : clamp(targetH, 540, Math.min(safeH, 1220))
+  return { width, height }
+}
+
+export function computeResponsiveSidebarWidth(windowWidth: number, windowHeight: number): number {
+  if (windowWidth >= 3200 && windowHeight >= 1700) return 292
+  if (windowWidth >= 2200 && windowHeight >= 1200) return 256
+  return DEFAULT_SIDEBAR_WIDTH
+}
+
 function hiddenRect(): ViewRect {
   return { x: 0, y: 0, width: 0, height: 0, visible: false }
 }

@@ -1,6 +1,16 @@
 import { existsSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { app, BrowserWindow, ipcMain, Menu, session, type MenuItemConstructorOptions } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  screen,
+  session,
+  type MenuItemConstructorOptions
+} from 'electron'
+import { isAllowedPermission, isSafeAppNavigation } from '../core/app-security'
+import { computeInitialWindowSize } from '../core/layout-bounds'
 import type { AccountSnapshot } from '../core/reddit-dom'
 import type { CommentSort, FeedSort, InboxFilter, RedditCustomFeed } from '../core/reddit-types'
 import type { MrgaSettings } from '../core/settings-store'
@@ -15,6 +25,27 @@ let mainWindow: BrowserWindow | null = null
 let viewManager: ViewManager | null = null
 let ipcRegistered = false
 let headerFilterRegistered = false
+
+const isSmokeRun = Boolean(process.env.MRGA_SMOKE_SCREENSHOT)
+const gotSingleInstanceLock = isSmokeRun ? true : app.requestSingleInstanceLock()
+
+if (!gotSingleInstanceLock) {
+  app.quit()
+}
+
+function resolveAppIconPath(): string | undefined {
+  const candidate = join(__dirname, '../../build/icon.png')
+  return existsSync(candidate) ? candidate : undefined
+}
+
+function installPermissionGuards(targetSession: Electron.Session): void {
+  targetSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(isAllowedPermission(permission))
+  })
+  targetSession.setPermissionCheckHandler((_webContents, permission) => {
+    return isAllowedPermission(permission)
+  })
+}
 
 function registerIpcHandlers(getVm: () => ViewManager | null): void {
   if (ipcRegistered) return
@@ -166,7 +197,11 @@ function buildAppMenu(getVm: () => ViewManager | null): void {
           accelerator: 'CmdOrCtrl+R',
           click: () => getVm()?.refreshFeed()
         },
-        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        ...(!app.isPackaged ? [{ type: 'separator' as const }, { role: 'toggleDevTools' as const }] : []),
         { role: 'togglefullscreen' }
       ]
     },
@@ -179,18 +214,24 @@ function buildAppMenu(getVm: () => ViewManager | null): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
-function resolveAppIconPath(): string | undefined {
-  const candidate = join(__dirname, '../../build/icon.png')
-  return existsSync(candidate) ? candidate : undefined
-}
-
 function createWindow(): void {
   const iconPath = resolveAppIconPath()
+  const workArea = screen.getPrimaryDisplay().workAreaSize
+  const initialSize = computeInitialWindowSize(workArea.width, workArea.height)
+  const smokeW = Number(process.env.MRGA_SMOKE_WIDTH) || 0
+  const smokeH = Number(process.env.MRGA_SMOKE_HEIGHT) || 0
+  const useSmokeSize = smokeW > 0 && smokeH > 0
+  const winWidth = useSmokeSize ? smokeW : initialSize.width
+  const winHeight = useSmokeSize ? smokeH : initialSize.height
+
   mainWindow = new BrowserWindow({
-    width: 1380,
-    height: 880,
+    width: winWidth,
+    height: winHeight,
     minWidth: 720,
     minHeight: 540,
+    center: true,
+    show: false,
+    ...(useSmokeSize ? { enableLargerThanScreen: true } : {}),
     title: 'MRGA',
     backgroundColor: '#131416',
     ...(iconPath ? { icon: iconPath } : {}),
@@ -200,7 +241,18 @@ function createWindow(): void {
       preload: join(__dirname, '../preload/shell-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: true,
+      devTools: !app.isPackaged
+    }
+  })
+
+  if (useSmokeSize) {
+    mainWindow.setContentSize(smokeW, smokeH)
+  }
+
+  mainWindow.once('ready-to-show', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show()
     }
   })
 
@@ -212,10 +264,7 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    const devOrigin = process.env.ELECTRON_RENDERER_URL
-      ? new URL(process.env.ELECTRON_RENDERER_URL).origin
-      : null
-    if (url.startsWith('file://') || (devOrigin && url.startsWith(devOrigin))) {
+    if (isSafeAppNavigation(url, process.env.ELECTRON_RENDERER_URL ?? null)) {
       return
     }
     event.preventDefault()
@@ -237,6 +286,27 @@ function createWindow(): void {
       setTimeout(async () => {
         try {
           if (mainWindow && !mainWindow.isDestroyed()) {
+            if (process.env.MRGA_SMOKE_METRICS === '1') {
+              const metrics = await mainWindow.webContents.executeJavaScript(`(() => {
+                const sb = document.querySelector('.mrga-sidebar');
+                const fp = document.querySelector('.mrga-split-feed');
+                const tp = document.querySelector('.mrga-split-thread');
+                const tb = document.querySelector('.mrga-topbar');
+                const body = document.body;
+                return {
+                  innerWidth: window.innerWidth,
+                  innerHeight: window.innerHeight,
+                  dpr: window.devicePixelRatio,
+                  docScrollW: document.documentElement.scrollWidth,
+                  bodyFontSize: getComputedStyle(body).fontSize,
+                  topbarH: tb ? Math.round(tb.getBoundingClientRect().height) : 0,
+                  sidebarW: sb ? Math.round(sb.getBoundingClientRect().width) : 0,
+                  feedW: fp ? Math.round(fp.getBoundingClientRect().width) : 0,
+                  threadW: tp ? Math.round(tp.getBoundingClientRect().width) : 0
+                };
+              })()`)
+              console.log('MRGA_METRICS:', JSON.stringify(metrics))
+            }
             const img = await mainWindow.capturePage()
             writeFileSync(smokePath, img.toPNG())
           }
@@ -254,27 +324,52 @@ function createWindow(): void {
   })
 }
 
-app.whenReady().then(() => {
-  if (process.platform === 'darwin') {
-    const iconPath = resolveAppIconPath()
-    if (iconPath) {
-      app.dock?.setIcon(iconPath)
-    }
-    app.setAboutPanelOptions({
-      applicationName: 'MRGA',
-      applicationVersion: app.getVersion(),
-      credits: "Misha's Reddit Great Again"
-    })
-  }
-  registerHeaderFilter()
-  registerIpcHandlers(() => viewManager)
-  buildAppMenu(() => viewManager)
-  createWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+if (gotSingleInstanceLock) {
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
   })
-})
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
-})
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-attach-webview', (event) => {
+      event.preventDefault()
+    })
+  })
+
+  app.whenReady().then(() => {
+    if (process.platform === 'win32') {
+      app.setAppUserModelId('app.mrga.desktop')
+    }
+    const iconPath = resolveAppIconPath()
+    if (process.platform === 'darwin') {
+      if (iconPath) {
+        app.dock?.setIcon(iconPath)
+      }
+      app.setAboutPanelOptions({
+        applicationName: 'MRGA',
+        applicationVersion: app.getVersion(),
+        copyright: 'Copyright © 2026 Alexander Blinov',
+        website: 'https://aa-blinov.github.io/mrga/',
+        credits: "Misha's Reddit Great Again",
+        ...(iconPath ? { iconPath } : {})
+      })
+    }
+
+    installPermissionGuards(session.defaultSession)
+    installPermissionGuards(session.fromPartition('persist:mrga'))
+    registerHeaderFilter()
+    registerIpcHandlers(() => viewManager)
+    buildAppMenu(() => viewManager)
+    createWindow()
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
+}

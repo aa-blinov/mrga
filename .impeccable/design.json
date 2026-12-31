@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-31T00:00:00Z",
+  "title": "Design System: MRGA",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "Active nav edge, active post marker, upvote state (Obsidian Studio dark)",
+        "contrastOnCanvas": 5.63,
+        "contrastOnElevated": 4.7
+      },
+      "primary-light": {
+        "role": "Active nav edge, active post marker, upvote state (Editorial Paper light)",
+        "contrastOnCanvas": 5.99,
+        "contrastOnElevated": 5.19
+      },
+      "brand-crimson": {
+        "role": "App icon and landing page primary download CTA"
+      },
+      "text-primary": {
+        "role": "Primary titles, body, and comments",
+        "contrastOnCanvas": 15.84
+      },
+      "text-secondary": {
+        "role": "Subreddit labels, timestamps, metadata",
+        "contrastOnCanvas": 7.06
+      }
+    },
+    "typographyMeta": {
+      "systemStack": true,
+      "tabularNumerals": true,
+      "userFontScaleRange": [0.85, 1.5]
+    },
+    "shadows": [
+      {
+        "name": "overlay",
+        "usage": "Reserved strictly for Quick Switcher, Settings Drawer, Shortcuts Modal, and lightbox"
+      }
+    ],
+    "motion": [
+      {
+        "name": "chrome-transition",
+        "durationMs": 160,
+        "easing": "cubic-bezier(0.2, 0.8, 0.2, 1)",
+        "reducedMotion": "disabled"
+      }
+    ],
+    "breakpoints": [
+      { "name": "hd", "minWidth": 0, "uiScale": 1.0 },
+      { "name": "fhd", "minWidth": 1920, "uiScale": 1.0 },
+      { "name": "qhd-2k", "minWidth": 2200, "minHeight": 1200, "uiScale": 1.12 },
+      { "name": "uhd-4k", "minWidth": 3200, "minHeight": 1700, "uiScale": 1.32 }
+    ]
+  },
+  "components": [
+    "TopBar",
+    "Sidebar",
+    "FeedPane",
+    "ThreadPane",
+    "InboxView",
+    "QuickSwitcher",
+    "SettingsDrawer",
+    "ShortcutsModal",
+    "VideoPlayer"
+  ],
+  "narrative": {
+    "northStar": "Matte Reading Desk",
+    "overview": "High-density split-pane desktop Reddit client in calm matte Obsidian Studio dark default with an Editorial Paper light companion.",
+    "keyCharacteristics": [
+      "Flat hairline structural dividers with zero decorative shadows",
+      "Single warm copper-orange functional accent for active selection and upvotes",
+      "Tabular numerals on scores, counts, and unread badges",
+      "Automatic UI scaling across HD, Full HD, 2K, and 4K displays"
+    ],
+    "rules": [
+      "The One-Accent Rule: copper-orange encodes real active state or upvote state only.",
+      "Reduced Motion Rule: respect prefers-reduced-motion across every transition."
+    ],
+    "dos": [
+      "Reserve media aspect ratios before images or videos load.",
+      "Verify every text and border pairing against WCAG AA contrast.",
+      "Scale top-bar chrome, icons, and text via --ui-scale."
+    ],
+    "donts": [
+      "Do not duplicate controls that already live in Settings or the feed header.",
+      "Do not separate split panes with drop shadows.",
+      "Do not add decorative emojis or external webfonts to the desktop shell."
+    ]
+  }
+}

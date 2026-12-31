@@ -17,6 +17,8 @@
   --overlay-backdrop: rgba(8, 9, 11, 0.72);
   --shadow-overlay: 0 18px 40px rgba(0, 0, 0, 0.52);
 
+  --ui-scale: 1;
+  --effective-scale: calc(var(--ui-scale) * var(--font-scale, 1));
   --topbar-height: 44px;
   --sidebar-width: 228px;
   --splitter-width: 6px;
@@ -44,4 +46,28 @@
   --focus-ring: #a63812;
   --overlay-backdrop: rgba(27, 26, 24, 0.42);
   --shadow-overlay: 0 16px 36px rgba(27, 26, 24, 0.18);
+}
+
+/* 2K / QHD displays */
+@media (min-width: 2200px) and (min-height: 1200px) {
+  :root,
+  [data-theme='dark'],
+  [data-theme='light'] {
+    --ui-scale: 1.12;
+    --topbar-height: 48px;
+    --sidebar-width: 256px;
+    --detail-header-height: 44px;
+  }
+}
+
+/* 4K / UHD displays */
+@media (min-width: 3200px) and (min-height: 1700px) {
+  :root,
+  [data-theme='dark'],
+  [data-theme='light'] {
+    --ui-scale: 1.32;
+    --topbar-height: 54px;
+    --sidebar-width: 292px;
+    --detail-header-height: 50px;
+  }
 }

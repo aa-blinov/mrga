@@ -1,5 +1,6 @@
 appId: app.mrga.desktop
 productName: MRGA
+copyright: "Copyright © 2026 Alexander Blinov"
 asar: true
 compression: maximum
 electronLanguages:
@@ -19,7 +20,18 @@ mac:
   icon: build/icon.icns
   category: public.app-category.social-networking
   darkModeSupport: true
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
   identity: null
+  extendInfo:
+    CFBundleDisplayName: MRGA
+    CFBundleName: MRGA
+    NSHumanReadableCopyright: "Copyright © 2026 Alexander Blinov"
+    ITSAppUsesNonExemptEncryption: false
+    NSAppTransportSecurity:
+      NSAllowsArbitraryLoads: false
   target:
     - target: dmg
       arch:
@@ -46,6 +58,8 @@ dmg:
       path: /Applications
 win:
   icon: build/icon.ico
+  requestedExecutionLevel: asInvoker
+  legalTrademarks: "Misha's Reddit Great Again"
   signAndEditExecutable: true
   target:
     - target: nsis
@@ -56,7 +70,10 @@ win:
         - x64
 nsis:
   artifactName: "MRGA-${version}-win-${arch}-setup.${ext}"
+  uninstallDisplayName: "MRGA (Misha's Reddit Great Again)"
   oneClick: false
+  perMachine: false
+  menuCategory: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
@@ -72,13 +89,19 @@ portable:
 linux:
   icon: build/icon.png
   category: Network
-  maintainer: "MRGA <hello@mrga.app>"
+  syncDesktopName: true
+  vendor: Alexander Blinov
+  maintainer: "Alexander Blinov <148046819+aa-blinov@users.noreply.github.com>"
   synopsis: "Misha's Reddit Great Again"
   description: "Misha's Reddit Great Again: lightweight desktop split-pane Reddit client over old.reddit.com"
   desktop:
     entry:
       Name: MRGA
+      GenericName: Reddit Desktop Client
       Comment: "Misha's Reddit Great Again"
+      Keywords: "reddit;reader;forum;old-reddit;"
+      Terminal: false
+      Type: Application
       StartupWMClass: MRGA
   target:
     - target: AppImage

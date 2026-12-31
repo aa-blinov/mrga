@@ -1,11 +1,35 @@
 {
   "name": "mrga",
-  "version": "0.1.0",
+  "productName": "MRGA",
+  "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "description": "Misha's Reddit Great Again: lightweight cross-platform desktop Reddit client over old.reddit.com",
-  "homepage": "https://github.com/mrga-app/mrga",
-  "author": "MRGA <hello@mrga.app>",
-  "desktopName": "mrga",
+  "author": {
+    "name": "Alexander Blinov",
+    "email": "148046819+aa-blinov@users.noreply.github.com",
+    "url": "https://github.com/aa-blinov"
+  },
+  "homepage": "https://aa-blinov.github.io/mrga/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aa-blinov/mrga.git"
+  },
+  "bugs": {
+    "url": "https://github.com/aa-blinov/mrga/issues"
+  },
+  "keywords": [
+    "reddit",
+    "old-reddit",
+    "electron",
+    "desktop-client",
+    "split-pane",
+    "mrga"
+  ],
+  "desktopName": "mrga.desktop",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",

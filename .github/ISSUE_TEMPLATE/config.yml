@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Landing page and downloads
+    url: https://aa-blinov.github.io/mrga/
+    about: Prebuilt installers, SHA-256 verification, and overview.
+  - name: Security vulnerability
+    url: https://github.com/aa-blinov/mrga/security/advisories/new
+    about: Report a vulnerability privately. Do not open a public issue.

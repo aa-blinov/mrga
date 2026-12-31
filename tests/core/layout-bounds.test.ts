@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { computeLayoutBounds, type LayoutInput } from '@core/layout-bounds'
+import {
+  computeInitialWindowSize,
+  computeLayoutBounds,
+  computeResponsiveSidebarWidth,
+  type LayoutInput
+} from '@core/layout-bounds'
 
 function baseInput(overrides: Partial<LayoutInput> = {}): LayoutInput {
   return {
@@ -122,5 +127,39 @@ describe('layout-bounds', () => {
     expect(out.feed.visible).toBe(false)
     expect(out.thread.visible).toBe(false)
     expect(out.modern).toEqual({ x: 228, y: 44, width: 1172, height: 856, visible: true })
+  })
+
+  it('computes initial window sizes that never exceed workArea across HD, Full HD, 2K, and 4K', () => {
+    const macHd = computeInitialWindowSize(1280, 775)
+    expect(macHd.width).toBeLessThanOrEqual(1280)
+    expect(macHd.height).toBeLessThanOrEqual(775)
+    expect(macHd.width).toBeGreaterThanOrEqual(1024)
+
+    const hd768 = computeInitialWindowSize(1366, 728)
+    expect(hd768.width).toBeLessThanOrEqual(1366)
+    expect(hd768.height).toBeLessThanOrEqual(728)
+
+    const fullHd = computeInitialWindowSize(1920, 1040)
+    expect(fullHd.width).toBeGreaterThanOrEqual(1440)
+    expect(fullHd.width).toBeLessThanOrEqual(1920)
+    expect(fullHd.height).toBeLessThanOrEqual(1040)
+
+    const qhd = computeInitialWindowSize(2560, 1400)
+    expect(qhd.width).toBeLessThanOrEqual(1960)
+    expect(qhd.height).toBeLessThanOrEqual(1220)
+
+    const uhd = computeInitialWindowSize(3840, 2120)
+    expect(uhd).toEqual({ width: 1960, height: 1220 })
+
+    const tiny = computeInitialWindowSize(640, 480)
+    expect(tiny).toEqual({ width: 640, height: 480 })
+  })
+
+  it('computes responsive sidebar width matching CSS breakpoints at HD, 2K, and 4K', () => {
+    expect(computeResponsiveSidebarWidth(1280, 800)).toBe(228)
+    expect(computeResponsiveSidebarWidth(1920, 1080)).toBe(228)
+    expect(computeResponsiveSidebarWidth(2560, 1440)).toBe(256)
+    expect(computeResponsiveSidebarWidth(3840, 2160)).toBe(292)
+    expect(computeResponsiveSidebarWidth(2560, 1080)).toBe(228)
   })
 })
