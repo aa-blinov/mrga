@@ -53,6 +53,9 @@ export function Lightbox({
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved' | 'error'>('idle')
   const dragOriginRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
   const timerRef = useRef<number | null>(null)
+  const lightboxRef = useRef<HTMLDivElement>(null)
+  const zoomRef = useRef(zoom)
+  zoomRef.current = zoom
 
   useEffect(() => {
     if (open && items.length > 0) {
@@ -111,31 +114,54 @@ export function Lightbox({
 
   useEffect(() => {
     if (!open) return
+    const blockedNavKeys = new Set(['j', 'k', 'n', 'p', 'u', 'd', 's', 'h', 'o', 'Enter', '/', '?'])
     const onKeyDown = (event: KeyboardEvent) => {
       const key = resolveShortcutKey(event)
       if (key === 'Escape') {
         event.preventDefault()
+        event.stopImmediatePropagation()
         onClose()
       } else if (key === 'ArrowLeft') {
         event.preventDefault()
+        event.stopImmediatePropagation()
         stepIndex(-1)
       } else if (key === 'ArrowRight') {
         event.preventDefault()
+        event.stopImmediatePropagation()
         stepIndex(1)
       } else if (key === '+' || key === '=') {
         event.preventDefault()
-        applyZoom(zoom + 0.5)
+        event.stopImmediatePropagation()
+        applyZoom(zoomRef.current + 0.5)
       } else if (key === '-') {
         event.preventDefault()
-        applyZoom(zoom - 0.5)
+        event.stopImmediatePropagation()
+        applyZoom(zoomRef.current - 0.5)
       } else if (key === '0') {
         event.preventDefault()
+        event.stopImmediatePropagation()
         applyZoom(1)
+      } else if (!event.metaKey && !event.ctrlKey && !event.altKey && blockedNavKeys.has(key)) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, onClose, stepIndex, applyZoom, zoom])
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [open, onClose, stepIndex, applyZoom])
+
+  useEffect(() => {
+    if (!open || !mounted) return
+    const el = lightboxRef.current
+    if (!el) return
+    const onWheel = (event: WheelEvent) => {
+      if (Math.abs(event.deltaY) < 2) return
+      event.preventDefault()
+      applyZoom(zoomRef.current + (event.deltaY < 0 ? 0.25 : -0.25))
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [open, mounted, applyZoom])
 
   useEffect(() => {
     if (!dragging) return
@@ -153,9 +179,13 @@ export function Lightbox({
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    window.addEventListener('blur', onUp)
     return () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      window.removeEventListener('blur', onUp)
     }
   }, [dragging])
 
@@ -185,16 +215,12 @@ export function Lightbox({
 
   return (
     <div
+      ref={lightboxRef}
       className="mrga-lightbox"
       data-state={state}
       role="dialog"
       aria-modal="true"
       aria-label="Image preview"
-      onWheel={(event) => {
-        if (Math.abs(event.deltaY) < 2) return
-        event.preventDefault()
-        applyZoom(zoom + (event.deltaY < 0 ? 0.25 : -0.25))
-      }}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}

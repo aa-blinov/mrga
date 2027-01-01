@@ -181,6 +181,16 @@ function getExpectedFeedTitle(loc: FeedLocation): string {
   return `u/${loc.username}`
 }
 
+const HIDE_BATCH_SIZE = 25
+
+async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<void> {
+  const clean = fullnames.filter(Boolean)
+  for (let i = 0; i < clean.length; i += HIDE_BATCH_SIZE) {
+    const chunk = clean.slice(i, i + HIDE_BATCH_SIZE)
+    await window.mrga?.hidePost(chunk.join(','), hide)
+  }
+}
+
 export function App() {
   const [state, setState] = useState<ShellStateSnapshot>(INITIAL_STATE)
   const [modal, setModal] = useState<ActiveModal>('none')
@@ -217,6 +227,7 @@ export function App() {
   const [profileLoading, setProfileLoading] = useState(false)
   const [profileLoadingMore, setProfileLoadingMore] = useState(false)
   const [profileError, setProfileError] = useState<string | null>(null)
+  const [profileLoadMoreError, setProfileLoadMoreError] = useState<string | null>(null)
   const [profileNonce, setProfileNonce] = useState(0)
 
   // Structured Thread state
@@ -263,6 +274,8 @@ export function App() {
   userProfileRef.current = userProfile
   const threadReqIdRef = useRef(0)
   const pendingNavCountRef = useRef(0)
+  const wasFullscreenRef = useRef(false)
+  const lastFullscreenExitAtRef = useRef(0)
   const hiddenUndoStackRef = useRef(hiddenUndoStack)
   hiddenUndoStackRef.current = hiddenUndoStack
 
@@ -458,6 +471,7 @@ export function App() {
       if (!bridge) return
       const reqId = ++profileReqIdRef.current
       const isAppend = Boolean(opts?.after)
+      setProfileLoadMoreError(null)
       if (isAppend) {
         profileLoadingMoreRef.current = true
         setProfileLoadingMore(true)
@@ -487,10 +501,20 @@ export function App() {
             items: [...prev.items, ...fresh]
           }
         })
+        if (!isAppend) {
+          const scrollEl = document.querySelector('.mrga-feed-scroll')
+          if (scrollEl) scrollEl.scrollTop = 0
+        }
         setProfileError(null)
+        setProfileLoadMoreError(null)
       } catch (err) {
         if (reqId !== profileReqIdRef.current) return
-        setProfileError(formatBridgeError(err, 'Failed to load profile.'))
+        const msg = formatBridgeError(err, 'Failed to load profile.')
+        if (isAppend) {
+          setProfileLoadMoreError(msg)
+        } else {
+          setProfileError(msg)
+        }
       } finally {
         if (reqId === profileReqIdRef.current) {
           profileLoadingRef.current = false
@@ -735,7 +759,8 @@ export function App() {
   const handleSelectSubreddit = useCallback(
     (subreddit: string, options?: { asRoot?: boolean }) => {
       setModal('none')
-      const clean = subreddit.trim().replace(/^\/?r\//i, '').toLowerCase()
+      const clean = subreddit.trim().replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '').toLowerCase()
+      if (!clean) return
       const next: FeedLocation = { kind: 'subreddit', subreddit: clean, label: `r/${clean}` }
       if (options?.asRoot) setFeedHistory([])
       else recordHistoryBeforeNavigate(next)
@@ -824,16 +849,6 @@ export function App() {
     [closeThread]
   )
 
-const HIDE_BATCH_SIZE = 25
-
-async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<void> {
-  const clean = fullnames.filter(Boolean)
-  for (let i = 0; i < clean.length; i += HIDE_BATCH_SIZE) {
-    const chunk = clean.slice(i, i + HIDE_BATCH_SIZE)
-    await window.mrga?.hidePost(chunk.join(','), hide)
-  }
-}
-
   const handleHideReadPosts = useCallback(
     async (readPosts: RedditPost[]) => {
       if (readPosts.length === 0) return
@@ -886,6 +901,7 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
     if (stack.length === 0) return
     const entry = stack[stack.length - 1]
     setHiddenUndoStack(stack.slice(0, -1))
+    setToastPaused(false)
     const ids = entry.items.map((i) => i.id)
     setState((prev) => {
       const hiddenPostIds = removeHiddenPostIds(prev.settings.hiddenPostIds, ids)
@@ -899,7 +915,11 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
   }, [])
 
   useEffect(() => {
-    if (hiddenUndoStack.length === 0 || toastPaused) return
+    if (hiddenUndoStack.length === 0) {
+      setToastPaused(false)
+      return
+    }
+    if (toastPaused) return
     const timer = window.setTimeout(() => {
       setHiddenUndoStack([])
     }, 6000)
@@ -908,9 +928,21 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
 
   const handleVotePost = useCallback(async (post: RedditPost, dir: 1 | 0 | -1) => {
     const prevLikes = post.likes
+    const prevScore = post.score
     const prevVal = prevLikes === true ? 1 : prevLikes === false ? -1 : 0
     const delta = dir - prevVal
     const nextLikes = dir === 1 ? true : dir === -1 ? false : null
+
+    const revert = () => {
+      setPosts((prev) =>
+        prev.map((p) => (p.id === post.id ? { ...p, likes: prevLikes, score: prevScore } : p))
+      )
+      setActiveThread((prev) =>
+        prev && prev.post.id === post.id
+          ? { ...prev, post: { ...prev.post, likes: prevLikes, score: prevScore } }
+          : prev
+      )
+    }
 
     setPosts((prev) =>
       prev.map((p) => (p.id === post.id ? { ...p, likes: nextLikes, score: p.score + delta } : p))
@@ -921,39 +953,55 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
         : prev
     )
 
-    const res = await window.mrga?.vote(post.fullname, dir)
-    if (res && !res.ok) {
-      setPosts((prev) =>
-        prev.map((p) => (p.id === post.id ? { ...p, likes: prevLikes, score: post.score } : p))
-      )
-      setActiveThread((prev) =>
-        prev && prev.post.id === post.id
-          ? { ...prev, post: { ...prev.post, likes: prevLikes, score: post.score } }
-          : prev
-      )
+    try {
+      const res = await window.mrga?.vote(post.fullname, dir)
+      if (res && !res.ok) revert()
+    } catch {
+      revert()
     }
   }, [])
 
   const handleSavePost = useCallback(async (post: RedditPost, saved: boolean) => {
     const prevSaved = post.saved
-    setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, saved } : p)))
-    setActiveThread((prev) =>
-      prev && prev.post.id === post.id ? { ...prev, post: { ...prev.post, saved } } : prev
-    )
-    const res = await window.mrga?.save(post.fullname, saved)
-    if (res && !res.ok) {
+    const revert = () => {
       setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, saved: prevSaved } : p)))
       setActiveThread((prev) =>
         prev && prev.post.id === post.id ? { ...prev, post: { ...prev.post, saved: prevSaved } } : prev
       )
     }
+    setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, saved } : p)))
+    setActiveThread((prev) =>
+      prev && prev.post.id === post.id ? { ...prev, post: { ...prev.post, saved } } : prev
+    )
+    try {
+      const res = await window.mrga?.save(post.fullname, saved)
+      if (res && !res.ok) revert()
+    } catch {
+      revert()
+    }
   }, [])
 
   const handleVoteComment = useCallback(async (comment: RedditComment, dir: 1 | 0 | -1) => {
     const prevLikes = comment.likes
+    const prevScore = comment.score
     const prevVal = prevLikes === true ? 1 : prevLikes === false ? -1 : 0
     const delta = dir - prevVal
     const nextLikes = dir === 1 ? true : dir === -1 ? false : null
+
+    const revert = () => {
+      setActiveThread((prev) =>
+        prev
+          ? {
+              ...prev,
+              comments: updateCommentInTree(prev.comments, comment.id, (c) => ({
+                ...c,
+                likes: prevLikes,
+                score: prevScore
+              }))
+            }
+          : prev
+      )
+    }
 
     setActiveThread((prev) =>
       prev
@@ -967,7 +1015,12 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
           }
         : prev
     )
-    await window.mrga?.vote(comment.fullname, dir)
+    try {
+      const res = await window.mrga?.vote(comment.fullname, dir)
+      if (res && !res.ok) revert()
+    } catch {
+      revert()
+    }
   }, [])
 
   const handleSubmitComment = useCallback(
@@ -1021,21 +1074,31 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
   }, [])
 
   const handleLoadMoreComments = useCallback(
-    async (more: RedditMoreComments, isRoot: boolean) => {
+    async (
+      more: RedditMoreComments,
+      isRoot: boolean
+    ): Promise<{ ok: boolean; error?: string }> => {
       const bridge = window.mrga
       const current = activeThreadRef.current
-      if (!bridge || !current) return
+      if (!bridge || !current) return { ok: false, error: 'Bridge unavailable.' }
       const batch = more.children.slice(0, 50)
       const remaining = more.children.slice(50)
-      const loaded = await bridge.fetchMoreComments(
-        current.post.fullname,
-        batch,
-        current.sort,
-        more.parentFullname || current.post.fullname,
-        more.depth
-      )
+      let loaded: RedditComment[]
+      try {
+        loaded = await bridge.fetchMoreComments(
+          current.post.fullname,
+          batch,
+          current.sort,
+          more.parentFullname || current.post.fullname,
+          more.depth
+        )
+      } catch (err) {
+        return { ok: false, error: formatBridgeError(err, 'Could not load more comments.') }
+      }
       // Preserve the stub if the request failed or returned nothing so users can retry.
-      if (loaded.length === 0) return
+      if (loaded.length === 0) {
+        return { ok: false, error: 'Could not load more comments. Please retry.' }
+      }
       setActiveThread((prev) => {
         if (!prev || prev.post.id !== current.post.id) return prev
         if (isRoot) {
@@ -1055,6 +1118,7 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
           comments: mergeLoadedMoreComments(prev.comments, more.parentFullname, loaded, remaining)
         }
       })
+      return { ok: true }
     },
     []
   )
@@ -1123,6 +1187,7 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
       } else if (cmd === 'toggle-focus') {
         bridge.toggleFocusMode()
       } else if (cmd === 'escape') {
+        if (document.fullscreenElement || Date.now() - lastFullscreenExitAtRef.current < 180) return
         if (modalRef.current !== 'none') setModal('none')
         else if (stateRef.current.modernOverlayUrl) bridge.closeModern()
         else if (activePermalinkRef.current || activeInboxItemRef.current) closeThread()
@@ -1135,9 +1200,38 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
     }
   }, [closeThread, triggerRefresh])
 
+  const closeModal = useCallback(() => setModal('none'), [])
+
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', state.settings.theme)
+    const root = document.documentElement
+    const prevTheme = root.getAttribute('data-theme')
+    if (prevTheme && prevTheme !== state.settings.theme) {
+      root.classList.add('is-theme-switching')
+      root.setAttribute('data-theme', state.settings.theme)
+      void root.offsetHeight
+      const rafId = window.requestAnimationFrame(() => {
+        root.classList.remove('is-theme-switching')
+      })
+      return () => {
+        window.cancelAnimationFrame(rafId)
+        root.classList.remove('is-theme-switching')
+      }
+    }
+    root.setAttribute('data-theme', state.settings.theme)
+    return undefined
   }, [state.settings.theme])
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const active = Boolean(document.fullscreenElement)
+      if (wasFullscreenRef.current && !active) {
+        lastFullscreenExitAtRef.current = Date.now()
+      }
+      wasFullscreenRef.current = active
+    }
+    document.addEventListener('fullscreenchange', onFsChange)
+    return () => document.removeEventListener('fullscreenchange', onFsChange)
+  }, [])
 
   useEffect(() => {
     const root = document.documentElement
@@ -1149,12 +1243,27 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
     const clearModality = () => {
       delete root.dataset.focusModality
     }
+    const onPointerDown = (event: PointerEvent) => {
+      clearModality()
+      if (event.button !== 0) return
+      const sel = window.getSelection?.()
+      if (!sel || sel.isCollapsed) return
+      const target = event.target as HTMLElement | null
+      if (
+        target?.closest?.(
+          'input, textarea, [contenteditable="true"], .mrga-markdown, .mrga-article-title, .mrga-article-body, .mrga-comment-body, .mrga-comment-actions, .mrga-inbox-body, .mrga-profile-comment-body'
+        )
+      ) {
+        return
+      }
+      sel.removeAllRanges()
+    }
     window.addEventListener('keydown', onKeyDown, true)
-    window.addEventListener('pointerdown', clearModality, true)
+    window.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('blur', clearModality)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
-      window.removeEventListener('pointerdown', clearModality, true)
+      window.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('blur', clearModality)
     }
   }, [])
@@ -1325,6 +1434,7 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
         return
       }
       if (key === 'Escape') {
+        if (document.fullscreenElement || Date.now() - lastFullscreenExitAtRef.current < 180) return
         if (modalRef.current !== 'none') setModal('none')
         else if (stateRef.current.modernOverlayUrl) window.mrga?.closeModern()
         else if (activePermalinkRef.current || activeInboxItemRef.current) closeThread()
@@ -1349,6 +1459,8 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
         jumpThreadRootBranch(-1)
         return
       }
+
+      if (stateRef.current.activeUser || stateRef.current.activeSection === 'inbox') return
 
       const list = visiblePostsRef.current
       if (list.length === 0) return
@@ -1446,9 +1558,13 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    window.addEventListener('blur', onUp)
     return () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      window.removeEventListener('blur', onUp)
     }
   }, [dragging, updateSettings])
 
@@ -1596,6 +1712,23 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
   const handleMarkInboxItemRead = useCallback(
     async (item: RedditInboxItem) => {
       if (!item.isNew) return
+      const prevIdx = inboxItems.findIndex((m) => m.id === item.id)
+      const revert = () => {
+        setInboxItems((prev) => {
+          if (prev.some((m) => m.id === item.id)) {
+            return prev.map((m) => (m.id === item.id ? { ...m, isNew: true } : m))
+          }
+          const copy = [...prev]
+          const insertAt = prevIdx >= 0 && prevIdx <= copy.length ? prevIdx : 0
+          copy.splice(insertAt, 0, { ...item, isNew: true })
+          return copy
+        })
+        setActiveInboxItem((prev) => (prev && prev.id === item.id ? { ...prev, isNew: true } : prev))
+        setState((prev) => ({
+          ...prev,
+          account: { ...prev.account, unreadCount: prev.account.unreadCount + 1 }
+        }))
+      }
       setInboxItems((prev) =>
         inboxFilter === 'unread'
           ? prev.filter((m) => m.id !== item.id)
@@ -1606,9 +1739,14 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
         ...prev,
         account: { ...prev.account, unreadCount: Math.max(0, prev.account.unreadCount - 1) }
       }))
-      await window.mrga?.markInboxRead([item.fullname])
+      try {
+        const res = await window.mrga?.markInboxRead([item.fullname])
+        if (res && !res.ok) revert()
+      } catch {
+        revert()
+      }
     },
-    [inboxFilter]
+    [inboxFilter, inboxItems]
   )
 
   const handleMarkInboxItemReadVoid = useCallback(
@@ -1808,13 +1946,17 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
   const backTarget = resolveBackTarget(feedHistory, getCurrentFeedLocation(state)).target
 
   return (
-    <div className={`mrga-app platform-${state.platform}`} data-theme={state.settings.theme}>
+    <div
+      className={`mrga-app platform-${state.platform}${dragging ? ' is-dragging' : ''}`}
+      data-theme={state.settings.theme}
+    >
       <TopBar
         sidebarCollapsed={state.settings.sidebarCollapsed}
         modernOpen={Boolean(state.modernOverlayUrl)}
         settingsOpen={modal === 'settings'}
         shortcutsOpen={modal === 'shortcuts'}
         videoMuted={state.settings.videoMuted}
+        platform={state.platform}
         updateInfo={updateDismissed ? null : state.updateInfo}
         onDismissUpdate={() => setUpdateDismissed(true)}
         onOpenUpdate={handleOpenExternal}
@@ -1885,6 +2027,7 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
                       loading={profileLoading}
                       loadingMore={profileLoadingMore}
                       error={profileError}
+                      loadMoreError={profileLoadMoreError}
                       activePostId={activePostId}
                       backLabel={backTarget?.label ?? null}
                       onGoBack={backTarget ? handleGoBack : undefined}
@@ -1980,7 +2123,11 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
                   aria-valuemax={Math.round(MAX_SPLIT_RATIO * 100)}
                   aria-valuenow={Math.round(state.settings.splitRatio * 100)}
                   className={`mrga-splitter-inline${dragging ? ' is-dragging' : ''}`}
-                  onPointerDown={() => setDragging(true)}
+                  onPointerDown={(event) => {
+                    event.preventDefault()
+                    window.getSelection?.()?.removeAllRanges()
+                    setDragging(true)
+                  }}
                   onDoubleClick={() => updateSettings({ splitRatio: DEFAULT_SETTINGS.splitRatio })}
                   onKeyDown={(event) => {
                     if (event.key === 'ArrowLeft') {
@@ -2068,7 +2215,7 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
         onOpenThread={openThreadByPermalink}
         onSearchSubreddits={handleSearchSubreddits}
         onSearch={handleSearch}
-        onClose={() => setModal('none')}
+        onClose={closeModal}
       />
 
       <SettingsDrawer
@@ -2077,10 +2224,10 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
         username={state.account.username}
         onUpdateSettings={updateSettings}
         onSignOut={state.account.loggedIn ? handleSignOut : undefined}
-        onClose={() => setModal('none')}
+        onClose={closeModal}
       />
 
-      <ShortcutsModal open={modal === 'shortcuts'} onClose={() => setModal('none')} />
+      <ShortcutsModal open={modal === 'shortcuts'} onClose={closeModal} />
 
       <CustomFeedModal
         open={modal === 'custom-feed'}
@@ -2090,7 +2237,7 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
         onAddSubreddit={handleAddSubToCustomFeed}
         onRemoveSubreddit={handleRemoveSubFromCustomFeed}
         onDelete={handleDeleteCustomFeed}
-        onClose={() => setModal('none')}
+        onClose={closeModal}
       />
 
       <AddSubredditModal
@@ -2099,7 +2246,7 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
         onSearch={handleSearchSubreddits}
         onSubscribe={handleToggleSubscription}
         onOpenSubreddit={handleSelectSubreddit}
-        onClose={() => setModal('none')}
+        onClose={closeModal}
       />
 
       <SubredditInfoModal
@@ -2108,7 +2255,7 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
         onFetchAbout={handleFetchSubredditAbout}
         onSelectFlair={(flair) => handleSelectFlair(flair)}
         onOpenLink={handleOpenLink}
-        onClose={() => setModal('none')}
+        onClose={closeModal}
       />
 
       <SubmitPostModal
@@ -2117,7 +2264,7 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
         onFetchAbout={handleFetchSubredditAbout}
         onSubmit={handleSubmitPost}
         onOpenLink={handleOpenLink}
-        onClose={() => setModal('none')}
+        onClose={closeModal}
       />
 
       {hiddenUndoStack.length > 0 && (() => {
@@ -2133,7 +2280,10 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
             message={message}
             shortcutHint={state.platform === 'darwin' ? 'Cmd+Z' : 'Ctrl+Z'}
             onUndo={() => void handleUndoHide()}
-            onDismiss={() => setHiddenUndoStack([])}
+            onDismiss={() => {
+              setHiddenUndoStack([])
+              setToastPaused(false)
+            }}
             onPauseTimer={setToastPaused}
           />
         )

@@ -50,16 +50,22 @@ export function QuickSwitcher({
     setQuery('')
     setRemoteResults([])
     setSearching(false)
-    inputRef.current?.focus()
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.preventDefault()
+        event.stopImmediatePropagation()
         onClose()
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [open, onClose])
+
+  useEffect(() => {
+    if (open && mounted) {
+      inputRef.current?.focus()
+    }
+  }, [open, mounted])
 
   const parsedTarget = useMemo(() => parseInternalRedditTarget(query), [query])
 
@@ -198,7 +204,7 @@ export function QuickSwitcher({
       return
     }
     const cleaned = trimmedQuery.replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '').toLowerCase()
-    if (cleaned) {
+    if (/^[a-z0-9_]{2,40}$/i.test(cleaned)) {
       onSelectSubreddit(cleaned)
     } else {
       onSearch(trimmedQuery)

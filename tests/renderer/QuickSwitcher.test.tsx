@@ -162,4 +162,31 @@ describe('QuickSwitcher', () => {
     await user.click(screen.getByRole('button', { name: /open profile u\/alice/i }))
     expect(onSelectUser).toHaveBeenCalledWith('alice')
   })
+
+  it('autofocuses the input after transitioning from closed to open', () => {
+    const { rerender } = render(<QuickSwitcher {...props} open={false} />)
+    expect(screen.queryByLabelText(/jump to subreddit/i)).not.toBeInTheDocument()
+
+    rerender(<QuickSwitcher {...props} open />)
+    const input = screen.getByLabelText(/jump to subreddit/i)
+    expect(input).toHaveFocus()
+  })
+
+  it('falls back to search instead of subreddit navigation for invalid subreddit names', async () => {
+    const user = userEvent.setup()
+    const onSelectSubreddit = vi.fn()
+    const onSearch = vi.fn()
+    render(
+      <QuickSwitcher
+        {...props}
+        onSelectSubreddit={onSelectSubreddit}
+        onSearch={onSearch}
+      />
+    )
+
+    const input = screen.getByLabelText(/jump to subreddit/i)
+    await user.type(input, 'c++{Enter}')
+    expect(onSearch).toHaveBeenCalledWith('c++')
+    expect(onSelectSubreddit).not.toHaveBeenCalled()
+  })
 })

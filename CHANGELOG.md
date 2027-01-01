@@ -4,6 +4,20 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.9] - 2027-01-01
+
+### Fixed
+
+- Two-step `Escape` handling across media and reader overlays: pressing `Escape` in image `Lightbox`, fullscreen `VideoPlayer` (including immediately after `fullscreenchange`), or `Find in comments` (even when focus leaves the input) closes only the overlay on the first press and closes the post on the second press, while blocking background feed shortcuts while `Lightbox` is open.
+- Added `www.reddit.com` HTTP 429/403 fallback across all `RedditService` JSON endpoints (`fetchThread`, Inbox, `fetchUserProfile`, `fetchSubredditAbout`, `searchSubreddits`, and secondary `fetchAccount` calls) via `fetchJsonResponseWithFallback`.
+- Prevented accidental and stuck text selections on click-and-drag across feed tiles, UI chrome, and splitter resize (`user-select: none` on chrome, `.is-dragging` lock, `pointercancel`/`blur` cleanup, and global `pointerdown` stale-selection reset preserving Quote/Reply selections).
+- Fixed `QuickSwitcher` and `AddSubredditModal` autofocus under `useAnimatedPresence`, routed invalid subreddit names (such as `c++`) to search, stabilized `closeModal` across all 7 modals so background state updates never wipe typed input, and moved modal `Escape` handlers to capture phase.
+- Isolated `VideoPlayer` state across posts (`key={post.id}` in `ThreadPane` and `FeedPane`) and removed unintended `pendingSeekRef` carry-over on source changes.
+- Added optimistic rollback for comment votes, post votes/saves, and inbox read status on failed or rejected IPC calls, plus `try/finally` loading reset and inline error reporting for `Load more replies`, root `Load more comments`, and comment deletion.
+- Reset `UndoToast` `toastPaused` state on Undo/Dismiss so auto-dismiss continues to work on subsequent hides, guarded feed shortcuts while viewing `UserProfilePane` or `Inbox`, and separated `profileLoadMoreError` so pagination failures keep already-loaded profile items visible with inline retry.
+- Stabilized `FeedPane` scroll and `IntersectionObserver` listeners via refs (`readPostIdsRef`, `manualPlayIdRef`) and fixed the all-filtered empty state message when no more pages exist.
+- Made Dark/Light theme switching atomic (`is-theme-switching`) to prevent mismatched gray transitions, pinned dark-surface variables inside `.mrga-lightbox` for crisp toolbar contrast in Light theme, replaced passive Lightbox wheel handling with a non-passive listener plus `pointercancel`/`blur` drag release, showed platform-accurate `Cmd+K` / `Ctrl+K` in `TopBar`, and fixed `ViewManager.navigateQuery` to use `/search/?q=...`.
+
 ## [1.1.8] - 2027-01-01
 
 ### Added

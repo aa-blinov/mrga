@@ -82,7 +82,10 @@ export interface ThreadPaneProps {
   onSubmitComment: (parentFullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
   onEditComment?: (fullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
   onDeleteComment?: (fullname: string) => Promise<{ ok: boolean; error?: string }>
-  onLoadMoreComments?: (more: RedditMoreComments, isRoot: boolean) => Promise<void>
+  onLoadMoreComments?: (
+    more: RedditMoreComments,
+    isRoot: boolean
+  ) => Promise<void | { ok: boolean; error?: string }>
   onCopyImage?: (url: string) => Promise<{ ok: boolean; error?: string }>
   onSaveMedia?: (params: SaveMediaParams) => Promise<SaveMediaResult>
   onMarkInboxItemRead?: (item: RedditInboxItem) => void
@@ -212,7 +215,10 @@ interface CommentNodeProps {
   onSubmitComment: (parentFullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
   onEditComment?: (fullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
   onDeleteComment?: (fullname: string) => Promise<{ ok: boolean; error?: string }>
-  onLoadMoreComments?: (more: RedditMoreComments, isRoot: boolean) => Promise<void>
+  onLoadMoreComments?: (
+    more: RedditMoreComments,
+    isRoot: boolean
+  ) => Promise<void | { ok: boolean; error?: string }>
   onSelectUser?: (username: string) => void
   onOpenExternal: (url: string) => void
   onOpenInBrowser?: (url: string) => void
@@ -249,8 +255,10 @@ const CommentNode = memo(function CommentNode({
   const [editBusy, setEditBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [copiedText, setCopiedText] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
+  const [moreError, setMoreError] = useState<string | null>(null)
 
   useEffect(() => {
     if (forceExpandedIds.has(comment.id) && collapsed) {
@@ -322,9 +330,19 @@ const CommentNode = memo(function CommentNode({
   const handleConfirmDelete = async () => {
     if (!onDeleteComment) return
     setDeleteBusy(true)
-    await onDeleteComment(comment.fullname)
-    setDeleteBusy(false)
-    setConfirmDelete(false)
+    setDeleteError(null)
+    try {
+      const res = await onDeleteComment(comment.fullname)
+      if (res && !res.ok) {
+        setDeleteError(res.error || 'Could not delete comment.')
+      } else {
+        setConfirmDelete(false)
+      }
+    } catch {
+      setDeleteError('Could not delete comment.')
+    } finally {
+      setDeleteBusy(false)
+    }
   }
 
   const handleCopyComment = async () => {
@@ -345,8 +363,17 @@ const CommentNode = memo(function CommentNode({
   const handleLoadMore = async () => {
     if (!comment.moreChildren || !onLoadMoreComments || loadingMore) return
     setLoadingMore(true)
-    await onLoadMoreComments(comment.moreChildren, false)
-    setLoadingMore(false)
+    setMoreError(null)
+    try {
+      const res = await onLoadMoreComments(comment.moreChildren, false)
+      if (res && !res.ok) {
+        setMoreError(res.error || 'Could not load replies.')
+      }
+    } catch {
+      setMoreError('Could not load replies.')
+    } finally {
+      setLoadingMore(false)
+    }
   }
 
   const commentClass = `mrga-comment${collapsed ? ' is-collapsed' : ''}${
@@ -576,13 +603,17 @@ const CommentNode = memo(function CommentNode({
                   <button
                     type="button"
                     className="mrga-vote-inline"
-                    onClick={() => setConfirmDelete(false)}
+                    onClick={() => {
+                      setConfirmDelete(false)
+                      setDeleteError(null)
+                    }}
                   >
                     Cancel
                   </button>
                 </span>
               )}
             </div>
+            {deleteError && <p className="mrga-form-error" role="alert">{deleteError}</p>}
 
             {replyOpen && (
               <form className="mrga-reply-form" onSubmit={handleReplySubmit}>
@@ -687,6 +718,11 @@ const CommentNode = memo(function CommentNode({
                     ? 'Loading replies...'
                     : `Load more replies (${comment.moreChildren.count})`}
                 </button>
+                {moreError && (
+                  <p className="mrga-form-error" role="alert">
+                    {moreError}
+                  </p>
+                )}
               </div>
             )}
           </>
@@ -902,6 +938,7 @@ function VideoMediaPlayer({
       <div className="mrga-media-stage" style={{ aspectRatio: String(stageRatio) }}>
         {active.kind === 'video' ? (
           <VideoPlayer
+            key={post.id}
             src={active.url}
             audioUrls={active.source === 'reddit' && !media.redgifsSlug ? media.audioUrls : undefined}
             poster={posterUrl}
@@ -1300,6 +1337,7 @@ export function ThreadPane({
   const [pmSubmitting, setPmSubmitting] = useState(false)
   const [visibleTopCount, setVisibleTopCount] = useState(COMMENTS_BATCH_SIZE)
   const [rootMoreLoading, setRootMoreLoading] = useState(false)
+  const [rootMoreError, setRootMoreError] = useState<string | null>(null)
 
   // In-thread search & branch navigation
   const [findOpen, setFindOpen] = useState(false)
@@ -1325,11 +1363,25 @@ export function ThreadPane({
     setFindOpen(false)
     setFindQuery('')
     setFindIdx(0)
+    setRootMoreError(null)
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = null
     }
   }, [post?.id])
+
+  useEffect(() => {
+    if (!findOpen || !post || lightboxState) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        setFindOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [findOpen, post, lightboxState])
 
   useEffect(() => {
     if (findRequestNonce > 0 && post) {
@@ -1475,8 +1527,17 @@ export function ThreadPane({
   const handleLoadRootMore = async () => {
     if (!thread?.moreComments || !onLoadMoreComments || rootMoreLoading) return
     setRootMoreLoading(true)
-    await onLoadMoreComments(thread.moreComments, true)
-    setRootMoreLoading(false)
+    setRootMoreError(null)
+    try {
+      const res = await onLoadMoreComments(thread.moreComments, true)
+      if (res && !res.ok) {
+        setRootMoreError(res.error || 'Could not load more comments.')
+      }
+    } catch {
+      setRootMoreError('Could not load more comments.')
+    } finally {
+      setRootMoreLoading(false)
+    }
   }
 
   const showInboxReader = status === 'empty' && Boolean(inboxItem)
@@ -2071,6 +2132,11 @@ export function ThreadPane({
                     thread.moreComments &&
                     onLoadMoreComments && (
                       <div className="mrga-state-actions">
+                        {rootMoreError && (
+                          <p className="mrga-form-error" role="alert">
+                            {rootMoreError}
+                          </p>
+                        )}
                         <button
                           type="button"
                           className="mrga-btn"

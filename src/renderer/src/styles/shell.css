@@ -71,6 +71,12 @@ select {
   }
 }
 
+:root.is-theme-switching *,
+:root.is-theme-switching *::before,
+:root.is-theme-switching *::after {
+  transition: none !important;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -2628,9 +2634,16 @@ body:has(.mrga-modal-backdrop:not([data-state='closing']), .mrga-drawer-backdrop
 
 /* Lightbox */
 .mrga-lightbox {
+  --text-primary: #f1f3f5;
+  --text-secondary: #b8bec7;
+  --bg-hover: rgba(255, 255, 255, 0.14);
+  --bg-elevated: rgba(25, 27, 30, 0.92);
+  --border-subtle: rgba(255, 255, 255, 0.16);
+  --border-strong: rgba(255, 255, 255, 0.28);
   position: fixed;
   inset: var(--topbar-height) 0 0 0;
   background: rgba(8, 9, 11, 0.92);
+  color: #f1f3f5;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3690,4 +3703,41 @@ body:has(.mrga-modal-backdrop:not([data-state='closing']), .mrga-drawer-backdrop
   .mrga-toast {
     animation: none;
   }
+}
+
+/* Prevent accidental text selection on UI chrome, feed cards, and splitter drags */
+.mrga-sidebar,
+.mrga-pane-header,
+.mrga-feed-controls,
+.mrga-load-more,
+.mrga-feed-pane .mrga-post-row,
+.mrga-splitter-inline,
+.mrga-player-controls,
+.mrga-toast,
+.mrga-article-actions,
+.mrga-comment-actions,
+.mrga-comments-header,
+.mrga-drawer-header,
+.mrga-modal-header {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mrga-article-title,
+.mrga-article-body,
+.mrga-markdown,
+.mrga-comment-body,
+.mrga-code-block,
+.mrga-inline-code,
+.mrga-inbox-body,
+.mrga-profile-comment-body {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.mrga-app.is-dragging,
+.mrga-app.is-dragging * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  cursor: col-resize !important;
 }

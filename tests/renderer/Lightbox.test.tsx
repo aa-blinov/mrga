@@ -40,4 +40,50 @@ describe('Lightbox', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(onClose).toHaveBeenCalled()
   })
+
+  it('intercepts Escape and navigation keys in capture phase so background listeners do not fire', () => {
+    const onClose = vi.fn()
+    const bgHandler = vi.fn()
+    window.addEventListener('keydown', bgHandler)
+    try {
+      render(
+        <Lightbox
+          open
+          items={[{ url: 'https://i.redd.it/1.jpg', caption: 'Single' }]}
+          onClose={onClose}
+        />
+      )
+
+      fireEvent.keyDown(window, { key: 'j' })
+      expect(bgHandler).not.toHaveBeenCalled()
+
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(bgHandler).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', bgHandler)
+    }
+  })
+
+  it('releases pan dragging state on pointercancel and window blur', () => {
+    const { container } = render(
+      <Lightbox
+        open
+        items={[{ url: 'https://i.redd.it/1.jpg', caption: 'Zoomable' }]}
+        onClose={vi.fn()}
+      />
+    )
+    const img = container.querySelector('.mrga-lightbox-img') as HTMLElement
+    fireEvent.click(screen.getByLabelText('Zoom in'))
+
+    fireEvent.pointerDown(img, { clientX: 10, clientY: 10 })
+    expect(img.classList.contains('is-dragging')).toBe(true)
+    fireEvent.pointerCancel(window)
+    expect(img.classList.contains('is-dragging')).toBe(false)
+
+    fireEvent.pointerDown(img, { clientX: 20, clientY: 20 })
+    expect(img.classList.contains('is-dragging')).toBe(true)
+    fireEvent.blur(window)
+    expect(img.classList.contains('is-dragging')).toBe(false)
+  })
 })

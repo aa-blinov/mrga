@@ -150,9 +150,6 @@ export const VideoPlayer = memo(function VideoPlayer({
       if (globalMuted) {
         setMuted(true)
       }
-      if (videoRef.current && Number.isFinite(videoRef.current.currentTime) && videoRef.current.currentTime > 0) {
-        pendingSeekRef.current = videoRef.current.currentTime
-      }
       prevSrcRef.current = src
     }
   }, [globalMuted, src])
@@ -297,6 +294,21 @@ export const VideoPlayer = memo(function VideoPlayer({
     document.addEventListener('fullscreenchange', onFullscreenChange)
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
   }, [])
+
+  useEffect(() => {
+    if (!isFullscreen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (document.fullscreenElement === containerRef.current) {
+          document.exitFullscreen?.().catch?.(() => undefined)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [isFullscreen])
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current

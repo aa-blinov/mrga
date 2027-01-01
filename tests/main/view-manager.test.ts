@@ -333,4 +333,13 @@ describe('ViewManager lazy modernView and leak cleanup', () => {
     expect(requestedUrls.some((u) => u.includes('/r/rust/'))).toBe(false)
     vm.dispose()
   })
+
+  it('sets feedUrl to old.reddit.com search URL for single-word queries', () => {
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
+
+    vm.navigateQuery('ollama')
+    expect(vm.getState().feedUrl).toBe('https://old.reddit.com/search/?q=ollama')
+    vm.dispose()
+  })
 })

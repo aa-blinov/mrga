@@ -38,17 +38,23 @@ export function AddSubredditModal({
     setSearching(false)
     setBusySub(null)
     setError(null)
-    inputRef.current?.focus()
 
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.preventDefault()
+        event.stopImmediatePropagation()
         onClose()
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [open, onClose])
+
+  useEffect(() => {
+    if (open && mounted) {
+      inputRef.current?.focus()
+    }
+  }, [open, mounted])
 
   useEffect(() => {
     if (!open) return

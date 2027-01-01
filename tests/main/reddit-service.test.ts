@@ -441,4 +441,63 @@ describe('RedditService resilience', () => {
       posterUrl: 'https://preview.redd.it/poster-1080.jpg'
     })
   })
+
+  it('falls back to www.reddit.com on 429/403 for thread, inbox, profile, subreddit about, and search', async () => {
+    const requestedUrls: string[] = []
+    const fetchMock = vi.fn(async (url: string) => {
+      requestedUrls.push(url)
+      if (url.startsWith('https://old.reddit.com/')) {
+        return new Response('', { status: url.includes('about') ? 403 : 429 })
+      }
+      if (url.includes('/comments/abc123')) {
+        return jsonRes(
+          [
+            { data: { children: [{ kind: 't3', data: { id: 'abc123', name: 't3_abc123', title: 'Fallback thread', subreddit: 'rust' } }] } },
+            { data: { children: [] } }
+          ],
+          url
+        )
+      }
+      if (url.includes('/message/inbox/')) {
+        return jsonRes({ data: { children: [], after: null } }, url)
+      }
+      if (url.includes('/user/alice/')) {
+        return jsonRes({ data: { children: [], after: null, name: 'alice' } }, url)
+      }
+      if (url.includes('/r/rust/about.json')) {
+        return jsonRes({ data: { display_name: 'rust', subscribers: 123 } }, url)
+      }
+      if (url.includes('subreddit_autocomplete_v2.json')) {
+        return jsonRes({ data: { children: [{ kind: 't5', data: { display_name: 'rust', subscribers: 123 } }] } }, url)
+      }
+      return jsonRes({}, url)
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const thread = await svc.fetchThread('/r/rust/comments/abc123/test/', 'confidence')
+    expect(thread.post.title).toBe('Fallback thread')
+
+    const inbox = await svc.fetchFeed({
+      section: 'inbox',
+      subreddit: null,
+      query: null,
+      sort: 'best'
+    })
+    expect(inbox.sourceTitle).toBe('Inbox')
+
+    const profile = await svc.fetchUserProfile('alice', 'overview')
+    expect(profile.username).toBe('alice')
+
+    const about = await svc.fetchSubredditAbout('rust')
+    expect(about.subscribers).toBe(123)
+
+    const suggestions = await svc.searchSubreddits('rust')
+    expect(suggestions[0]?.name).toBe('rust')
+
+    expect(requestedUrls.some((u) => u.startsWith('https://www.reddit.com/r/rust/comments/abc123'))).toBe(true)
+    expect(requestedUrls.some((u) => u.startsWith('https://www.reddit.com/message/inbox/'))).toBe(true)
+    expect(requestedUrls.some((u) => u.startsWith('https://www.reddit.com/user/alice/overview.json'))).toBe(true)
+    expect(requestedUrls.some((u) => u.startsWith('https://www.reddit.com/r/rust/about.json'))).toBe(true)
+    expect(requestedUrls.some((u) => u.startsWith('https://www.reddit.com/api/subreddit_autocomplete_v2.json'))).toBe(true)
+  })
 })

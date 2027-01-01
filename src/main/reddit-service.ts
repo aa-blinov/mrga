@@ -142,6 +142,39 @@ export class RedditService {
     }
   }
 
+  private async fetchJsonResponseWithFallback(
+    oldUrl: string,
+    timeoutMs: number,
+    externalSignal?: AbortSignal
+  ): Promise<Response> {
+    const wwwUrl = oldUrl.replace(/^https:\/\/old\.reddit\.com\//i, 'https://www.reddit.com/')
+    const candidates = wwwUrl !== oldUrl ? [oldUrl, wwwUrl] : [oldUrl]
+    let lastRes: Response | null = null
+    let lastErr: unknown = null
+
+    for (const candidate of candidates) {
+      try {
+        const res = await this.fetchWithTimeout(
+          candidate,
+          { headers: this.jsonHeaders() },
+          timeoutMs,
+          externalSignal
+        )
+        if (res.status !== 403 && res.status !== 429) {
+          return res
+        }
+        lastRes = res
+      } catch (err) {
+        if (externalSignal?.aborted) throw err
+        lastErr = err
+        break
+      }
+    }
+
+    if (lastRes) return lastRes
+    throw lastErr ?? new Error('Network error fetching Reddit JSON.')
+  }
+
   public async fetchAccount(): Promise<{
     account: AccountSnapshot
     modhash: string | null
@@ -239,19 +272,16 @@ export class RedditService {
       let customFeeds: RedditCustomFeed[] = []
       let unreadCount = inboxCountFallback
       const [subsRes, multiRes, unreadRes] = await Promise.all([
-        this.fetchWithTimeout(
+        this.fetchJsonResponseWithFallback(
           'https://old.reddit.com/subreddits/mine/subscriber.json?limit=100',
-          { headers: this.jsonHeaders() },
           5000
         ).catch(() => null),
-        this.fetchWithTimeout(
+        this.fetchJsonResponseWithFallback(
           'https://old.reddit.com/api/multi/mine.json?expand_srs=false',
-          { headers: this.jsonHeaders() },
           5000
         ).catch(() => null),
-        this.fetchWithTimeout(
+        this.fetchJsonResponseWithFallback(
           'https://old.reddit.com/message/unread/.json?limit=100&raw_json=1',
-          { headers: this.jsonHeaders() },
           5000
         ).catch(() => null)
       ])
@@ -415,7 +445,7 @@ export class RedditService {
       const url = appendAfter(base, after)
       let res: Response
       try {
-        res = await this.fetchWithTimeout(url, { headers: this.jsonHeaders() }, 10000, externalSignal)
+        res = await this.fetchJsonResponseWithFallback(url, 10000, externalSignal)
       } catch (err) {
         if (externalSignal?.aborted) throw err
         if (err instanceof Error && err.name === 'AbortError') {
@@ -557,7 +587,7 @@ export class RedditService {
     const url = `https://old.reddit.com${cleanPath.startsWith('/') ? '' : '/'}${cleanPath}.json?raw_json=1&sort=${encodeURIComponent(sort)}&limit=200`
     let res: Response
     try {
-      res = await this.fetchWithTimeout(url, { headers: this.jsonHeaders() }, 10000, externalSignal)
+      res = await this.fetchJsonResponseWithFallback(url, 10000, externalSignal)
     } catch (err) {
       if (externalSignal?.aborted) throw err
       if (err instanceof Error && err.name === 'AbortError') {
@@ -900,9 +930,8 @@ export class RedditService {
     const q = query.trim().replace(/^\/?r\//i, '')
     if (!q) return []
     try {
-      const res = await this.fetchWithTimeout(
+      const res = await this.fetchJsonResponseWithFallback(
         `https://old.reddit.com/api/subreddit_autocomplete_v2.json?query=${encodeURIComponent(q)}&include_over_18=true&include_profiles=false&limit=8`,
-        { headers: this.jsonHeaders() },
         8000
       )
       if (!res.ok) return []
@@ -1173,19 +1202,16 @@ export class RedditService {
     const clean = normalizeSubredditName(subreddit)
     const encoded = encodeURIComponent(clean)
     const [aboutRes, rulesRes, flairsRes] = await Promise.all([
-      this.fetchWithTimeout(
+      this.fetchJsonResponseWithFallback(
         `https://old.reddit.com/r/${encoded}/about.json?raw_json=1`,
-        { headers: this.jsonHeaders() },
         8000
       ).catch(() => null),
-      this.fetchWithTimeout(
+      this.fetchJsonResponseWithFallback(
         `https://old.reddit.com/r/${encoded}/about/rules.json?raw_json=1`,
-        { headers: this.jsonHeaders() },
         6000
       ).catch(() => null),
-      this.fetchWithTimeout(
+      this.fetchJsonResponseWithFallback(
         `https://old.reddit.com/r/${encoded}/api/link_flair_v2.json?raw_json=1`,
-        { headers: this.jsonHeaders() },
         6000
       ).catch(() => null)
     ])
@@ -1210,12 +1236,11 @@ export class RedditService {
     const [aboutRes, listRes] = await Promise.all([
       after
         ? Promise.resolve(null)
-        : this.fetchWithTimeout(
+        : this.fetchJsonResponseWithFallback(
             `https://old.reddit.com/user/${encoded}/about.json?raw_json=1`,
-            { headers: this.jsonHeaders() },
             8000
           ).catch(() => null),
-      this.fetchWithTimeout(listUrl, { headers: this.jsonHeaders() }, 10000)
+      this.fetchJsonResponseWithFallback(listUrl, 10000)
     ])
 
     if (!listRes.ok) {

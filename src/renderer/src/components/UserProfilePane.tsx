@@ -13,6 +13,7 @@ export interface UserProfilePaneProps {
   loading: boolean
   loadingMore: boolean
   error: string | null
+  loadMoreError?: string | null
   activePostId: string | null
   backLabel?: string | null
   onGoBack?: () => void
@@ -40,6 +41,7 @@ export function UserProfilePane({
   loading,
   loadingMore,
   error,
+  loadMoreError = null,
   activePostId,
   backLabel = null,
   onGoBack,
@@ -65,7 +67,7 @@ export function UserProfilePane({
   }, [loadingMore, items.length])
 
   useEffect(() => {
-    if (!hasMore || loading || loadingMore || error || items.length === 0) return
+    if (!hasMore || loading || loadingMore || error || loadMoreError || items.length === 0) return
     const scrollEl = scrollRef.current
     const sentinel = loadMoreRef.current
 
@@ -104,7 +106,7 @@ export function UserProfilePane({
         scrollEl.removeEventListener('scroll', triggerIfNearBottom)
       }
     }
-  }, [hasMore, loading, loadingMore, error, items.length, onLoadMore])
+  }, [hasMore, loading, loadingMore, error, loadMoreError, items.length, onLoadMore])
 
   return (
     <section className={`mrga-feed-pane density-${density}`} aria-label={`u/${username} profile`}>
@@ -287,14 +289,28 @@ export function UserProfilePane({
 
         {profile?.after && !loading && !error && (
           <div className="mrga-load-more" ref={loadMoreRef}>
-            <button
-              type="button"
-              className="mrga-btn"
-              disabled={loadingMore}
-              onClick={onLoadMore}
-            >
-              {loadingMore ? 'Loading more...' : 'Load more'}
-            </button>
+            {loadMoreError ? (
+              <div className="mrga-load-more-error" role="alert">
+                <span>{loadMoreError}</span>
+                <button
+                  type="button"
+                  className="mrga-btn"
+                  disabled={loadingMore}
+                  onClick={onLoadMore}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="mrga-btn"
+                disabled={loadingMore}
+                onClick={onLoadMore}
+              >
+                {loadingMore ? 'Loading more...' : 'Load more'}
+              </button>
+            )}
           </div>
         )}
       </div>

@@ -15,6 +15,7 @@ export interface TopBarProps {
   settingsOpen?: boolean
   shortcutsOpen?: boolean
   videoMuted?: boolean
+  platform?: string
   updateInfo?: UpdateCheckResult | null
   onDismissUpdate?: () => void
   onOpenUpdate?: (url: string) => void
@@ -32,6 +33,7 @@ export function TopBar({
   settingsOpen = false,
   shortcutsOpen = false,
   videoMuted = false,
+  platform = 'darwin',
   updateInfo = null,
   onDismissUpdate,
   onOpenUpdate,
@@ -71,7 +73,7 @@ export function TopBar({
           <IconSearch width={14} height={14} />
           <span>Jump to subreddit, u/user, or URL...</span>
         </span>
-        <span className="mrga-kbd">Cmd+K</span>
+        <span className="mrga-kbd">{platform === 'darwin' ? 'Cmd+K' : 'Ctrl+K'}</span>
       </button>
 
       <div className="mrga-topbar-right">

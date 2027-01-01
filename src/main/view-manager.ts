@@ -831,7 +831,9 @@ export class ViewManager {
     this.activeCustomFeed = null
     this.activeUser = null
     this.activeQuery = query.trim() || null
-    this.feedUrl = buildSubredditUrl(query, undefined, 'old.reddit.com')
+    this.feedUrl = query.trim()
+      ? `https://old.reddit.com/search/?q=${encodeURIComponent(query.trim())}`
+      : 'https://old.reddit.com/best/'
     this.updateBounds()
     this.emitState()
   }

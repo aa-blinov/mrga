@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '@core/settings-store'
@@ -567,5 +567,526 @@ describe('App cold-start transient error recovery', () => {
     // Pressing j at the very end with after: null must not reload page 1
     await user.keyboard('j')
     expect(fetchFeed).toHaveBeenCalledTimes(2)
+  })
+
+  it('prevents text selection on splitter drag and clears lingering selections on clicks outside readable text', async () => {
+    const samplePost = {
+      id: 'p1',
+      fullname: 't3_p1',
+      title: 'Selection test post',
+      author: 'alice',
+      subreddit: 'rust',
+      score: 10,
+      numComments: 1,
+      createdUtc: Math.floor(Date.now() / 1000) - 600,
+      permalink: '/r/rust/comments/p1/sel/',
+      url: 'https://old.reddit.com/r/rust/comments/p1/sel/',
+      domain: 'self.rust',
+      isSelf: true,
+      selftext: 'Readable post body',
+      over18: false,
+      spoiler: false,
+      stickied: false,
+      locked: false,
+      saved: false,
+      likes: null,
+      thumbnailUrl: null,
+      flairText: null,
+      media: { kind: 'none' as const }
+    }
+    const mockBridge = {
+      getState: vi.fn().mockResolvedValue({
+        ...createTransientSnapshot(),
+        account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: [] }
+      }),
+      onStateUpdated: vi.fn(() => () => undefined),
+      onShellCommand: vi.fn(() => () => undefined),
+      fetchFeed: vi.fn().mockResolvedValue({
+        items: [samplePost],
+        after: null,
+        sourceTitle: 'Home'
+      }),
+      refreshFeed: vi.fn(),
+      updateSettings: vi.fn(),
+      setOverlayOpen: vi.fn(),
+      setFocusMode: vi.fn()
+    } as unknown as MrgaBridge
+    ;(window as unknown as { mrga: MrgaBridge }).mrga = mockBridge
+
+    const removeAllRanges = vi.fn()
+    const origGetSelection = window.getSelection
+    window.getSelection = vi.fn(
+      () => ({ isCollapsed: false, removeAllRanges, toString: () => 'stuck text' }) as unknown as Selection
+    )
+
+    try {
+      const { container } = render(<App />)
+      const row = await screen.findByRole('button', { name: 'Selection test post' })
+      const appEl = container.querySelector('.mrga-app') as HTMLElement
+      const splitter = container.querySelector('[role="separator"]') as HTMLElement
+
+      // Clicking splitter prevents default, clears selection, sets is-dragging, and clears on blur
+      const pdEvent = new Event('pointerdown', { bubbles: true, cancelable: true })
+      Object.defineProperty(pdEvent, 'button', { value: 0 })
+      splitter.dispatchEvent(pdEvent)
+      expect(pdEvent.defaultPrevented).toBe(true)
+      expect(removeAllRanges).toHaveBeenCalled()
+      await waitFor(() => expect(appEl).toHaveClass('is-dragging'))
+
+      window.dispatchEvent(new Event('blur'))
+      await waitFor(() => expect(appEl).not.toHaveClass('is-dragging'))
+
+      // Clicking outside readable content clears stuck selection
+      const callsBeforeOutside = removeAllRanges.mock.calls.length
+      const outsideEvent = new Event('pointerdown', { bubbles: true, cancelable: true })
+      Object.defineProperty(outsideEvent, 'button', { value: 0 })
+      row.dispatchEvent(outsideEvent)
+      expect(removeAllRanges).toHaveBeenCalledTimes(callsBeforeOutside + 1)
+
+      // Clicking inside .mrga-comment-actions preserves selection for Quote/Reply
+      const actions = document.createElement('div')
+      actions.className = 'mrga-comment-actions'
+      const quoteBtn = document.createElement('button')
+      actions.appendChild(quoteBtn)
+      appEl.appendChild(actions)
+      const quoteEvent = new Event('pointerdown', { bubbles: true, cancelable: true })
+      Object.defineProperty(quoteEvent, 'button', { value: 0 })
+      quoteBtn.dispatchEvent(quoteEvent)
+      expect(removeAllRanges).toHaveBeenCalledTimes(callsBeforeOutside + 1)
+      actions.remove()
+    } finally {
+      window.getSelection = origGetSelection
+    }
+  })
+
+  it('rolls back comment vote score and likes when vote IPC fails', async () => {
+    const user = userEvent.setup()
+    const post = {
+      id: 'p_cv',
+      fullname: 't3_p_cv',
+      title: 'Comment vote post',
+      author: 'alice',
+      subreddit: 'rust',
+      score: 5,
+      numComments: 1,
+      createdUtc: Math.floor(Date.now() / 1000) - 600,
+      permalink: '/r/rust/comments/p_cv/test/',
+      url: 'https://old.reddit.com/r/rust/comments/p_cv/test/',
+      domain: 'self.rust',
+      isSelf: true,
+      selftext: '',
+      over18: false,
+      spoiler: false,
+      stickied: false,
+      saved: false,
+      likes: null,
+      thumbnailUrl: null,
+      flairText: null,
+      media: { kind: 'none' as const }
+    }
+    const comment = {
+      id: 'c1',
+      fullname: 't1_c1',
+      author: 'bob',
+      body: 'Rollback test comment',
+      score: 42,
+      likes: null,
+      createdUtc: Math.floor(Date.now() / 1000) - 120,
+      isSubmitter: false,
+      distinguished: null,
+      depth: 0,
+      permalink: '/r/rust/comments/p_cv/test/c1/',
+      replies: []
+    }
+    const vote = vi.fn().mockResolvedValue({ ok: false })
+    ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+      getState: vi.fn().mockResolvedValue({
+        ...createTransientSnapshot(),
+        account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: [] }
+      }),
+      onStateUpdated: vi.fn(() => () => undefined),
+      onShellCommand: vi.fn(() => () => undefined),
+      fetchFeed: vi.fn().mockResolvedValue({ items: [post], after: null, sourceTitle: 'Home' }),
+      fetchThread: vi.fn().mockResolvedValue({ post, comments: [comment], sort: 'confidence' }),
+      openThread: vi.fn(),
+      vote,
+      refreshFeed: vi.fn(),
+      updateSettings: vi.fn(),
+      setOverlayOpen: vi.fn(),
+      setFocusMode: vi.fn()
+    } as unknown as MrgaBridge
+
+    const { container } = render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Comment vote post' }))
+    const upvoteBtn = await screen.findByRole('button', { name: 'Upvote comment by bob' })
+    await user.click(upvoteBtn)
+
+    await waitFor(() => expect(vote).toHaveBeenCalledWith('t1_c1', 1))
+    await waitFor(() => {
+      const scoreEl = container.querySelector('.mrga-comment-vote-score')
+      expect(scoreEl?.textContent).toBe('42')
+      expect(upvoteBtn).toHaveAttribute('aria-pressed', 'false')
+    })
+  })
+
+  it('ignores feed shortcuts while viewing a user profile and preserves items on load-more error', async () => {
+    const user = userEvent.setup()
+    const feedPost = {
+      id: 'fp1',
+      fullname: 't3_fp1',
+      title: 'Background feed post',
+      author: 'bob',
+      subreddit: 'rust',
+      score: 10,
+      numComments: 0,
+      createdUtc: Math.floor(Date.now() / 1000) - 300,
+      permalink: '/r/rust/comments/fp1/bg/',
+      url: 'https://old.reddit.com/r/rust/comments/fp1/bg/',
+      domain: 'self.rust',
+      isSelf: true,
+      selftext: '',
+      over18: false,
+      spoiler: false,
+      stickied: false,
+      saved: false,
+      likes: null,
+      thumbnailUrl: null,
+      flairText: null,
+      media: { kind: 'none' as const }
+    }
+    const fetchUserProfile = vi.fn(async (_u: string, _t: string, after?: string | null) => {
+      if (after) throw new Error('Reddit returned HTTP 500')
+      return {
+        username: 'bob',
+        tab: 'overview' as const,
+        linkKarma: 100,
+        commentKarma: 200,
+        createdUtc: 1600000000,
+        after: 't3_more',
+        items: [{ kind: 'post' as const, post: { ...feedPost, id: 'up1', title: 'Profile post 1' } }]
+      }
+    })
+    const hidePost = vi.fn().mockResolvedValue({ ok: true })
+    const vote = vi.fn().mockResolvedValue({ ok: true })
+    ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+      getState: vi.fn().mockResolvedValue({
+        ...createTransientSnapshot(),
+        activeSection: null,
+        activeUser: 'bob',
+        activeUserTab: 'overview',
+        account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: [] }
+      }),
+      onStateUpdated: vi.fn(() => () => undefined),
+      onShellCommand: vi.fn(() => () => undefined),
+      fetchFeed: vi.fn().mockResolvedValue({ items: [feedPost], after: null, sourceTitle: 'Home' }),
+      fetchUserProfile,
+      hidePost,
+      vote,
+      refreshFeed: vi.fn(),
+      updateSettings: vi.fn(),
+      setOverlayOpen: vi.fn(),
+      setFocusMode: vi.fn()
+    } as unknown as MrgaBridge
+
+    render(<App />)
+    expect(await screen.findByText('Profile post 1')).toBeInTheDocument()
+
+    // Feed shortcuts must not trigger against stale feed items while viewing a user profile
+    await user.keyboard('juh')
+    expect(hidePost).not.toHaveBeenCalled()
+    expect(vote).not.toHaveBeenCalled()
+
+    // Failed Load more keeps already-loaded profile items visible and renders inline Retry
+    await user.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(await screen.findByText('Reddit returned HTTP 500')).toBeInTheDocument()
+    expect(screen.getByText('Profile post 1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('resets toastPaused after hovering and clicking Undo so the next toast auto-dismisses', async () => {
+    vi.useFakeTimers()
+    try {
+      const makePost = (id: string, title: string) => ({
+        id,
+        fullname: `t3_${id}`,
+        title,
+        author: 'alice',
+        subreddit: 'rust',
+        score: 10,
+        numComments: 0,
+        createdUtc: Math.floor(Date.now() / 1000) - 300,
+        permalink: `/r/rust/comments/${id}/t/`,
+        url: `https://old.reddit.com/r/rust/comments/${id}/t/`,
+        domain: 'self.rust',
+        isSelf: true,
+        selftext: '',
+        over18: false,
+        spoiler: false,
+        stickied: false,
+        saved: false,
+        likes: null,
+        thumbnailUrl: null,
+        flairText: null,
+        media: { kind: 'none' as const }
+      })
+      ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+        getState: vi.fn().mockResolvedValue({
+          ...createTransientSnapshot(),
+          account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: [] }
+        }),
+        onStateUpdated: vi.fn(() => () => undefined),
+        onShellCommand: vi.fn(() => () => undefined),
+        fetchFeed: vi.fn().mockResolvedValue({
+          items: [makePost('t1', 'Toast post 1'), makePost('t2', 'Toast post 2')],
+          after: null,
+          sourceTitle: 'Home'
+        }),
+        hidePost: vi.fn().mockResolvedValue({ ok: true }),
+        refreshFeed: vi.fn(),
+        updateSettings: vi.fn(),
+        setOverlayOpen: vi.fn(),
+        setFocusMode: vi.fn()
+      } as unknown as MrgaBridge
+
+      const { container } = render(<App />)
+      await vi.waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Toast post 1' })).toBeInTheDocument()
+      })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Hide Toast post 1' }))
+      await vi.waitFor(() => {
+        expect(container.querySelector('.mrga-toast')).not.toBeNull()
+      })
+      const toast = container.querySelector('.mrga-toast') as HTMLElement
+      fireEvent.mouseEnter(toast)
+      fireEvent.click(container.querySelector('.mrga-toast-action') as HTMLElement)
+      await vi.waitFor(() => {
+        expect(container.querySelector('.mrga-toast')).toBeNull()
+      })
+
+      // Hide again without hovering; auto-dismiss must still fire after 6s
+      fireEvent.click(screen.getByRole('button', { name: 'Hide Toast post 2' }))
+      await vi.waitFor(() => {
+        expect(container.querySelector('.mrga-toast')).not.toBeNull()
+      })
+      act(() => {
+        vi.advanceTimersByTime(6100)
+      })
+      expect(container.querySelector('.mrga-toast')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('closes only Lightbox on first Escape and closes the post on second Escape', async () => {
+    const user = userEvent.setup()
+    const imgPost = {
+      id: 'img1',
+      fullname: 't3_img1',
+      title: 'Image Escape post',
+      author: 'alice',
+      subreddit: 'pics',
+      score: 50,
+      numComments: 0,
+      createdUtc: Math.floor(Date.now() / 1000) - 300,
+      permalink: '/r/pics/comments/img1/test/',
+      url: 'https://i.redd.it/test123.jpg',
+      domain: 'i.redd.it',
+      isSelf: false,
+      selftext: '',
+      over18: false,
+      spoiler: false,
+      stickied: false,
+      saved: false,
+      likes: null,
+      thumbnailUrl: 'https://i.redd.it/test123.jpg',
+      flairText: null,
+      media: { kind: 'image' as const, url: 'https://i.redd.it/test123.jpg', fullUrl: 'https://i.redd.it/test123.jpg' }
+    }
+    const closeThread = vi.fn()
+    ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+      getState: vi.fn().mockResolvedValue({
+        ...createTransientSnapshot(),
+        account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: [] }
+      }),
+      onStateUpdated: vi.fn(() => () => undefined),
+      onShellCommand: vi.fn(() => () => undefined),
+      fetchFeed: vi.fn().mockResolvedValue({ items: [imgPost], after: null, sourceTitle: 'Home' }),
+      fetchThread: vi.fn().mockResolvedValue({ post: imgPost, comments: [], sort: 'confidence' }),
+      openThread: vi.fn(),
+      closeThread,
+      refreshFeed: vi.fn(),
+      updateSettings: vi.fn(),
+      setOverlayOpen: vi.fn(),
+      setFocusMode: vi.fn()
+    } as unknown as MrgaBridge
+
+    const { container } = render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Image Escape post' }))
+    expect(await screen.findByRole('heading', { name: 'Image Escape post' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Open image fullscreen' }))
+    expect(container.querySelector('.mrga-lightbox')).not.toBeNull()
+
+    // First Escape closes only the Lightbox, keeping the thread open
+    await user.keyboard('{Escape}')
+    await waitFor(() => {
+      expect(container.querySelector('.mrga-lightbox')).toBeNull()
+    })
+    expect(closeThread).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: 'Image Escape post' })).toBeInTheDocument()
+
+    // Second Escape closes the post
+    await user.keyboard('{Escape}')
+    expect(closeThread).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('heading', { name: 'Image Escape post' })).not.toBeInTheDocument()
+  })
+
+  it('exits fullscreen video on first Escape (even right after fullscreenchange) and closes post on second Escape', async () => {
+    vi.useFakeTimers()
+    try {
+      const vidPost = {
+        id: 'vid1',
+        fullname: 't3_vid1',
+        title: 'Video Escape post',
+        author: 'alice',
+        subreddit: 'videos',
+        score: 25,
+        numComments: 0,
+        createdUtc: Math.floor(Date.now() / 1000) - 300,
+        permalink: '/r/videos/comments/vid1/test/',
+        url: 'https://v.redd.it/vid1',
+        domain: 'v.redd.it',
+        isSelf: false,
+        selftext: '',
+        over18: false,
+        spoiler: false,
+        stickied: false,
+        saved: false,
+        likes: null,
+        thumbnailUrl: null,
+        flairText: null,
+        media: { kind: 'video' as const, url: 'https://v.redd.it/vid1/CMAF_360.mp4', hasAudio: false }
+      }
+      const closeThread = vi.fn()
+      ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+        getState: vi.fn().mockResolvedValue({
+          ...createTransientSnapshot(),
+          account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: [] }
+        }),
+        onStateUpdated: vi.fn(() => () => undefined),
+        onShellCommand: vi.fn(() => () => undefined),
+        fetchFeed: vi.fn().mockResolvedValue({ items: [vidPost], after: null, sourceTitle: 'Home' }),
+        fetchThread: vi.fn().mockResolvedValue({ post: vidPost, comments: [], sort: 'confidence' }),
+        openThread: vi.fn(),
+        closeThread,
+        refreshFeed: vi.fn(),
+        updateSettings: vi.fn(),
+        setOverlayOpen: vi.fn(),
+        setFocusMode: vi.fn()
+      } as unknown as MrgaBridge
+
+      const origFsDesc = Object.getOwnPropertyDescriptor(document, 'fullscreenElement')
+      const origExit = document.exitFullscreen
+      let currentFs: Element | null = null
+      const exitFullscreen = vi.fn(async () => {
+        currentFs = null
+        document.dispatchEvent(new Event('fullscreenchange'))
+      })
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => currentFs
+      })
+      document.exitFullscreen = exitFullscreen
+
+      try {
+        const { container } = render(<App />)
+        await vi.waitFor(() => {
+          expect(screen.getByRole('button', { name: 'Video Escape post' })).toBeInTheDocument()
+        })
+        fireEvent.click(screen.getByRole('button', { name: 'Video Escape post' }))
+        await vi.waitFor(() => {
+          expect(screen.getByRole('heading', { name: 'Video Escape post' })).toBeInTheDocument()
+        })
+
+        const playerEl = container.querySelector('.mrga-player') as HTMLElement
+        expect(playerEl).not.toBeNull()
+
+        // Case A: Escape fires while document.fullscreenElement is still active
+        act(() => {
+          currentFs = playerEl
+          document.dispatchEvent(new Event('fullscreenchange'))
+        })
+        fireEvent.keyDown(window, { key: 'Escape' })
+        expect(exitFullscreen).toHaveBeenCalledTimes(1)
+        expect(closeThread).not.toHaveBeenCalled()
+        expect(screen.getByRole('heading', { name: 'Video Escape post' })).toBeInTheDocument()
+
+        // Case B: Escape arrives within 180ms right after browser already fired fullscreenchange
+        act(() => {
+          vi.advanceTimersByTime(50)
+        })
+        fireEvent.keyDown(window, { key: 'Escape' })
+        expect(closeThread).not.toHaveBeenCalled()
+        expect(screen.getByRole('heading', { name: 'Video Escape post' })).toBeInTheDocument()
+
+        // After exiting fullscreen, the next Escape closes the post
+        act(() => {
+          vi.advanceTimersByTime(250)
+        })
+        fireEvent.keyDown(window, { key: 'Escape' })
+        expect(closeThread).toHaveBeenCalledTimes(1)
+        expect(screen.queryByRole('heading', { name: 'Video Escape post' })).not.toBeInTheDocument()
+      } finally {
+        if (origFsDesc) Object.defineProperty(document, 'fullscreenElement', origFsDesc)
+        else delete (document as { fullscreenElement?: Element | null }).fullscreenElement
+        document.exitFullscreen = origExit
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves QuickSwitcher input across background state updates and closes on Escape', async () => {
+    const user = userEvent.setup()
+    let emitState!: (snapshot: ShellStateSnapshot) => void
+    const baseSnap: ShellStateSnapshot = {
+      ...createTransientSnapshot(),
+      account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: ['rust'] }
+    }
+    ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+      getState: vi.fn().mockResolvedValue(baseSnap),
+      onStateUpdated: vi.fn((cb: (snapshot: ShellStateSnapshot) => void) => {
+        emitState = cb
+        return () => undefined
+      }),
+      onShellCommand: vi.fn(() => () => undefined),
+      fetchFeed: vi.fn().mockResolvedValue({ items: [], after: null, sourceTitle: 'Home' }),
+      refreshFeed: vi.fn(),
+      updateSettings: vi.fn(),
+      setOverlayOpen: vi.fn(),
+      setFocusMode: vi.fn()
+    } as unknown as MrgaBridge
+
+    render(<App />)
+    await screen.findByRole('button', { name: 'Home' })
+    fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true })
+    const input = await screen.findByLabelText(/jump to subreddit, u\/user/i)
+    await user.type(input, 'ollama')
+    expect(input).toHaveValue('ollama')
+
+    // Background snapshot update (e.g. unread count change) must NOT wipe typed input
+    act(() => {
+      emitState({
+        ...baseSnap,
+        account: { ...baseSnap.account, unreadCount: 3 }
+      })
+    })
+    expect(input).toHaveValue('ollama')
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => {
+      expect(screen.queryByLabelText(/jump to subreddit, u\/user/i)).not.toBeInTheDocument()
+    })
   })
 })

@@ -766,4 +766,140 @@ describe('ThreadPane', () => {
     expect(onOpenExternal).toHaveBeenNthCalledWith(2, 'https://github.com/org/repo')
     expect(onOpenExternal).toHaveBeenNthCalledWith(3, 'https://github.com/org/repo')
   })
+
+  it('closes Find in comments on Escape even when focus moved outside the input without closing thread', async () => {
+    const user = userEvent.setup()
+    const onCloseThread = vi.fn()
+    const bgEsc = vi.fn((e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseThread()
+    })
+    window.addEventListener('keydown', bgEsc)
+    try {
+      render(
+        <ThreadPane
+          {...baseProps}
+          thread={{ post: POST, comments: [], sort: 'confidence' }}
+          onCloseThread={onCloseThread}
+        />
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Find in comments' }))
+      const findInput = screen.getByPlaceholderText('Find in comments...')
+      expect(findInput).toBeInTheDocument()
+
+      // Move focus outside the find input before pressing Escape
+      findInput.blur()
+      await user.keyboard('{Escape}')
+
+      expect(screen.queryByPlaceholderText('Find in comments...')).not.toBeInTheDocument()
+      expect(onCloseThread).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', bgEsc)
+    }
+  })
+
+  it('resets Load more replies and shows error when loading fails', async () => {
+    const user = userEvent.setup()
+    const onLoadMoreComments = vi.fn().mockRejectedValue(new Error('Network down'))
+    const commentWithMore: RedditComment = {
+      id: 'c_more',
+      fullname: 't1_c_more',
+      author: 'bob',
+      body: 'Parent comment',
+      score: 10,
+      likes: null,
+      createdUtc: Math.floor(Date.now() / 1000) - 600,
+      isSubmitter: false,
+      distinguished: null,
+      depth: 0,
+      permalink: '/r/ClaudeDuet/comments/p1/duet/c_more/',
+      replies: [],
+      moreChildren: {
+        count: 5,
+        children: ['x1', 'x2'],
+        parentFullname: 't1_c_more',
+        depth: 1
+      }
+    }
+
+    render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: POST, comments: [commentWithMore], sort: 'confidence' }}
+        onLoadMoreComments={onLoadMoreComments}
+      />
+    )
+
+    const btn = screen.getByRole('button', { name: 'Load more replies (5)' })
+    await user.click(btn)
+
+    expect(await screen.findByText('Could not load replies.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Load more replies (5)' })).not.toBeDisabled()
+  })
+
+  it('shows inline error instead of silently closing when comment deletion fails', async () => {
+    const user = userEvent.setup()
+    const onDeleteComment = vi.fn().mockResolvedValue({ ok: false, error: 'HTTP 500 deleting' })
+    const ownComment: RedditComment = {
+      id: 'c_own',
+      fullname: 't1_c_own',
+      author: 'alice',
+      body: 'My comment',
+      score: 1,
+      likes: true,
+      createdUtc: Math.floor(Date.now() / 1000) - 60,
+      isSubmitter: false,
+      distinguished: null,
+      depth: 0,
+      permalink: '/r/ClaudeDuet/comments/p1/duet/c_own/',
+      replies: []
+    }
+
+    render(
+      <ThreadPane
+        {...baseProps}
+        currentUsername="alice"
+        thread={{ post: POST, comments: [ownComment], sort: 'confidence' }}
+        onDeleteComment={onDeleteComment}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /Delete/i }))
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }))
+
+    expect(await screen.findByText('HTTP 500 deleting')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm delete' })).toBeInTheDocument()
+  })
+
+  it('remounts VideoPlayer cleanly when switching between video posts', () => {
+    const videoPostA: RedditPost = {
+      ...POST,
+      id: 'vidA',
+      media: { kind: 'video', url: 'https://v.redd.it/a/CMAF_360.mp4', hasAudio: false }
+    }
+    const videoPostB: RedditPost = {
+      ...POST,
+      id: 'vidB',
+      media: { kind: 'video', url: 'https://v.redd.it/b/CMAF_360.mp4', hasAudio: false }
+    }
+
+    const { container, rerender } = render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: videoPostA, comments: [], sort: 'confidence' }}
+      />
+    )
+    const videoElA = container.querySelector('video')
+    expect(videoElA).not.toBeNull()
+
+    rerender(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: videoPostB, comments: [], sort: 'confidence' }}
+      />
+    )
+    const videoElB = container.querySelector('video')
+    expect(videoElB).not.toBeNull()
+    expect(videoElB).not.toBe(videoElA)
+  })
 })

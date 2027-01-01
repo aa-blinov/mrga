@@ -358,6 +358,7 @@ function InlineFeedVideo({
     <div className="mrga-post-video-stage" style={{ aspectRatio: String(ratio) }}>
       {active.kind === 'video' ? (
         <VideoPlayer
+          key={post.id}
           src={active.url}
           audioUrls={!slug ? audioUrls : undefined}
           poster={resolved?.posterUrl || poster}
@@ -800,7 +801,11 @@ export function FeedPane({
   const autoLoadLockRef = useRef(false)
   const autoHiddenPagesRef = useRef(0)
   const videoRatiosRef = useRef<Map<string, number>>(new Map())
+  const readPostIdsRef = useRef(readPostIds)
+  readPostIdsRef.current = readPostIds
+  const manualPlayIdRef = useRef<string | null>(null)
   const [manualPlayId, setManualPlayId] = useState<string | null>(null)
+  manualPlayIdRef.current = manualPlayId
   const [autoPlayPostId, setAutoPlayPostId] = useState<string | null>(null)
   const isEmpty = isInbox ? inboxItems.length === 0 : items.length === 0
   const hasUnread = inboxUnreadCount > 0 || inboxItems.some((m) => m.isNew)
@@ -839,7 +844,7 @@ export function FeedPane({
       const rows = scrollEl.querySelectorAll<HTMLElement>('.mrga-post-row[data-post-id]')
       rows.forEach((row) => {
         const id = row.dataset.postId
-        if (!id || readPostIds?.has(id)) return
+        if (!id || readPostIdsRef.current?.has(id)) return
         const rect = row.getBoundingClientRect()
         if (rect.height > 0 && rect.bottom < rootRect.top + 8) {
           passed.push(id)
@@ -869,8 +874,7 @@ export function FeedPane({
     isHiddenSection,
     isPersonalSection,
     loading,
-    items,
-    readPostIds
+    items
   ])
 
   const activeVideoPostId =
@@ -924,7 +928,7 @@ export function FeedPane({
           const id = (entry.target as HTMLElement).dataset.videoCardId
           if (!id) continue
           ratios.set(id, entry.isIntersecting ? entry.intersectionRatio : 0)
-          if (manualPlayId && id === manualPlayId && entry.intersectionRatio < 0.1) {
+          if (manualPlayIdRef.current && id === manualPlayIdRef.current && entry.intersectionRatio < 0.1) {
             setManualPlayId(null)
           }
         }
@@ -948,7 +952,7 @@ export function FeedPane({
       observer.disconnect()
       ratios.clear()
     }
-  }, [feedPreview, isInbox, loading, items, manualPlayId])
+  }, [feedPreview, isInbox, loading, items])
 
   useEffect(() => {
     if (!loadingMore) {
@@ -1215,7 +1219,7 @@ export function FeedPane({
                 ? 'No messages in your inbox.'
                 : isHiddenSection
                   ? 'No hidden posts.'
-                  : hasHiddenPosts && hasMore
+                  : hasHiddenPosts
                     ? 'All loaded posts are hidden by your filters.'
                     : 'No posts found in this feed.'}
             </p>
