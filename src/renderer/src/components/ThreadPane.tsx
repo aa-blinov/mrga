@@ -1413,6 +1413,7 @@ export function ThreadPane({
                 aria-label="Find in comments"
                 aria-pressed={findOpen}
                 data-tooltip="Find in comments (Cmd/Ctrl+F)"
+                data-tooltip-align="right"
                 onClick={() => {
                   setFindOpen((prev) => {
                     const next = !prev
@@ -1431,6 +1432,7 @@ export function ThreadPane({
                 data-tooltip={
                   focusMode ? 'Exit focus mode (Cmd/Ctrl+\\)' : 'Expand reading pane (Cmd/Ctrl+\\)'
                 }
+                data-tooltip-align="right"
                 onClick={onToggleFocusMode}
               >
                 <IconExpand />
@@ -1440,6 +1442,7 @@ export function ThreadPane({
                 className="mrga-icon-btn"
                 aria-label="Open in browser"
                 data-tooltip="Open in browser"
+                data-tooltip-align="right"
                 onClick={() => onOpenExternal(fullPermalink)}
               >
                 <IconExternal />

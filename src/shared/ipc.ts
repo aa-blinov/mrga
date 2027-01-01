@@ -23,6 +23,18 @@ import type {
 import type { MrgaSettings } from '../core/settings-store'
 import type { NavSection } from '../core/url-router'
 
+export interface FetchFeedRequest {
+  section?: NavSection | null
+  subreddit?: string | null
+  flair?: string | null
+  customFeed?: RedditCustomFeed | null
+  query?: string | null
+  sort?: FeedSort
+  timeRange?: FeedTimeRange
+  after?: string | null
+  inboxFilter?: InboxFilter
+}
+
 export interface ActiveThreadState {
   url: string | null
   title: string
@@ -150,7 +162,7 @@ export interface MrgaBridge {
   toggleFocusMode: () => Promise<void>
   setOverlayOpen: (open: boolean) => Promise<void>
   refreshFeed: () => Promise<void>
-  fetchFeed: (params?: { after?: string | null; inboxFilter?: InboxFilter }) => Promise<FeedPageResult>
+  fetchFeed: (params?: FetchFeedRequest) => Promise<FeedPageResult>
   fetchThread: (permalink: string, sort: CommentSort) => Promise<ThreadResult>
   fetchMoreComments: (
     linkFullname: string,

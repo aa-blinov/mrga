@@ -307,4 +307,30 @@ describe('ViewManager lazy modernView and leak cleanup', () => {
     })
     vm.dispose()
   })
+
+  it('uses explicit FetchFeedRequest target instead of stale mutable subreddit state', async () => {
+    const requestedUrls: string[] = []
+    mockState.sesFetch.mockImplementation(async (url: string) => {
+      requestedUrls.push(url)
+      return new Response(JSON.stringify({ data: { children: [], after: null } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    })
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
+
+    vm.navigateSubreddit('rust')
+    await vm.fetchFeed({
+      section: 'home',
+      subreddit: null,
+      customFeed: null,
+      query: null,
+      sort: 'best'
+    })
+
+    expect(requestedUrls.some((u) => u.includes('old.reddit.com/best/.json'))).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/r/rust/'))).toBe(false)
+    vm.dispose()
+  })
 })

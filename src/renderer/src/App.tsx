@@ -155,6 +155,22 @@ function jumpThreadRootBranch(direction: 1 | -1): void {
   }
 }
 
+function getExpectedFeedTitle(loc: FeedLocation): string {
+  if (loc.kind === 'section') {
+    if (loc.section === 'home') return 'Home'
+    if (loc.section === 'popular') return 'Popular'
+    if (loc.section === 'all') return 'All'
+    if (loc.section === 'saved') return 'Saved'
+    if (loc.section === 'history') return 'History'
+    if (loc.section === 'upvoted') return 'Upvoted'
+    return 'Inbox'
+  }
+  if (loc.kind === 'subreddit') return `r/${loc.subreddit}`
+  if (loc.kind === 'custom-feed') return loc.feed.displayName || loc.feed.name
+  if (loc.kind === 'search') return `Search: ${loc.query}`
+  return `u/${loc.username}`
+}
+
 export function App() {
   const [state, setState] = useState<ShellStateSnapshot>(INITIAL_STATE)
   const [modal, setModal] = useState<ActiveModal>('none')
@@ -219,6 +235,15 @@ export function App() {
   const feedReqIdRef = useRef(0)
   const profileReqIdRef = useRef(0)
   const threadReqIdRef = useRef(0)
+  const pendingNavCountRef = useRef(0)
+
+  const trackNavIpc = useCallback((promise?: Promise<unknown>) => {
+    if (!promise) return
+    pendingNavCountRef.current += 1
+    void promise.finally(() => {
+      pendingNavCountRef.current = Math.max(0, pendingNavCountRef.current - 1)
+    })
+  }, [])
 
   const readPostIdsSet = useMemo(
     () => new Set(state.settings.readPostIds),
@@ -265,8 +290,16 @@ export function App() {
       }
 
       try {
+        const cur = stateRef.current
         const res = await bridge.fetchFeed({
-          after: opts?.after,
+          section: cur.activeSection,
+          subreddit: cur.activeSubreddit,
+          flair: cur.activeFlair,
+          customFeed: cur.activeCustomFeed,
+          query: cur.activeQuery,
+          sort: cur.feedSort,
+          timeRange: cur.feedTimeRange,
+          after: opts?.after ?? null,
           inboxFilter: opts?.inboxFilter ?? inboxFilter
         })
         if (reqId !== feedReqIdRef.current) return
@@ -439,79 +472,115 @@ export function App() {
     setFeedHistory((prev) => pushFeedHistory(prev, current, next))
   }, [])
 
-  const applyFeedLocation = useCallback((loc: FeedLocation) => {
-    if (loc.kind === 'section') {
-      if (loc.section !== 'inbox') setActiveInboxItem(null)
-      setState((prev) => ({
-        ...prev,
-        activeSection: loc.section,
-        activeSubreddit: null,
-        activeFlair: null,
-        activeCustomFeed: null,
-        activeQuery: null,
-        activeUser: null,
-        modernOverlayUrl: null
-      }))
-      window.mrga?.navigateSection(loc.section)
-    } else if (loc.kind === 'subreddit') {
-      setActiveInboxItem(null)
-      setState((prev) => ({
-        ...prev,
-        activeSection: null,
-        activeSubreddit: loc.subreddit.toLowerCase(),
-        activeFlair: loc.flair ?? null,
-        activeCustomFeed: null,
-        activeQuery: null,
-        activeUser: null,
-        modernOverlayUrl: null
-      }))
-      window.mrga?.navigateSubreddit(loc.subreddit)
-      if (loc.flair) {
-        window.mrga?.setFlairFilter(loc.flair)
+  const applyFeedLocation = useCallback(
+    (loc: FeedLocation) => {
+      const cur = stateRef.current
+      const isSameLocation =
+        (loc.kind === 'section' &&
+          cur.activeSection === loc.section &&
+          !cur.activeSubreddit &&
+          !cur.activeCustomFeed &&
+          !cur.activeQuery &&
+          !cur.activeUser) ||
+        (loc.kind === 'subreddit' &&
+          cur.activeSubreddit?.toLowerCase() === loc.subreddit.toLowerCase() &&
+          (cur.activeFlair ?? null) === (loc.flair ?? null) &&
+          !cur.activeUser) ||
+        (loc.kind === 'custom-feed' &&
+          cur.activeCustomFeed?.path === loc.feed.path &&
+          !cur.activeUser) ||
+        (loc.kind === 'search' && cur.activeQuery === loc.query && !cur.activeUser)
+
+      if (loc.kind !== 'user') {
+        if (isSameLocation) {
+          document.querySelector('.mrga-feed-scroll')?.scrollTo({ top: 0, behavior: 'smooth' })
+          setFeedNonce((n) => n + 1)
+        } else {
+          // Invalidate any stale in-flight feed fetch so previous subreddit data cannot overwrite the new target.
+          feedReqIdRef.current += 1
+          setPosts([])
+          setInboxItems([])
+          setAfter(null)
+          setFeedError(null)
+          setFeedLoading(true)
+          setFeedTitle(getExpectedFeedTitle(loc))
+        }
       }
-    } else if (loc.kind === 'custom-feed') {
-      setActiveInboxItem(null)
-      setState((prev) => ({
-        ...prev,
-        activeSection: null,
-        activeSubreddit: null,
-        activeFlair: null,
-        activeCustomFeed: loc.feed,
-        activeQuery: null,
-        activeUser: null,
-        modernOverlayUrl: null
-      }))
-      window.mrga?.navigateCustomFeed(loc.feed)
-    } else if (loc.kind === 'user') {
-      setActiveInboxItem(null)
-      setUserProfile(null)
-      setState((prev) => ({
-        ...prev,
-        activeSection: null,
-        activeSubreddit: null,
-        activeFlair: null,
-        activeCustomFeed: null,
-        activeQuery: null,
-        activeUser: loc.username,
-        activeUserTab: 'overview',
-        modernOverlayUrl: null
-      }))
-      window.mrga?.navigateUser(loc.username, 'overview')
-    } else {
-      setActiveInboxItem(null)
-      setState((prev) => ({
-        ...prev,
-        activeSection: null,
-        activeSubreddit: null,
-        activeFlair: null,
-        activeCustomFeed: null,
-        activeQuery: loc.query,
-        activeUser: null,
-        modernOverlayUrl: null
-      }))
-      window.mrga?.navigateQuery(loc.query)
-    }
-  }, [])
+
+      if (loc.kind === 'section') {
+        if (loc.section !== 'inbox') setActiveInboxItem(null)
+        setState((prev) => ({
+          ...prev,
+          activeSection: loc.section,
+          activeSubreddit: null,
+          activeFlair: null,
+          activeCustomFeed: null,
+          activeQuery: null,
+          activeUser: null,
+          modernOverlayUrl: null
+        }))
+        trackNavIpc(window.mrga?.navigateSection(loc.section))
+      } else if (loc.kind === 'subreddit') {
+        setActiveInboxItem(null)
+        setState((prev) => ({
+          ...prev,
+          activeSection: null,
+          activeSubreddit: loc.subreddit.toLowerCase(),
+          activeFlair: loc.flair ?? null,
+          activeCustomFeed: null,
+          activeQuery: null,
+          activeUser: null,
+          modernOverlayUrl: null
+        }))
+        trackNavIpc(window.mrga?.navigateSubreddit(loc.subreddit))
+        if (loc.flair) {
+          trackNavIpc(window.mrga?.setFlairFilter(loc.flair))
+        }
+      } else if (loc.kind === 'custom-feed') {
+        setActiveInboxItem(null)
+        setState((prev) => ({
+          ...prev,
+          activeSection: null,
+          activeSubreddit: null,
+          activeFlair: null,
+          activeCustomFeed: loc.feed,
+          activeQuery: null,
+          activeUser: null,
+          modernOverlayUrl: null
+        }))
+        trackNavIpc(window.mrga?.navigateCustomFeed(loc.feed))
+      } else if (loc.kind === 'user') {
+        setActiveInboxItem(null)
+        setUserProfile(null)
+        setState((prev) => ({
+          ...prev,
+          activeSection: null,
+          activeSubreddit: null,
+          activeFlair: null,
+          activeCustomFeed: null,
+          activeQuery: null,
+          activeUser: loc.username,
+          activeUserTab: 'overview',
+          modernOverlayUrl: null
+        }))
+        trackNavIpc(window.mrga?.navigateUser(loc.username, 'overview'))
+      } else {
+        setActiveInboxItem(null)
+        setState((prev) => ({
+          ...prev,
+          activeSection: null,
+          activeSubreddit: null,
+          activeFlair: null,
+          activeCustomFeed: null,
+          activeQuery: loc.query,
+          activeUser: null,
+          modernOverlayUrl: null
+        }))
+        trackNavIpc(window.mrga?.navigateQuery(loc.query))
+      }
+    },
+    [trackNavIpc]
+  )
 
   const handleGoBack = useCallback(() => {
     const { target, rest } = resolveBackTarget(
@@ -800,7 +869,23 @@ export function App() {
       if (mounted) setState(snapshot)
     })
     const offState = bridge.onStateUpdated((snapshot) => {
-      if (mounted) setState(snapshot)
+      if (!mounted) return
+      if (pendingNavCountRef.current > 0) {
+        setState((prev) => ({
+          ...snapshot,
+          activeSection: prev.activeSection,
+          activeSubreddit: prev.activeSubreddit,
+          activeFlair: prev.activeFlair,
+          activeCustomFeed: prev.activeCustomFeed,
+          activeQuery: prev.activeQuery,
+          activeUser: prev.activeUser,
+          activeUserTab: prev.activeUserTab,
+          feedSort: prev.feedSort,
+          feedTimeRange: prev.feedTimeRange
+        }))
+        return
+      }
+      setState(snapshot)
     })
     const offCmd = bridge.onShellCommand((cmd) => {
       if (cmd === 'quick-switcher') setModal((m) => (m === 'switcher' ? 'none' : 'switcher'))
@@ -828,6 +913,26 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', state.settings.theme)
   }, [state.settings.theme])
+
+  useEffect(() => {
+    const root = document.documentElement
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') {
+        root.dataset.focusModality = 'keyboard'
+      }
+    }
+    const clearModality = () => {
+      delete root.dataset.focusModality
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('pointerdown', clearModality, true)
+    window.addEventListener('blur', clearModality)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('pointerdown', clearModality, true)
+      window.removeEventListener('blur', clearModality)
+    }
+  }, [])
 
   useEffect(() => {
     document.documentElement.style.setProperty('--font-scale', String(state.settings.fontScale))
@@ -1263,23 +1368,29 @@ export function App() {
     window.mrga?.toggleFocusMode()
   }, [])
 
-  const handleChangeSort = useCallback((sort: FeedSort) => {
-    setState((prev) => ({ ...prev, feedSort: sort }))
-    window.mrga?.setSort(sort)
-  }, [])
+  const handleChangeSort = useCallback(
+    (sort: FeedSort) => {
+      setState((prev) => ({ ...prev, feedSort: sort }))
+      trackNavIpc(window.mrga?.setSort(sort))
+    },
+    [trackNavIpc]
+  )
 
-  const handleChangeTimeRange = useCallback((range: FeedTimeRange) => {
-    setState((prev) => ({ ...prev, feedTimeRange: range }))
-    window.mrga?.setTimeRange(range)
-  }, [])
+  const handleChangeTimeRange = useCallback(
+    (range: FeedTimeRange) => {
+      setState((prev) => ({ ...prev, feedTimeRange: range }))
+      trackNavIpc(window.mrga?.setTimeRange(range))
+    },
+    [trackNavIpc]
+  )
 
   const handleSelectFlair = useCallback(
     (flair: string | null) => {
       if (!stateRef.current.activeSubreddit && flair) return
       setState((prev) => ({ ...prev, activeFlair: flair }))
-      window.mrga?.setFlairFilter(flair)
+      trackNavIpc(window.mrga?.setFlairFilter(flair))
     },
-    []
+    [trackNavIpc]
   )
 
   const handleLoadMore = useCallback(() => {
@@ -1290,10 +1401,13 @@ export function App() {
     setFeedNonce((n) => n + 1)
   }, [])
 
-  const handleChangeUserTab = useCallback((tab: UserProfileTab) => {
-    setState((prev) => ({ ...prev, activeUserTab: tab }))
-    window.mrga?.setUserTab(tab)
-  }, [])
+  const handleChangeUserTab = useCallback(
+    (tab: UserProfileTab) => {
+      setState((prev) => ({ ...prev, activeUserTab: tab }))
+      trackNavIpc(window.mrga?.setUserTab(tab))
+    },
+    [trackNavIpc]
+  )
 
   const handleLoadMoreProfile = useCallback(() => {
     if (!stateRef.current.activeUser || !userProfile?.after) return

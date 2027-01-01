@@ -443,6 +443,7 @@ export function FeedPane({
               className="mrga-icon-btn"
               aria-label="Community info and rules"
               data-tooltip="Community info and rules"
+              data-tooltip-align="left"
               onClick={onOpenSubredditInfo}
             >
               <IconInfo width={15} height={15} />

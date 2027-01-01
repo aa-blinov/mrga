@@ -10,7 +10,6 @@ import type {
   FeedPageResult,
   FeedSort,
   FeedTimeRange,
-  InboxFilter,
   RedditComment,
   RedditCustomFeed,
   RedgifsResolveResult,
@@ -43,7 +42,13 @@ import {
   toOldRedditUrl,
   type NavSection
 } from '../core/url-router'
-import { IPC, type ActiveThreadState, type ShellCommand, type ShellStateSnapshot } from '../shared/ipc'
+import {
+  IPC,
+  type ActiveThreadState,
+  type FetchFeedRequest,
+  type ShellCommand,
+  type ShellStateSnapshot
+} from '../shared/ipc'
 import { copyImageToClipboard, saveMediaToDisk } from './media-actions'
 import { RedditService } from './reddit-service'
 import { RedgifsResolver } from './redgifs-resolver'
@@ -415,27 +420,42 @@ export class ViewManager {
     savePersistedSettings(this.settings)
   }
 
-  public async fetchFeed(params?: {
-    after?: string | null
-    inboxFilter?: InboxFilter
-  }): Promise<FeedPageResult> {
+  public async fetchFeed(params?: FetchFeedRequest): Promise<FeedPageResult> {
     let controller: AbortController | null = null
     if (!params?.after) {
       this.activeFeedAbort?.abort()
       controller = new AbortController()
       this.activeFeedAbort = controller
     }
+    const hasExplicitTarget = Boolean(
+      params &&
+        ('section' in params ||
+          'subreddit' in params ||
+          'customFeed' in params ||
+          'query' in params)
+    )
+    const resolvedSection = hasExplicitTarget ? (params?.section ?? null) : this.activeSection
+    const resolvedSubreddit = hasExplicitTarget
+      ? (params?.subreddit ?? null)
+      : this.activeSubreddit
+    const resolvedFlair = hasExplicitTarget ? (params?.flair ?? null) : this.activeFlair
+    const resolvedCustomFeed = hasExplicitTarget
+      ? (params?.customFeed ?? null)
+      : this.activeCustomFeed
+    const resolvedQuery = hasExplicitTarget ? (params?.query ?? null) : this.activeQuery
+    const resolvedSort = params?.sort ?? this.feedSort
+    const resolvedTimeRange = params?.timeRange ?? this.feedTimeRange
     let result: FeedPageResult
     try {
       result = await this.redditService.fetchFeed(
         {
-          section: this.activeSection,
-          subreddit: this.activeSubreddit,
-          flair: this.activeFlair,
-          customFeed: this.activeCustomFeed,
-          query: this.activeQuery,
-          sort: this.feedSort,
-          timeRange: this.feedTimeRange,
+          section: resolvedSection,
+          subreddit: resolvedSubreddit,
+          flair: resolvedFlair,
+          customFeed: resolvedCustomFeed,
+          query: resolvedQuery,
+          sort: resolvedSort,
+          timeRange: resolvedTimeRange,
           after: params?.after ?? null,
           inboxFilter: params?.inboxFilter,
           username: this.account.username
@@ -452,7 +472,7 @@ export class ViewManager {
       this.updateBounds()
       this.emitState()
     } else {
-      if (this.activeSection === 'inbox' && !params?.after && params?.inboxFilter === 'unread') {
+      if (resolvedSection === 'inbox' && !params?.after && params?.inboxFilter === 'unread') {
         const nextUnread = result.inboxItems?.length ?? 0
         if (this.account.unreadCount !== nextUnread) {
           this.account = { ...this.account, unreadCount: nextUnread }

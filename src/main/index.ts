@@ -16,7 +16,6 @@ import type {
   CommentSort,
   FeedSort,
   FeedTimeRange,
-  InboxFilter,
   RedditCustomFeed,
   SaveMediaParams,
   SubmitPostParams,
@@ -25,7 +24,7 @@ import type {
 import type { MrgaSettings } from '../core/settings-store'
 import type { NavSection } from '../core/url-router'
 import { sanitizeUserAgent } from '../core/url-router'
-import { IPC, type ShellCommand } from '../shared/ipc'
+import { IPC, type FetchFeedRequest, type ShellCommand } from '../shared/ipc'
 import { ViewManager } from './view-manager'
 
 app.commandLine.appendSwitch('disk-cache-size', String(80 * 1024 * 1024))
@@ -98,7 +97,7 @@ function registerIpcHandlers(getVm: () => ViewManager | null): void {
   ipcMain.handle(IPC.REFRESH_FEED, () => getVm()?.refreshFeed())
   ipcMain.handle(
     IPC.FETCH_FEED,
-    (_e, params?: { after?: string | null; inboxFilter?: InboxFilter }) => getVm()?.fetchFeed(params)
+    (_e, params?: FetchFeedRequest) => getVm()?.fetchFeed(params)
   )
   ipcMain.handle(IPC.FETCH_THREAD, (_e, permalink: string, sort: CommentSort) =>
     getVm()?.fetchThread(permalink, sort)

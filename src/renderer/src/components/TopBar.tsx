@@ -119,6 +119,7 @@ export function TopBar({
                 ? 'Silent mode on (click to unmute videos)'
                 : 'Silent mode (mute all videos)'
             }
+            data-tooltip-align="right"
             onClick={onToggleVideoMuted}
           >
             {videoMuted ? <IconVolumeOff /> : <IconVolume />}
@@ -131,6 +132,7 @@ export function TopBar({
           aria-label="Keyboard shortcuts"
           aria-pressed={shortcutsOpen}
           data-tooltip={shortcutsOpen ? 'Close shortcuts (?)' : 'Keyboard shortcuts (?)'}
+          data-tooltip-align="right"
           onClick={onOpenShortcuts}
         >
           <IconKeyboard />

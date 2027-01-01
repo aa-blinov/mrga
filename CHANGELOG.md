@@ -4,6 +4,14 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.7] - 2027-01-01
+
+### Fixed
+
+- Right-aligned tooltips for all `TopBar` right-cluster controls (`Silent mode`, `Keyboard shortcuts`, `Settings`) and `ThreadPane` header actions (`Find in comments`, `Expand reading pane`, `Open in browser`, `Close thread`), left-aligned `Community info and rules` and profile `Refresh feed`, and capped tooltip `max-width` so hints never clip past the window edge.
+- Gated `:focus-visible` button outlines and focus-triggered tooltips on real keyboard navigation (`Tab` sets `data-focus-modality="keyboard"`, cleared on `pointerdown` and window `blur`) so mouse clicks and `Cmd+Tab` refocusing no longer show stray square orange borders or stuck tooltips.
+- Prevented stale subreddit posts and titles from lingering when switching back to `Home`: `fetchFeed` now accepts explicit `FetchFeedRequest` target fields (`section`, `subreddit`, `flair`, `customFeed`, `query`, `sort`, `timeRange`), `App.tsx` tracks in-flight navigation IPC (`pendingNavCountRef`) to avoid older `onStateUpdated` snapshots rolling back optimistic navigation, and changing feed location cancels stale in-flight feed requests and resets the visible title and list immediately.
+
 ## [1.1.6] - 2027-01-01
 
 ### Added

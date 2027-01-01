@@ -121,4 +121,22 @@ describe('TopBar', () => {
       'Silent mode on (click to unmute videos)'
     )
   })
+
+  it('right-aligns all right-cluster tooltips so they cannot clip past the window edge', () => {
+    render(
+      <TopBar {...defaultProps} videoMuted={true} onToggleVideoMuted={vi.fn()} />
+    )
+    expect(screen.getByRole('button', { name: /unmute all videos/i })).toHaveAttribute(
+      'data-tooltip-align',
+      'right'
+    )
+    expect(screen.getByRole('button', { name: /keyboard shortcuts/i })).toHaveAttribute(
+      'data-tooltip-align',
+      'right'
+    )
+    expect(screen.getByRole('button', { name: /settings/i })).toHaveAttribute(
+      'data-tooltip-align',
+      'right'
+    )
+  })
 })

@@ -128,6 +128,7 @@ export function UserProfilePane({
               aria-label="Refresh feed"
               aria-busy={loading}
               data-tooltip="Refresh feed (Cmd/Ctrl+R)"
+              data-tooltip-align="left"
               onClick={onRefresh}
             >
               <IconRefresh width={14} height={14} className={loading ? 'is-spinning' : undefined} />
