@@ -373,22 +373,34 @@ describe('FeedPane', () => {
   })
 
   it('triggers onLoadMore via scroll fallback when scrolled near the bottom', () => {
-    const onLoadMore = vi.fn()
-    const { container } = render(
-      <FeedPane {...baseProps} hasMore={true} loadingMore={false} onLoadMore={onLoadMore} />
-    )
-    const scrollEl = container.querySelector('.mrga-feed-scroll') as HTMLDivElement
-    expect(scrollEl).not.toBeNull()
+    const origRaf = window.requestAnimationFrame
+    const origCancelRaf = window.cancelAnimationFrame
+    window.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      cb(0)
+      return 1
+    }
+    window.cancelAnimationFrame = () => undefined
+    try {
+      const onLoadMore = vi.fn()
+      const { container } = render(
+        <FeedPane {...baseProps} hasMore={true} loadingMore={false} onLoadMore={onLoadMore} />
+      )
+      const scrollEl = container.querySelector('.mrga-feed-scroll') as HTMLDivElement
+      expect(scrollEl).not.toBeNull()
 
-    Object.defineProperty(scrollEl, 'scrollHeight', { value: 1200, configurable: true })
-    Object.defineProperty(scrollEl, 'clientHeight', { value: 600, configurable: true })
-    Object.defineProperty(scrollEl, 'scrollTop', { value: 250, configurable: true })
+      Object.defineProperty(scrollEl, 'scrollHeight', { value: 1200, configurable: true })
+      Object.defineProperty(scrollEl, 'clientHeight', { value: 600, configurable: true })
+      Object.defineProperty(scrollEl, 'scrollTop', { value: 250, configurable: true })
 
-    fireEvent.scroll(scrollEl)
-    expect(onLoadMore).toHaveBeenCalledTimes(1)
+      fireEvent.scroll(scrollEl)
+      expect(onLoadMore).toHaveBeenCalledTimes(1)
 
-    fireEvent.scroll(scrollEl)
-    expect(onLoadMore).toHaveBeenCalledTimes(1)
+      fireEvent.scroll(scrollEl)
+      expect(onLoadMore).toHaveBeenCalledTimes(1)
+    } finally {
+      window.requestAnimationFrame = origRaf
+      window.cancelAnimationFrame = origCancelRaf
+    }
   })
 
   it('uses ASCII hyphen separators instead of middle dots in post metadata', () => {
@@ -1035,5 +1047,164 @@ describe('FeedPane', () => {
 
     await user.click(screen.getByRole('button', { name: 'Play video inline for Inline read clip' }))
     expect(onMarkPostsRead).toHaveBeenCalledWith(['vid_read'])
+  })
+
+  it('places Join next to the subreddit title and Refresh/Hide read on the right side', () => {
+    const { container } = render(
+      <FeedPane
+        {...baseProps}
+        sourceTitle="r/stablediffusion"
+        subscriptionState={{ subreddit: 'stablediffusion', subscribed: false }}
+        onToggleSubscription={vi.fn()}
+        onOpenSubredditInfo={vi.fn()}
+        onRefresh={vi.fn()}
+        onHideReadPosts={vi.fn()}
+      />
+    )
+
+    const leftGroup = container.querySelector('.mrga-pane-header-title-group') as HTMLElement
+    const rightGroup = container.querySelector('.mrga-pane-header-controls') as HTMLElement
+    expect(leftGroup).not.toBeNull()
+    expect(rightGroup).not.toBeNull()
+
+    const title = screen.getByRole('heading', { name: 'r/stablediffusion' })
+    const joinBtn = screen.getByRole('button', { name: 'Join' })
+    const refreshBtn = screen.getByRole('button', { name: 'Refresh feed' })
+    const hideReadBtn = screen.getByRole('button', { name: 'Hide read posts' })
+
+    expect(leftGroup).toContainElement(title)
+    expect(leftGroup).toContainElement(joinBtn)
+    expect(title.nextElementSibling).toBe(joinBtn)
+    expect(rightGroup).toContainElement(hideReadBtn)
+    expect(rightGroup).toContainElement(refreshBtn)
+    expect(hideReadBtn).toHaveAttribute('data-tooltip-align', 'right')
+    expect(refreshBtn).toHaveAttribute('data-tooltip-align', 'right')
+  })
+
+  it('supports inline subreddit search bar and clear search pill', async () => {
+    const user = userEvent.setup()
+    const onSearchInSubreddit = vi.fn()
+    const onClearSubredditSearch = vi.fn()
+
+    const { rerender } = render(
+      <FeedPane
+        {...baseProps}
+        sourceTitle="r/rust"
+        searchSubreddit="rust"
+        onSearchInSubreddit={onSearchInSubreddit}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Search in r/rust' }))
+    const input = screen.getByPlaceholderText('Search in r/rust...')
+    await user.type(input, 'tokio{Enter}')
+    expect(onSearchInSubreddit).toHaveBeenCalledWith('tokio')
+
+    await user.click(screen.getByRole('button', { name: 'Search in r/rust' }))
+    expect(screen.getByRole('search', { name: 'Search in r/rust' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('search', { name: 'Search in r/rust' })).not.toBeInTheDocument()
+
+    rerender(
+      <FeedPane
+        {...baseProps}
+        sourceTitle="r/rust"
+        searchSubreddit="rust"
+        activeSearchQuery="tokio"
+        isSearch
+        onSearchInSubreddit={onSearchInSubreddit}
+        onClearSubredditSearch={onClearSubredditSearch}
+      />
+    )
+    const clearBtn = screen.getByRole('button', { name: 'Clear search tokio' })
+    await user.click(clearBtn)
+    expect(onClearSubredditSearch).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders Saved organizer search, folder chips, folder creation, and post badges', async () => {
+    const user = userEvent.setup()
+    const onChangeSavedSearch = vi.fn()
+    const onSelectSavedFolder = vi.fn()
+    const onCreateSavedFolder = vi.fn()
+    const onDeleteSavedFolder = vi.fn()
+
+    render(
+      <FeedPane
+        {...baseProps}
+        sourceTitle="Saved"
+        isSavedSection
+        isPersonalSection
+        items={[SAMPLE_POST]}
+        savedFolders={['AI', 'Linux']}
+        savedItemFolders={{ [SAMPLE_POST.id]: ['AI'] }}
+        savedFolderCounts={{ total: 1, untagged: 0, byFolder: { AI: 1, Linux: 0 } }}
+        onChangeSavedSearch={onChangeSavedSearch}
+        onSelectSavedFolder={onSelectSavedFolder}
+        onCreateSavedFolder={onCreateSavedFolder}
+        onDeleteSavedFolder={onDeleteSavedFolder}
+      />
+    )
+
+    const searchInput = screen.getByLabelText('Search saved posts')
+    await user.type(searchInput, 'wal')
+    expect(onChangeSavedSearch).toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'AI (1)' }))
+    expect(onSelectSavedFolder).toHaveBeenCalledWith('AI')
+
+    // Empty folder deletes immediately
+    await user.click(screen.getByRole('button', { name: 'Delete folder Linux' }))
+    expect(onDeleteSavedFolder).toHaveBeenCalledWith('Linux')
+
+    // Non-empty folder requires inline confirmation
+    onDeleteSavedFolder.mockClear()
+    await user.click(screen.getByRole('button', { name: 'Delete folder AI' }))
+    expect(onDeleteSavedFolder).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Cancel delete folder AI' }))
+    expect(onDeleteSavedFolder).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Delete folder AI' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm delete folder AI' }))
+    expect(onDeleteSavedFolder).toHaveBeenCalledWith('AI')
+
+    await user.click(screen.getByRole('button', { name: 'Folder' }))
+    await user.type(screen.getByLabelText('New folder name'), 'ai{Enter}')
+    expect(screen.getByRole('alert')).toHaveTextContent(/already exists/i)
+    expect(onCreateSavedFolder).not.toHaveBeenCalled()
+
+    await user.clear(screen.getByLabelText('New folder name'))
+    await user.type(screen.getByLabelText('New folder name'), '__proto__{Enter}')
+    expect(screen.getByRole('alert')).toHaveTextContent(/reserved/i)
+    expect(onCreateSavedFolder).not.toHaveBeenCalled()
+
+    await user.clear(screen.getByLabelText('New folder name'))
+    await user.type(screen.getByLabelText('New folder name'), 'Read later{Enter}')
+    expect(onCreateSavedFolder).toHaveBeenCalledWith('Read later')
+
+    expect(screen.getByRole('button', { name: 'AI' })).toBeInTheDocument()
+  })
+
+  it('shows Search older saved posts button when filtered saved view is empty and more pages exist', async () => {
+    const user = userEvent.setup()
+    const onLoadMore = vi.fn()
+    render(
+      <FeedPane
+        {...baseProps}
+        sourceTitle="Saved"
+        isSavedSection
+        isPersonalSection
+        items={[]}
+        hasMore
+        hasHiddenPosts
+        savedSearchQuery="missing"
+        onLoadMore={onLoadMore}
+        onChangeSavedSearch={vi.fn()}
+        onSelectSavedFolder={vi.fn()}
+      />
+    )
+
+    const olderBtn = screen.getByRole('button', { name: 'Search older saved posts' })
+    expect(olderBtn).toBeInTheDocument()
+    await user.click(olderBtn)
+    expect(onLoadMore).toHaveBeenCalled()
   })
 })

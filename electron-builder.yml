@@ -19,6 +19,13 @@ files:
   - package.json
   - build/icon.png
   - "!node_modules/**/*"
+extraResources:
+  - from: THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+  - from: build/translation-models
+    to: translation-models
+    filter:
+      - "**/*"
 mac:
   icon: build/icon.icns
   category: public.app-category.social-networking

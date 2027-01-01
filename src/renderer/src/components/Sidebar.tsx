@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactElement } from 'react'
+import { memo, useEffect, useMemo, useRef, type ReactElement } from 'react'
 import type { AccountSnapshot } from '@core/reddit-dom'
 import type { RedditCustomFeed } from '@core/reddit-types'
 import type { NavSection } from '@core/url-router'
@@ -49,7 +49,7 @@ const PERSONAL_SECTIONS: Array<{ id: NavSection; label: string; icon: () => Reac
   { id: 'inbox', label: 'Inbox', icon: () => <IconInbox width={15} height={15} /> }
 ]
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   collapsed,
   activeSection,
   activeSubreddit,
@@ -67,7 +67,11 @@ export function Sidebar({
   onSignIn
 }: SidebarProps) {
   const navRef = useRef<HTMLElement>(null)
-  const unpinnedSubreddits = account.subreddits.filter((sub) => !favorites.includes(sub))
+  const unpinnedSubreddits = useMemo(() => {
+    if (favorites.length === 0) return account.subreddits
+    const favSet = new Set(favorites)
+    return account.subreddits.filter((sub) => !favSet.has(sub))
+  }, [account.subreddits, favorites])
   const customFeeds = account.customFeeds ?? []
 
   useEffect(() => {
@@ -216,7 +220,8 @@ export function Sidebar({
                 )}
               </div>
               {accountLoading ? (
-                <p className="mrga-sidebar-status" role="status">
+                <p className="mrga-sidebar-status is-loading" role="status">
+                  <span className="mrga-spinner mrga-spinner-sm" aria-hidden="true" />
                   Loading subscriptions from Reddit...
                 </p>
               ) : unpinnedSubreddits.length === 0 ? (
@@ -271,4 +276,4 @@ export function Sidebar({
       </div>
     </nav>
   )
-}
+})

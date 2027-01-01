@@ -543,7 +543,8 @@ export const VideoPlayer = memo(function VideoPlayer({
         onProgress={(event) => {
           const video = event.currentTarget
           if (video.buffered && video.buffered.length > 0) {
-            setBufferedEnd(video.buffered.end(video.buffered.length - 1))
+            const nextBuf = video.buffered.end(video.buffered.length - 1)
+            setBufferedEnd((prev) => (Math.abs(prev - nextBuf) >= 0.5 ? nextBuf : prev))
           }
         }}
         onError={onError}

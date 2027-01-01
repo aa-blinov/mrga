@@ -37,17 +37,15 @@ function hostMatches(host: string, suffix: string): boolean {
   return host === suffix || host.endsWith(`.${suffix}`)
 }
 
+const HTTP_SCHEME_RE = /^https?:\/\//i
+
 export function shouldBlockRequest(rawUrl: string, enabled: boolean): boolean {
-  if (!enabled) return false
+  if (!enabled || !HTTP_SCHEME_RE.test(rawUrl)) return false
 
   let parsed: URL
   try {
     parsed = new URL(rawUrl)
   } catch {
-    return false
-  }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return false
   }
 

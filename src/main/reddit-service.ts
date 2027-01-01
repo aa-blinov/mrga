@@ -50,10 +50,15 @@ function appendAfter(baseUrl: string, after?: string | null): string {
   return `${baseUrl}${sep}after=${encodeURIComponent(after)}`
 }
 
+const SUBREDDIT_ABOUT_CACHE_MAX = 30
+const SUBREDDIT_ABOUT_CACHE_TTL_MS = 5 * 60 * 1000
+
 export class RedditService {
   private readonly ses: Session
   private readonly userAgent: string
   private modhash: string | null = null
+  private readonly aboutCache = new Map<string, { data: SubredditAbout; storedAt: number }>()
+  private readonly aboutInFlight = new Map<string, Promise<SubredditAbout>>()
 
   constructor(ses: Session, userAgent: string) {
     this.ses = ses
@@ -62,6 +67,7 @@ export class RedditService {
 
   public clearAuth(): void {
     this.modhash = null
+    this.aboutCache.clear()
   }
 
   private jsonHeaders(): Record<string, string> {
@@ -418,7 +424,31 @@ export class RedditService {
 
     if (query && query.trim()) {
       const q = query.trim()
+      const cleanSub = subreddit
+        ? subreddit.trim().replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '')
+        : ''
       const tParam = timeRange ? `&t=${encodeURIComponent(timeRange)}` : ''
+      if (cleanSub) {
+        const cleanFlair = flair?.trim()
+        const effectiveQuery = cleanFlair ? `${q} flair:"${cleanFlair}"` : q
+        const searchSort = sort === 'best' ? 'relevance' : sort
+        const sourceTitle = `r/${cleanSub}`
+        const jsonSearchUrl = appendAfter(
+          `https://old.reddit.com/r/${encodeURIComponent(cleanSub)}/search.json?q=${encodeURIComponent(effectiveQuery)}&restrict_sr=1&sort=${encodeURIComponent(searchSort)}${tParam}&limit=25&raw_json=1`,
+          after
+        )
+        const jsonResult = await this.fetchJsonFeedWithFallback(
+          jsonSearchUrl,
+          sourceTitle,
+          externalSignal
+        )
+        if (jsonResult) return jsonResult
+        const url = appendAfter(
+          `https://old.reddit.com/r/${encodeURIComponent(cleanSub)}/search/?q=${encodeURIComponent(effectiveQuery)}&restrict_sr=1&sort=${encodeURIComponent(searchSort)}${tParam}`,
+          after
+        )
+        return this.fetchHtmlFeed(url, sourceTitle, externalSignal)
+      }
       const sourceTitle = `Search: ${q}`
       const jsonSearchUrl = appendAfter(
         `https://old.reddit.com/search.json?q=${encodeURIComponent(q)}${tParam}&limit=25&raw_json=1`,
@@ -543,7 +573,8 @@ export class RedditService {
             : section === 'hidden'
               ? 'Hidden'
               : 'History'
-      jsonUrl = `https://old.reddit.com/user/${encodeURIComponent(userSlug)}/${pathSeg}/.json?limit=25&raw_json=1`
+      const pageLimit = section === 'saved' ? 50 : 25
+      jsonUrl = `https://old.reddit.com/user/${encodeURIComponent(userSlug)}/${pathSeg}/.json?limit=${pageLimit}&raw_json=1`
       htmlUrl = `https://old.reddit.com/user/${encodeURIComponent(userSlug)}/${pathSeg}/`
     } else {
       sourceTitle = 'Home'
@@ -920,6 +951,7 @@ export class RedditService {
         8000
       )
       if (!res.ok) return { ok: false, error: `Reddit returned HTTP ${res.status}.` }
+      this.aboutCache.delete(cleanSub)
       return { ok: true }
     } catch {
       return { ok: false, error: 'Could not update subscription.' }
@@ -1200,26 +1232,55 @@ export class RedditService {
 
   public async fetchSubredditAbout(subreddit: string): Promise<SubredditAbout> {
     const clean = normalizeSubredditName(subreddit)
-    const encoded = encodeURIComponent(clean)
-    const [aboutRes, rulesRes, flairsRes] = await Promise.all([
-      this.fetchJsonResponseWithFallback(
-        `https://old.reddit.com/r/${encoded}/about.json?raw_json=1`,
-        8000
-      ).catch(() => null),
-      this.fetchJsonResponseWithFallback(
-        `https://old.reddit.com/r/${encoded}/about/rules.json?raw_json=1`,
-        6000
-      ).catch(() => null),
-      this.fetchJsonResponseWithFallback(
-        `https://old.reddit.com/r/${encoded}/api/link_flair_v2.json?raw_json=1`,
-        6000
-      ).catch(() => null)
-    ])
+    const now = Date.now()
+    const cached = this.aboutCache.get(clean)
+    if (cached && now - cached.storedAt <= SUBREDDIT_ABOUT_CACHE_TTL_MS) {
+      this.aboutCache.delete(clean)
+      this.aboutCache.set(clean, cached)
+      return cached.data
+    }
+    if (cached) {
+      this.aboutCache.delete(clean)
+    }
 
-    const aboutRaw = aboutRes?.ok ? await aboutRes.json().catch(() => null) : null
-    const rulesRaw = rulesRes?.ok ? await rulesRes.json().catch(() => null) : null
-    const flairsRaw = flairsRes?.ok ? await flairsRes.json().catch(() => null) : null
-    return parseSubredditAbout(aboutRaw, rulesRaw, flairsRaw, clean)
+    const existing = this.aboutInFlight.get(clean)
+    if (existing) return existing
+
+    const encoded = encodeURIComponent(clean)
+    const promise = (async () => {
+      const [aboutRes, rulesRes, flairsRes] = await Promise.all([
+        this.fetchJsonResponseWithFallback(
+          `https://old.reddit.com/r/${encoded}/about.json?raw_json=1`,
+          8000
+        ).catch(() => null),
+        this.fetchJsonResponseWithFallback(
+          `https://old.reddit.com/r/${encoded}/about/rules.json?raw_json=1`,
+          6000
+        ).catch(() => null),
+        this.fetchJsonResponseWithFallback(
+          `https://old.reddit.com/r/${encoded}/api/link_flair_v2.json?raw_json=1`,
+          6000
+        ).catch(() => null)
+      ])
+
+      const aboutRaw = aboutRes?.ok ? await aboutRes.json().catch(() => null) : null
+      const rulesRaw = rulesRes?.ok ? await rulesRes.json().catch(() => null) : null
+      const flairsRaw = flairsRes?.ok ? await flairsRes.json().catch(() => null) : null
+      const data = parseSubredditAbout(aboutRaw, rulesRaw, flairsRaw, clean)
+      if (aboutRaw) {
+        if (this.aboutCache.size >= SUBREDDIT_ABOUT_CACHE_MAX) {
+          const oldest = this.aboutCache.keys().next().value
+          if (oldest !== undefined) this.aboutCache.delete(oldest)
+        }
+        this.aboutCache.set(clean, { data, storedAt: Date.now() })
+      }
+      return data
+    })().finally(() => {
+      this.aboutInFlight.delete(clean)
+    })
+
+    this.aboutInFlight.set(clean, promise)
+    return promise
   }
 
   public async fetchUserProfile(

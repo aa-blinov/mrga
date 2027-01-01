@@ -3,6 +3,7 @@ import {
   DEFAULT_SETTINGS,
   normalizeDomainFilter,
   normalizeTextFilter,
+  parseSettingsBackup,
   recordHiddenPostId,
   recordHiddenPostIds,
   recordReadPostId,
@@ -10,7 +11,9 @@ import {
   recordRecentSubreddit,
   removeHiddenPostId,
   removeHiddenPostIds,
+  resolveEffectiveTheme,
   sanitizeSettings,
+  serializeSettingsBackup,
   toggleFavorite
 } from '@core/settings-store'
 
@@ -111,5 +114,111 @@ describe('settings-store', () => {
     expect(recordReadPostIds(['a', 'b'], ['b', 'c', 'd'], 3)).toEqual(['b', 'c', 'd'])
     expect(recordHiddenPostIds(['x'], ['y', 'z'], 2)).toEqual(['y', 'z'])
     expect(removeHiddenPostIds(['a', 'b', 'c', 'd'], ['b', 'd'])).toEqual(['a', 'c'])
+    expect(DEFAULT_SETTINGS.paneOrder).toBe('feed-left')
+    expect(DEFAULT_SETTINGS.sidebarDefaultCollapsed).toBe(false)
+    expect(sanitizeSettings({ paneOrder: 'feed-right', sidebarDefaultCollapsed: true })).toMatchObject({
+      paneOrder: 'feed-right',
+      sidebarDefaultCollapsed: true
+    })
+    expect(sanitizeSettings({ paneOrder: 'invalid', sidebarDefaultCollapsed: 'yes' })).toMatchObject({
+      paneOrder: 'feed-left',
+      sidebarDefaultCollapsed: false
+    })
+  })
+
+  it('supports system theme resolution and collapseAutoModerator setting', () => {
+    expect(DEFAULT_SETTINGS.collapseAutoModerator).toBe(true)
+    expect(sanitizeSettings({ theme: 'system' }).theme).toBe('system')
+    expect(sanitizeSettings({ collapseAutoModerator: false }).collapseAutoModerator).toBe(false)
+    expect(sanitizeSettings({ collapseAutoModerator: 'nope' }).collapseAutoModerator).toBe(true)
+
+    expect(resolveEffectiveTheme('dark', false)).toBe('dark')
+    expect(resolveEffectiveTheme('light', true)).toBe('light')
+    expect(resolveEffectiveTheme('system', true)).toBe('dark')
+    expect(resolveEffectiveTheme('system', false)).toBe('light')
+  })
+
+  it('serializes and parses settings backups safely', () => {
+    const custom = {
+      ...DEFAULT_SETTINGS,
+      theme: 'system' as const,
+      favorites: ['rust'],
+      collapseAutoModerator: false,
+      mutedDomains: ['example.com']
+    }
+    const serialized = serializeSettingsBackup(custom, '2027-01-01T00:00:00.000Z')
+    const envelope = JSON.parse(serialized)
+    expect(envelope.format).toBe('mrga-settings')
+    expect(envelope.version).toBe(1)
+    expect(envelope.exportedAt).toBe('2027-01-01T00:00:00.000Z')
+
+    const parsed = parseSettingsBackup(serialized)
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) {
+      expect(parsed.settings.theme).toBe('system')
+      expect(parsed.settings.favorites).toEqual(['rust'])
+      expect(parsed.settings.collapseAutoModerator).toBe(false)
+      expect(parsed.settings.mutedDomains).toEqual(['example.com'])
+    }
+
+    const rawParsed = parseSettingsBackup(
+      JSON.stringify({ theme: 'light', fontScale: 99, favorites: ['r/Design'] })
+    )
+    expect(rawParsed.ok).toBe(true)
+    if (rawParsed.ok) {
+      expect(rawParsed.settings.theme).toBe('light')
+      expect(rawParsed.settings.fontScale).toBe(1.5)
+      expect(rawParsed.settings.favorites).toEqual(['design'])
+      expect(rawParsed.partial).toEqual({
+        theme: 'light',
+        fontScale: 1.5,
+        favorites: ['design']
+      })
+      expect('savedFolders' in rawParsed.partial).toBe(false)
+      expect('readPostIds' in rawParsed.partial).toBe(false)
+    }
+
+    const partialItemFolders = parseSettingsBackup(
+      JSON.stringify({ savedItemFolders: { p1: ['AI'] } })
+    )
+    expect(partialItemFolders.ok).toBe(true)
+    if (partialItemFolders.ok) {
+      expect(partialItemFolders.partial).toEqual({ savedItemFolders: { p1: ['AI'] } })
+    }
+
+    const mixedInvalid = parseSettingsBackup(
+      JSON.stringify({ theme: 'neon', fontScale: 'big', density: 'cozy', blurNsfw: 'yes' })
+    )
+    expect(mixedInvalid.ok).toBe(true)
+    if (mixedInvalid.ok) {
+      expect(mixedInvalid.partial).toEqual({ density: 'cozy' })
+    }
+
+    expect(parseSettingsBackup(JSON.stringify({ theme: 'neon', fontScale: null })).ok).toBe(false)
+
+    expect(parseSettingsBackup('{broken json').ok).toBe(false)
+    expect(parseSettingsBackup('[]').ok).toBe(false)
+    expect(parseSettingsBackup('{}').ok).toBe(false)
+    expect(parseSettingsBackup('{"hello":"world"}').ok).toBe(false)
+    expect(parseSettingsBackup(JSON.stringify({ format: 'mrga-settings', settings: null })).ok).toBe(
+      false
+    )
+  })
+
+  it('sanitizes saved folders, assignments, and translationTarget', () => {
+    expect(DEFAULT_SETTINGS.savedFolders).toEqual([])
+    expect(DEFAULT_SETTINGS.savedItemFolders).toEqual({})
+    expect(DEFAULT_SETTINGS.translationTarget).toBe('auto')
+
+    const out = sanitizeSettings({
+      savedFolders: ['AI', 'ai', 'Linux'],
+      savedItemFolders: { p1: ['ai', 'Unknown'], p2: ['linux'] },
+      translationTarget: 'ru'
+    })
+    expect(out.savedFolders).toEqual(['AI', 'Linux'])
+    expect(out.savedItemFolders).toEqual({ p1: ['AI'], p2: ['Linux'] })
+    expect(out.translationTarget).toBe('ru')
+
+    expect(sanitizeSettings({ translationTarget: 'de' }).translationTarget).toBe('auto')
   })
 })

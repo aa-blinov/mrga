@@ -506,3 +506,24 @@ export function IconQuote(props: IconProps) {
     </svg>
   )
 }
+
+export function IconFolder(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M2 4.5A1.25 1.25 0 0 1 3.25 3.25h3l1.4 1.6h5.1A1.25 1.25 0 0 1 14 6.1v5.65A1.25 1.25 0 0 1 12.75 13h-9.5A1.25 1.25 0 0 1 2 11.75Z" />
+    </svg>
+  )
+}
+
+export function IconTranslate(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M2.25 4.25h6.5" />
+      <path d="M5.5 2.5v1.75" />
+      <path d="M7.25 4.25c-.55 2.35-2.1 4.4-4.25 5.65" />
+      <path d="M3.75 6.2c.9 1.25 2.05 2.3 3.4 3.1" />
+      <path d="M8.75 13.5 11.4 6.75l2.65 6.75" />
+      <path d="M9.65 11.25h3.5" />
+    </svg>
+  )
+}

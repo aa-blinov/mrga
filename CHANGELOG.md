@@ -4,6 +4,25 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.10] - 2027-01-01
+
+### Added
+
+- Built-in offline neural translation (`EN <-> RU` via local `@anylang/bergamot-wasm` worker): bundled `en-ru` model shipped in release installers, on-demand `ru-en` model download with streaming SHA-256 verification and 3-minute idle worker shutdown, placeholder-preserving Markdown translation, active orange toggle state in Reader and comments, and `THIRD_PARTY_NOTICES.md` attribution.
+- Saved posts organizer: instant multi-token local search, custom folders/tags with inline validation and delete confirmation, `Search older saved posts` manual pagination, and `limit=50` Saved feed fetches.
+- Split-pane and browsing features: swappable `Pane order` (`Feed left` / `Feed right`), `Start with sidebar collapsed` setting, mail-style `ArrowDown` / `ArrowUp` post browsing with 160ms debounce and bottom auto-pagination, scoped subreddit search bar (`restrict_sr=1` + `flair:"..."`), AutoModerator auto-collapse (`collapseAutoModerator`), System `Auto` theme mode, and Settings JSON Export/Import backup.
+
+### Changed
+
+- Performance and loading optimizations: `esbuild` JS/CSS minification (60% smaller renderer bundle), LRU+TTL `FeedCache` (instant back-navigation with preserved scroll) and `ThreadCache` (24 threads), instant `seedPost` thread rendering, parallel cold-start feed + account loading, polite background next-post prefetching (paused on HTTP 429), `RedditService.fetchSubredditAbout` caching and in-flight deduplication, `React.memo` on heavy panes and Markdown components, conditional modal mounting, and async serialized settings saves.
+- Unified `40px` pane headers across Reader and feeds with responsive `ResizeObserver` tab relocation, `Join` next to the subreddit title, `Hide read` and `Refresh` aligned right, uniform gallery control heights, spinning `.mrga-spinner` indicators across feeds/threads/sidebar/translation, and `Font scale` placed directly under `Theme` in `Appearance`.
+
+### Fixed
+
+- Eliminated Home feed scroll jitter and layout shifts by replacing `content-visibility: auto` on rows with `contain: layout style`, adding deterministic `16/9` fallback `aspectRatio` for video cards, preserving video aspect ratios across pagination appends, adding placeholder fade-in for block Markdown preview images, removing 1-frame cache flashes on feed switch, and resetting thread `scrollTop = 0` when switching posts or inbox items.
+- Fixed Mozilla CDN HTTP 406 errors during on-demand `ru-en` translation model downloads by setting an explicit `MRGA/<version>` `User-Agent` header on `partitionSession.fetch`.
+- Hardened translation worker lifecycle, cancellation, Markdown placeholder handling, Saved organizer validation, Settings partial import safety, AutoModerator search expansion, and feed/thread cache isolation across two full security and reliability audits.
+
 ## [1.1.9] - 2027-01-01
 
 ### Fixed

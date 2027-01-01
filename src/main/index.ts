@@ -22,6 +22,7 @@ import type {
   UserProfileTab
 } from '../core/reddit-types'
 import type { MrgaSettings } from '../core/settings-store'
+import type { TranslationTargetLang } from '../core/translation'
 import type { NavSection } from '../core/url-router'
 import { sanitizeUserAgent } from '../core/url-router'
 import { IPC, type FetchFeedRequest, type ShellCommand } from '../shared/ipc'
@@ -74,7 +75,9 @@ function registerIpcHandlers(getVm: () => ViewManager | null): void {
   ipcMain.handle(IPC.NAVIGATE_CUSTOM_FEED, (_e, feed: RedditCustomFeed) =>
     getVm()?.navigateCustomFeed(feed)
   )
-  ipcMain.handle(IPC.NAVIGATE_QUERY, (_e, query: string) => getVm()?.navigateQuery(query))
+  ipcMain.handle(IPC.NAVIGATE_QUERY, (_e, query: string, subreddit?: string | null) =>
+    getVm()?.navigateQuery(query, subreddit)
+  )
   ipcMain.handle(IPC.NAVIGATE_USER, (_e, username: string, tab?: UserProfileTab) =>
     getVm()?.navigateUser(username, tab)
   )
@@ -91,6 +94,13 @@ function registerIpcHandlers(getVm: () => ViewManager | null): void {
   ipcMain.handle(IPC.OPEN_SIGN_IN, () => getVm()?.openSignIn())
   ipcMain.handle(IPC.SIGN_OUT, () => getVm()?.signOut())
   ipcMain.handle(IPC.UPDATE_SETTINGS, (_e, partial: Partial<MrgaSettings>) => getVm()?.updateSettings(partial))
+  ipcMain.handle(IPC.EXPORT_SETTINGS, () => getVm()?.exportSettings())
+  ipcMain.handle(IPC.IMPORT_SETTINGS, () => getVm()?.importSettings())
+  ipcMain.handle(IPC.TRANSLATE_TEXT, (_e, text: string, target?: TranslationTargetLang) =>
+    getVm()?.translateText(text, target)
+  )
+  ipcMain.handle(IPC.GET_TRANSLATION_CACHE, () => getVm()?.getTranslationCache())
+  ipcMain.handle(IPC.CLEAR_TRANSLATION_CACHE, () => getVm()?.clearTranslationCache())
   ipcMain.handle(IPC.TOGGLE_FAVORITE, (_e, sub: string) => getVm()?.toggleFavorite(sub))
   ipcMain.handle(IPC.TOGGLE_FOCUS_MODE, () => getVm()?.toggleFocusMode())
   ipcMain.handle(IPC.SET_OVERLAY_OPEN, (_e, open: boolean) => getVm()?.setOverlayOpen(open))
@@ -99,8 +109,8 @@ function registerIpcHandlers(getVm: () => ViewManager | null): void {
     IPC.FETCH_FEED,
     (_e, params?: FetchFeedRequest) => getVm()?.fetchFeed(params)
   )
-  ipcMain.handle(IPC.FETCH_THREAD, (_e, permalink: string, sort: CommentSort) =>
-    getVm()?.fetchThread(permalink, sort)
+  ipcMain.handle(IPC.FETCH_THREAD, (_e, permalink: string, sort: CommentSort, background?: boolean) =>
+    getVm()?.fetchThread(permalink, sort, background)
   )
   ipcMain.handle(
     IPC.FETCH_MORE_COMMENTS,

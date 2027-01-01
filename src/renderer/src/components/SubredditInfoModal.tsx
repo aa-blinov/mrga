@@ -90,8 +90,9 @@ export function SubredditInfoModal({
 
         <div className="mrga-modal-body mrga-info-body">
           {loading ? (
-            <p className="mrga-field-help" role="status">
-              Loading community info...
+            <p className="mrga-field-help mrga-loading-inline" role="status">
+              <span className="mrga-spinner mrga-spinner-sm" aria-hidden="true" />
+              <span>Loading community info...</span>
             </p>
           ) : error ? (
             <p className="mrga-form-error" role="alert">

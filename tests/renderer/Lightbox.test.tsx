@@ -55,6 +55,8 @@ describe('Lightbox', () => {
       )
 
       fireEvent.keyDown(window, { key: 'j' })
+      fireEvent.keyDown(window, { key: 'ArrowDown' })
+      fireEvent.keyDown(window, { key: 'ArrowUp' })
       expect(bgHandler).not.toHaveBeenCalled()
 
       fireEvent.keyDown(window, { key: 'Escape' })

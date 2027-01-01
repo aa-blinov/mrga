@@ -47,6 +47,10 @@ export function collectAncestorIds(comments: RedditComment[], targetIds: Set<str
   return ancestors
 }
 
+export function isAutoModeratorComment(comment: Pick<RedditComment, 'author'>): boolean {
+  return comment.author.trim().toLowerCase() === 'automoderator'
+}
+
 export function formatBlockquote(selectedText: string): string {
   const trimmed = selectedText.trim()
   if (!trimmed) return ''

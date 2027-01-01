@@ -51,6 +51,19 @@ describe('feed-history', () => {
     expect(
       getCurrentFeedLocation({
         activeSection: null,
+        activeSubreddit: 'r/Rust',
+        activeCustomFeed: null,
+        activeQuery: ' async '
+      })
+    ).toEqual({ kind: 'search', query: 'async', subreddit: 'rust', label: 'r/rust: async' })
+
+    expect(
+      feedLocationKey({ kind: 'search', query: 'Async', subreddit: 'r/Rust', label: 'r/rust: async' })
+    ).toBe('search:rust:async')
+
+    expect(
+      getCurrentFeedLocation({
+        activeSection: null,
         activeSubreddit: null,
         activeCustomFeed: null,
         activeQuery: null,

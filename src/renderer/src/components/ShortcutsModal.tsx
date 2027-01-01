@@ -22,6 +22,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: 'Feed & Posts',
     rows: [
+      { action: 'Next / Previous post (auto-open)', keys: ['Down', 'Up'], sep: '/' },
       { action: 'Next / Previous post', keys: ['J', 'K'], sep: '/' },
       { action: 'Open selected post', keys: ['Enter', 'O'], sep: '/' },
       { action: 'Upvote / Downvote selected post', keys: ['U', 'D'], sep: '/' },

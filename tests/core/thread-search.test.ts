@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   collectAncestorIds,
   findMatchingCommentIds,
-  formatBlockquote
+  formatBlockquote,
+  isAutoModeratorComment
 } from '@core/thread-search'
 import type { RedditComment } from '@core/reddit-types'
 
@@ -54,5 +55,11 @@ describe('thread-search', () => {
   it('formats selected text into markdown blockquote', () => {
     expect(formatBlockquote('')).toBe('')
     expect(formatBlockquote('Line one\n\nLine two')).toBe('> Line one\n>\n> Line two\n\n')
+  })
+
+  it('detects AutoModerator comments case-insensitively', () => {
+    expect(isAutoModeratorComment({ author: 'AutoModerator' })).toBe(true)
+    expect(isAutoModeratorComment({ author: ' automoderator ' })).toBe(true)
+    expect(isAutoModeratorComment({ author: 'someone_else' })).toBe(false)
   })
 })

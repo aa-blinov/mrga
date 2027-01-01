@@ -11,6 +11,7 @@ import type {
   VideoAutoplayMode
 } from '@core/reddit-types'
 import type { DensityMode, FeedPreviewMode } from '@core/settings-store'
+import { UNTAGGED_SAVED_FOLDER, validateSavedFolderName } from '@core/saved-organizer'
 import {
   IconArrowLeft,
   IconCheck,
@@ -18,9 +19,12 @@ import {
   IconClose,
   IconEye,
   IconEyeOff,
+  IconFolder,
   IconInfo,
   IconPlay,
+  IconPlus,
   IconRefresh,
+  IconSearch,
   IconSquarePen
 } from './Icons'
 import { MarkdownExcerpt, MarkdownText } from './MarkdownText'
@@ -34,14 +38,27 @@ export interface FeedPaneProps {
   items: RedditPost[]
   inboxItems: RedditInboxItem[]
   isInbox: boolean
+  isSavedSection?: boolean
   isHiddenSection?: boolean
   isPersonalSection?: boolean
   isSearch?: boolean
+  savedFolders?: string[]
+  savedItemFolders?: Record<string, string[]>
+  savedSearchQuery?: string
+  activeSavedFolder?: string | null
+  savedTotalCount?: number
+  savedFolderCounts?: { total: number; untagged: number; byFolder: Record<string, number> }
+  onChangeSavedSearch?: (query: string) => void
+  onSelectSavedFolder?: (folder: string | null) => void
+  onCreateSavedFolder?: (name: string) => void
+  onDeleteSavedFolder?: (name: string) => void
+  onTogglePostFolder?: (postId: string, folder: string) => void
   sort: FeedSort
   timeRange?: FeedTimeRange
   activeFlair?: string | null
   showSortBar: boolean
   density: DensityMode
+  fontScale?: number
   feedPreview?: FeedPreviewMode
   blurNsfw?: boolean
   blurSpoilers?: boolean
@@ -86,6 +103,10 @@ export interface FeedPaneProps {
   onOpenSubredditInfo?: () => void
   onOpenNewPost?: () => void
   onRefresh?: () => void
+  searchSubreddit?: string | null
+  activeSearchQuery?: string | null
+  onSearchInSubreddit?: (query: string) => void
+  onClearSubredditSearch?: () => void
   subscriptionState?: { subreddit: string; subscribed: boolean; busy?: boolean } | null
   onToggleSubscription?: (subreddit: string, subscribe: boolean) => void
   backLabel?: string | null
@@ -316,6 +337,8 @@ function InlineFeedVideo({
           <img
             src={poster}
             alt=""
+            loading="lazy"
+            decoding="async"
             className="mrga-post-preview-img"
             referrerPolicy="no-referrer"
           />
@@ -340,6 +363,8 @@ function InlineFeedVideo({
           <img
             src={poster}
             alt=""
+            loading="lazy"
+            decoding="async"
             className="mrga-post-preview-img"
             referrerPolicy="no-referrer"
           />
@@ -374,6 +399,8 @@ function InlineFeedVideo({
         <img
           src={active.url}
           alt={post.title}
+          loading="lazy"
+          decoding="async"
           className="mrga-post-preview-img"
           referrerPolicy="no-referrer"
           onError={handleError}
@@ -419,13 +446,13 @@ function FeedCardPreview({
   const ratio =
     preview.width && preview.height && preview.width > 0 && preview.height > 0
       ? Math.min(2.4, Math.max(0.65, preview.width / preview.height))
-      : undefined
+      : 16 / 9
 
   return (
     <button
       type="button"
       className={`mrga-post-preview-btn${blurred ? ' is-blurred' : ''}`}
-      style={ratio ? { aspectRatio: String(ratio) } : undefined}
+      style={{ aspectRatio: String(ratio) }}
       aria-label={
         preview.kind === 'video' && !blurred
           ? `Play video inline for ${title}`
@@ -479,6 +506,8 @@ const FeedPostRow = memo(function FeedPostRow({
   post,
   density,
   feedPreview,
+  isSavedSection,
+  savedFoldersForPost,
   isHiddenSection,
   isActive,
   isSelected,
@@ -494,6 +523,7 @@ const FeedPostRow = memo(function FeedPostRow({
   onSelectSubreddit,
   onSelectUser,
   onSelectFlair,
+  onSelectSavedFolder,
   onHidePost,
   onUnhidePost,
   onVote
@@ -501,6 +531,8 @@ const FeedPostRow = memo(function FeedPostRow({
   post: RedditPost
   density: DensityMode
   feedPreview: FeedPreviewMode
+  isSavedSection?: boolean
+  savedFoldersForPost?: string[]
   isHiddenSection: boolean
   isActive: boolean
   isSelected: boolean
@@ -516,6 +548,7 @@ const FeedPostRow = memo(function FeedPostRow({
   onSelectSubreddit: (subreddit: string) => void
   onSelectUser?: (username: string) => void
   onSelectFlair?: (flair: string | null) => void
+  onSelectSavedFolder?: (folder: string | null) => void
   onHidePost?: (post: RedditPost) => void
   onUnhidePost?: (post: RedditPost) => void
   onVote: (post: RedditPost, dir: 1 | 0 | -1) => void
@@ -653,6 +686,19 @@ const FeedPostRow = memo(function FeedPostRow({
             ))}
           {post.over18 && <span className="mrga-nsfw-tag">NSFW</span>}
           {post.spoiler && <span className="mrga-spoiler-tag">Spoiler</span>}
+          {isSavedSection &&
+            savedFoldersForPost &&
+            savedFoldersForPost.map((folder) => (
+              <button
+                key={folder}
+                type="button"
+                className="mrga-saved-folder-badge"
+                onClick={() => onSelectSavedFolder?.(folder)}
+              >
+                <IconFolder width={10} height={10} />
+                <span>{folder}</span>
+              </button>
+            ))}
           {isRead && !isHiddenSection && (
             <span className="mrga-read-pill" aria-label="Read">
               <IconCheck width={10} height={10} />
@@ -734,19 +780,31 @@ const FeedPostRow = memo(function FeedPostRow({
   )
 })
 
-export function FeedPane({
+export const FeedPane = memo(function FeedPane({
   sourceTitle,
   items,
   inboxItems,
   isInbox,
+  isSavedSection = false,
   isHiddenSection = false,
   isPersonalSection = false,
   isSearch = false,
+  savedFolders = [],
+  savedItemFolders,
+  savedSearchQuery = '',
+  activeSavedFolder = null,
+  savedTotalCount = 0,
+  savedFolderCounts,
+  onChangeSavedSearch,
+  onSelectSavedFolder,
+  onCreateSavedFolder,
+  onDeleteSavedFolder,
   sort,
   timeRange = 'week',
   activeFlair = null,
   showSortBar,
   density,
+  fontScale = 1,
   feedPreview = 'thumbnail',
   blurNsfw = true,
   blurSpoilers = true,
@@ -791,11 +849,16 @@ export function FeedPane({
   onOpenSubredditInfo,
   onOpenNewPost,
   onRefresh,
+  searchSubreddit = null,
+  activeSearchQuery = null,
+  onSearchInSubreddit,
+  onClearSubredditSearch,
   subscriptionState = null,
   onToggleSubscription,
   backLabel = null,
   onGoBack
 }: FeedPaneProps) {
+  const paneRef = useRef<HTMLElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const loadMoreRef = useRef<HTMLDivElement>(null)
   const autoLoadLockRef = useRef(false)
@@ -807,11 +870,72 @@ export function FeedPane({
   const [manualPlayId, setManualPlayId] = useState<string | null>(null)
   manualPlayIdRef.current = manualPlayId
   const [autoPlayPostId, setAutoPlayPostId] = useState<string | null>(null)
+  const [narrowHeader, setNarrowHeader] = useState(false)
+  const [subSearchOpen, setSubSearchOpen] = useState(false)
+  const [subSearchDraft, setSubSearchDraft] = useState(activeSearchQuery ?? '')
+  const [newFolderOpen, setNewFolderOpen] = useState(false)
+  const [newFolderDraft, setNewFolderDraft] = useState('')
+  const [folderError, setFolderError] = useState<string | null>(null)
+  const [pendingDeleteFolder, setPendingDeleteFolder] = useState<string | null>(null)
+  const subSearchInputRef = useRef<HTMLInputElement>(null)
+  const newFolderInputRef = useRef<HTMLInputElement>(null)
   const isEmpty = isInbox ? inboxItems.length === 0 : items.length === 0
   const hasUnread = inboxUnreadCount > 0 || inboxItems.some((m) => m.isNew)
   const handleExternal = onOpenExternal ?? noopExternal
   const resolveRedgifsFn = onResolveRedgifs ?? noopResolveRedgifs
   const showTimeRange = !isInbox && onChangeTimeRange && (sort === 'top' || isSearch)
+  const hasSubSearchButton = Boolean(onSearchInSubreddit && searchSubreddit)
+  const hasSubredditActions = Boolean(
+    subscriptionState ||
+      onOpenSubredditInfo ||
+      hasSubSearchButton ||
+      onManageCustomFeed ||
+      (isInbox && (onOpenNotifications || hasUnread))
+  )
+  const compactThreshold =
+    ((hasSubredditActions ? (onGoBack ? 470 : 440) : onGoBack ? 350 : 315) +
+      (hasSubSearchButton ? 30 : 0)) *
+    Math.max(1, fontScale)
+  const isSavedFiltered = Boolean(isSavedSection && (savedSearchQuery || activeSavedFolder))
+
+  useEffect(() => {
+    setSubSearchDraft(activeSearchQuery ?? '')
+  }, [activeSearchQuery])
+
+  useEffect(() => {
+    setSubSearchOpen(false)
+  }, [searchSubreddit])
+
+  useEffect(() => {
+    if (subSearchOpen) {
+      subSearchInputRef.current?.focus()
+    }
+  }, [subSearchOpen])
+
+  useEffect(() => {
+    if (newFolderOpen) {
+      newFolderInputRef.current?.focus()
+    }
+  }, [newFolderOpen])
+
+  useEffect(() => {
+    const el = paneRef.current
+    if (!el) return
+    const updateWidth = (width: number) => {
+      if (width <= 0) return
+      setNarrowHeader(width < compactThreshold)
+    }
+    updateWidth(el.getBoundingClientRect().width)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      if (entry) {
+        updateWidth(entry.contentRect.width)
+      }
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [compactThreshold])
 
   const visibleReadPosts = useMemo(
     () =>
@@ -920,7 +1044,12 @@ export function FeedPane({
     const root = scrollRef.current
     if (!root) return
     const ratios = videoRatiosRef.current
-    ratios.clear()
+    const liveIds = new Set(items.map((p) => p.id))
+    for (const id of Array.from(ratios.keys())) {
+      if (!liveIds.has(id)) {
+        ratios.delete(id)
+      }
+    }
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -940,7 +1069,7 @@ export function FeedPane({
             bestId = id
           }
         }
-        setAutoPlayPostId(bestId)
+        setAutoPlayPostId((prev) => (prev === bestId ? prev : bestId))
       },
       { root, threshold: [0, 0.1, 0.4, 0.65, 0.85] }
     )
@@ -950,7 +1079,6 @@ export function FeedPane({
 
     return () => {
       observer.disconnect()
-      ratios.clear()
     }
   }, [feedPreview, isInbox, loading, items])
 
@@ -958,14 +1086,15 @@ export function FeedPane({
     if (!loadingMore) {
       autoLoadLockRef.current = false
     }
-    if (items.length > 0) {
+    if (items.length > 0 && !isSavedFiltered) {
       autoHiddenPagesRef.current = 0
     }
-  }, [loadingMore, items.length, inboxItems.length])
+  }, [loadingMore, items.length, inboxItems.length, isSavedFiltered])
 
   useEffect(() => {
     autoHiddenPagesRef.current = 0
-  }, [sourceTitle])
+    autoLoadLockRef.current = false
+  }, [sourceTitle, savedSearchQuery, activeSavedFolder])
 
   useEffect(() => {
     if (!hasMore || loading || loadingMore || error || loadMoreError || (isEmpty && !hasHiddenPosts)) {
@@ -982,27 +1111,40 @@ export function FeedPane({
     const scrollEl = scrollRef.current
     const sentinel = loadMoreRef.current
 
-    const triggerIfNearBottom = () => {
+    const maybeAutoLoad = () => {
       if (autoLoadLockRef.current) return
-      const container = scrollRef.current
-      if (!container) return
-      const remaining = container.scrollHeight - container.scrollTop - container.clientHeight
-      if (remaining <= 420) {
-        autoLoadLockRef.current = true
-        onLoadMore()
+      if (isSavedFiltered && autoHiddenPagesRef.current >= 3) return
+      autoLoadLockRef.current = true
+      if (isSavedFiltered) {
+        autoHiddenPagesRef.current += 1
       }
+      onLoadMore()
+    }
+
+    let scrollRafId: number | null = null
+    const triggerIfNearBottom = () => {
+      if (scrollRafId !== null || autoLoadLockRef.current) return
+      scrollRafId = window.requestAnimationFrame(() => {
+        scrollRafId = null
+        if (autoLoadLockRef.current) return
+        const container = scrollRef.current
+        if (!container) return
+        const remaining = container.scrollHeight - container.scrollTop - container.clientHeight
+        if (remaining <= 960) {
+          maybeAutoLoad()
+        }
+      })
     }
 
     let observer: IntersectionObserver | null = null
     if (sentinel && typeof IntersectionObserver !== 'undefined') {
       observer = new IntersectionObserver(
         (entries) => {
-          if (entries.some((entry) => entry.isIntersecting) && !autoLoadLockRef.current) {
-            autoLoadLockRef.current = true
-            onLoadMore()
+          if (entries.some((entry) => entry.isIntersecting)) {
+            maybeAutoLoad()
           }
         },
-        { root: scrollEl, rootMargin: '0px 0px 420px 0px' }
+        { root: scrollEl, rootMargin: '0px 0px 960px 0px' }
       )
       observer.observe(sentinel)
     }
@@ -1013,6 +1155,9 @@ export function FeedPane({
 
     return () => {
       observer?.disconnect()
+      if (scrollRafId !== null) {
+        window.cancelAnimationFrame(scrollRafId)
+      }
       if (scrollEl) {
         scrollEl.removeEventListener('scroll', triggerIfNearBottom)
       }
@@ -1020,6 +1165,7 @@ export function FeedPane({
   }, [
     hasMore,
     hasHiddenPosts,
+    isSavedFiltered,
     loading,
     loadingMore,
     error,
@@ -1030,8 +1176,45 @@ export function FeedPane({
     inboxItems.length
   ])
 
+  const headerTabs =
+    isInbox && onChangeInboxFilter ? (
+      <div className="mrga-sort-tabs" role="group" aria-label="Inbox filter">
+        <button
+          type="button"
+          className="mrga-sort-btn"
+          aria-pressed={inboxFilter === 'all'}
+          onClick={() => onChangeInboxFilter('all')}
+        >
+          All
+        </button>
+        <button
+          type="button"
+          className="mrga-sort-btn"
+          aria-pressed={inboxFilter === 'unread'}
+          onClick={() => onChangeInboxFilter('unread')}
+        >
+          Unread
+        </button>
+      </div>
+    ) : showSortBar && !isInbox ? (
+      <div className="mrga-sort-tabs" role="group" aria-label="Feed sort">
+        {SORT_OPTIONS.map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            className="mrga-sort-btn"
+            aria-pressed={sort === opt.id}
+            onClick={() => onChangeSort(opt.id)}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+    ) : null
+
   return (
     <section
+      ref={paneRef}
       className={`mrga-feed-pane density-${density} preview-${feedPreview}`}
       aria-label={`${sourceTitle} feed`}
     >
@@ -1049,35 +1232,43 @@ export function FeedPane({
               <IconArrowLeft width={15} height={15} />
             </button>
           )}
-          <h2 className="mrga-pane-title">{sourceTitle}</h2>
-          {onRefresh && (
+          <h2 className="mrga-pane-title" title={sourceTitle}>{sourceTitle}</h2>
+          {subscriptionState && onToggleSubscription && (
             <button
               type="button"
-              className="mrga-icon-btn mrga-pane-refresh-btn"
-              aria-label="Refresh feed"
-              aria-busy={loading}
-              data-tooltip="Refresh feed (Cmd/Ctrl+R)"
-              data-tooltip-align="left"
-              onClick={onRefresh}
+              className={`mrga-btn mrga-btn-sm${subscriptionState.subscribed ? '' : ' mrga-btn-accent'}`}
+              disabled={subscriptionState.busy}
+              aria-pressed={subscriptionState.subscribed}
+              onClick={() =>
+                onToggleSubscription(subscriptionState.subreddit, !subscriptionState.subscribed)
+              }
             >
-              <IconRefresh width={14} height={14} className={loading ? 'is-spinning' : undefined} />
+              {subscriptionState.subscribed ? 'Joined' : 'Join'}
             </button>
           )}
-          {!isInbox && !isHiddenSection && !isPersonalSection && onHideReadPosts && (
+          {onOpenSubredditInfo && (
             <button
               type="button"
-              className="mrga-icon-btn mrga-pane-refresh-btn"
-              aria-label="Hide read posts"
-              disabled={visibleReadPosts.length === 0}
-              data-tooltip={
-                visibleReadPosts.length > 0
-                  ? `Hide ${visibleReadPosts.length} read ${visibleReadPosts.length === 1 ? 'post' : 'posts'}`
-                  : 'No read posts to hide'
-              }
+              className="mrga-icon-btn"
+              aria-label="Community info and rules"
+              data-tooltip="Community info and rules"
               data-tooltip-align="left"
-              onClick={() => onHideReadPosts(visibleReadPosts)}
+              onClick={onOpenSubredditInfo}
             >
-              <IconCheckCheck width={14} height={14} />
+              <IconInfo width={15} height={15} />
+            </button>
+          )}
+          {hasSubSearchButton && searchSubreddit && (
+            <button
+              type="button"
+              className="mrga-icon-btn"
+              aria-label={`Search in r/${searchSubreddit}`}
+              aria-pressed={subSearchOpen || Boolean(activeSearchQuery)}
+              data-tooltip={`Search in r/${searchSubreddit}`}
+              data-tooltip-align="left"
+              onClick={() => setSubSearchOpen((prev) => !prev)}
+            >
+              <IconSearch width={14} height={14} />
             </button>
           )}
           {isInbox && onOpenNotifications && (
@@ -1095,18 +1286,6 @@ export function FeedPane({
               Manage
             </button>
           )}
-          {onOpenSubredditInfo && (
-            <button
-              type="button"
-              className="mrga-icon-btn"
-              aria-label="Community info and rules"
-              data-tooltip="Community info and rules"
-              data-tooltip-align="left"
-              onClick={onOpenSubredditInfo}
-            >
-              <IconInfo width={15} height={15} />
-            </button>
-          )}
           {onOpenNewPost && (
             <button
               type="button"
@@ -1118,59 +1297,277 @@ export function FeedPane({
               <IconSquarePen width={15} height={15} />
             </button>
           )}
-          {subscriptionState && onToggleSubscription && (
-            <button
-              type="button"
-              className={`mrga-btn mrga-btn-sm${subscriptionState.subscribed ? '' : ' mrga-btn-accent'}`}
-              disabled={subscriptionState.busy}
-              aria-pressed={subscriptionState.subscribed}
-              onClick={() =>
-                onToggleSubscription(subscriptionState.subreddit, !subscriptionState.subscribed)
-              }
-            >
-              {subscriptionState.subscribed ? 'Joined' : 'Join'}
-            </button>
-          )}
         </div>
-        {isInbox && onChangeInboxFilter && (
-          <div className="mrga-sort-tabs" role="group" aria-label="Inbox filter">
-            <button
-              type="button"
-              className="mrga-sort-btn"
-              aria-pressed={inboxFilter === 'all'}
-              onClick={() => onChangeInboxFilter('all')}
-            >
-              All
-            </button>
-            <button
-              type="button"
-              className="mrga-sort-btn"
-              aria-pressed={inboxFilter === 'unread'}
-              onClick={() => onChangeInboxFilter('unread')}
-            >
-              Unread
-            </button>
-          </div>
-        )}
-        {showSortBar && !isInbox && (
-          <div className="mrga-sort-tabs" role="group" aria-label="Feed sort">
-            {SORT_OPTIONS.map((opt) => (
+        {(!narrowHeader && headerTabs) ||
+          onRefresh ||
+          (!isInbox && !isHiddenSection && !isPersonalSection && onHideReadPosts) ? (
+          <div className="mrga-pane-header-controls">
+            {!narrowHeader && headerTabs}
+            {!isInbox && !isHiddenSection && !isPersonalSection && onHideReadPosts && (
               <button
-                key={opt.id}
                 type="button"
-                className="mrga-sort-btn"
-                aria-pressed={sort === opt.id}
-                onClick={() => onChangeSort(opt.id)}
+                className="mrga-icon-btn mrga-pane-refresh-btn"
+                aria-label="Hide read posts"
+                disabled={visibleReadPosts.length === 0}
+                data-tooltip={
+                  visibleReadPosts.length > 0
+                    ? `Hide ${visibleReadPosts.length} read ${visibleReadPosts.length === 1 ? 'post' : 'posts'}`
+                    : 'No read posts to hide'
+                }
+                data-tooltip-align="right"
+                onClick={() => onHideReadPosts(visibleReadPosts)}
               >
-                {opt.label}
+                <IconCheckCheck width={14} height={14} />
               </button>
-            ))}
+            )}
+            {onRefresh && (
+              <button
+                type="button"
+                className="mrga-icon-btn mrga-pane-refresh-btn"
+                aria-label="Refresh feed"
+                aria-busy={loading}
+                data-tooltip="Refresh feed (Cmd/Ctrl+R)"
+                data-tooltip-align="right"
+                onClick={onRefresh}
+              >
+                <IconRefresh width={14} height={14} className={loading ? 'is-spinning' : undefined} />
+              </button>
+            )}
           </div>
-        )}
+        ) : null}
       </div>
 
-      {(showTimeRange || activeFlair) && (
+      {subSearchOpen && onSearchInSubreddit && searchSubreddit && (
+        <form
+          className="mrga-sub-search-bar"
+          role="search"
+          aria-label={`Search in r/${searchSubreddit}`}
+          onSubmit={(event) => {
+            event.preventDefault()
+            const q = subSearchDraft.trim()
+            if (!q) return
+            onSearchInSubreddit(q)
+            setSubSearchOpen(false)
+          }}
+        >
+          <IconSearch width={13} height={13} />
+          <input
+            ref={subSearchInputRef}
+            type="text"
+            className="mrga-find-input"
+            placeholder={`Search in r/${searchSubreddit}...`}
+            value={subSearchDraft}
+            onChange={(event) => setSubSearchDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                setSubSearchOpen(false)
+              }
+            }}
+          />
+          <button
+            type="submit"
+            className="mrga-btn mrga-btn-sm mrga-btn-accent"
+            disabled={!subSearchDraft.trim()}
+          >
+            Search
+          </button>
+          <button
+            type="button"
+            className="mrga-icon-btn mrga-find-btn"
+            aria-label="Close subreddit search"
+            onClick={() => setSubSearchOpen(false)}
+          >
+            <IconClose width={13} height={13} />
+          </button>
+        </form>
+      )}
+
+      {isSavedSection && onChangeSavedSearch && (
+        <div className="mrga-saved-organizer" aria-label="Saved organizer">
+          <div className="mrga-saved-search-row">
+            <IconSearch width={13} height={13} />
+            <input
+              type="text"
+              className="mrga-find-input"
+              aria-label="Search saved posts"
+              placeholder="Search saved posts..."
+              value={savedSearchQuery}
+              onChange={(event) => onChangeSavedSearch(event.target.value)}
+            />
+            {savedSearchQuery && (
+              <button
+                type="button"
+                className="mrga-icon-btn mrga-find-btn"
+                aria-label="Clear saved search"
+                onClick={() => onChangeSavedSearch('')}
+              >
+                <IconClose width={12} height={12} />
+              </button>
+            )}
+            <span className="mrga-find-count">
+              {items.length} / {savedFolderCounts?.total ?? savedTotalCount}
+            </span>
+          </div>
+
+          <div className="mrga-saved-folders-bar" role="group" aria-label="Saved folders">
+            <button
+              type="button"
+              className="mrga-folder-chip"
+              aria-pressed={!activeSavedFolder}
+              onClick={() => onSelectSavedFolder?.(null)}
+            >
+              All ({savedFolderCounts?.total ?? savedTotalCount})
+            </button>
+            {savedFolders.length > 0 && (
+              <button
+                type="button"
+                className="mrga-folder-chip"
+                aria-pressed={activeSavedFolder === UNTAGGED_SAVED_FOLDER}
+                onClick={() =>
+                  onSelectSavedFolder?.(
+                    activeSavedFolder === UNTAGGED_SAVED_FOLDER ? null : UNTAGGED_SAVED_FOLDER
+                  )
+                }
+              >
+                Untagged ({savedFolderCounts?.untagged ?? 0})
+              </button>
+            )}
+            {savedFolders.map((folder) => (
+              <span key={folder} className="mrga-folder-chip-wrap">
+                <button
+                  type="button"
+                  className="mrga-folder-chip"
+                  aria-pressed={
+                    Boolean(activeSavedFolder) &&
+                    activeSavedFolder!.toLowerCase() === folder.toLowerCase()
+                  }
+                  onClick={() =>
+                    onSelectSavedFolder?.(
+                      activeSavedFolder?.toLowerCase() === folder.toLowerCase() ? null : folder
+                    )
+                  }
+                >
+                  <IconFolder width={11} height={11} />
+                  <span>
+                    {folder} ({savedFolderCounts?.byFolder[folder] ?? 0})
+                  </span>
+                </button>
+                {onDeleteSavedFolder &&
+                  (pendingDeleteFolder === folder ? (
+                    <span className="mrga-folder-confirm-wrap">
+                      <button
+                        type="button"
+                        className="mrga-folder-confirm-btn is-danger"
+                        aria-label={`Confirm delete folder ${folder}`}
+                        onClick={() => {
+                          setPendingDeleteFolder(null)
+                          onDeleteSavedFolder(folder)
+                        }}
+                      >
+                        Delete?
+                      </button>
+                      <button
+                        type="button"
+                        className="mrga-folder-confirm-btn"
+                        aria-label={`Cancel delete folder ${folder}`}
+                        onClick={() => setPendingDeleteFolder(null)}
+                      >
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="mrga-folder-delete-btn"
+                      aria-label={`Delete folder ${folder}`}
+                      onClick={() => {
+                        const count = savedFolderCounts?.byFolder[folder] ?? 0
+                        if (count > 0) {
+                          setPendingDeleteFolder(folder)
+                        } else {
+                          onDeleteSavedFolder(folder)
+                        }
+                      }}
+                    >
+                      <IconClose width={10} height={10} />
+                    </button>
+                  ))}
+              </span>
+            ))}
+            {onCreateSavedFolder &&
+              (newFolderOpen ? (
+                <form
+                  className="mrga-folder-add-form"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    const res = validateSavedFolderName(savedFolders, newFolderDraft)
+                    if (!res.ok) {
+                      setFolderError(res.error)
+                      return
+                    }
+                    onCreateSavedFolder(res.name)
+                    setNewFolderDraft('')
+                    setFolderError(null)
+                    setNewFolderOpen(false)
+                  }}
+                >
+                  <input
+                    ref={newFolderInputRef}
+                    type="text"
+                    className="mrga-input mrga-input-sm mrga-folder-input"
+                    aria-label="New folder name"
+                    placeholder="Folder name"
+                    value={newFolderDraft}
+                    onChange={(event) => {
+                      setNewFolderDraft(event.target.value)
+                      if (folderError) setFolderError(null)
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.preventDefault()
+                        setNewFolderDraft('')
+                        setFolderError(null)
+                        setNewFolderOpen(false)
+                      }
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    className="mrga-btn mrga-btn-sm mrga-btn-accent"
+                    disabled={!newFolderDraft.trim()}
+                  >
+                    Add
+                  </button>
+                  {folderError && (
+                    <span className="mrga-form-error" role="alert">
+                      {folderError}
+                    </span>
+                  )}
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  className="mrga-folder-chip mrga-folder-chip-add"
+                  onClick={() => {
+                    setFolderError(null)
+                    setNewFolderOpen(true)
+                  }}
+                >
+                  <IconPlus width={11} height={11} />
+                  <span>Folder</span>
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {((narrowHeader && headerTabs) ||
+        showTimeRange ||
+        activeFlair ||
+        (activeSearchQuery && onClearSubredditSearch)) && (
         <div className="mrga-subbar">
+          {narrowHeader && headerTabs}
           {showTimeRange && onChangeTimeRange && (
             <div className="mrga-range-tabs" role="group" aria-label="Time range">
               {TIME_RANGE_OPTIONS.map((opt) => (
@@ -1185,6 +1582,17 @@ export function FeedPane({
                 </button>
               ))}
             </div>
+          )}
+          {activeSearchQuery && onClearSubredditSearch && (
+            <button
+              type="button"
+              className="mrga-active-flair-pill"
+              aria-label={`Clear search ${activeSearchQuery}`}
+              onClick={onClearSubredditSearch}
+            >
+              <span>Search: {activeSearchQuery}</span>
+              <IconClose width={12} height={12} />
+            </button>
           )}
           {activeFlair && onSelectFlair && (
             <button
@@ -1203,6 +1611,7 @@ export function FeedPane({
       <div className="mrga-feed-scroll" ref={scrollRef}>
         {loading ? (
           <div className="mrga-inline-state" role="status">
+            <span className="mrga-spinner" aria-hidden="true" />
             <p>Loading posts from old.reddit.com...</p>
           </div>
         ) : error ? (
@@ -1217,12 +1626,40 @@ export function FeedPane({
             <p>
               {isInbox
                 ? 'No messages in your inbox.'
-                : isHiddenSection
-                  ? 'No hidden posts.'
-                  : hasHiddenPosts
-                    ? 'All loaded posts are hidden by your filters.'
-                    : 'No posts found in this feed.'}
+                : isSavedSection && (savedSearchQuery || activeSavedFolder)
+                  ? 'No saved posts match this filter.'
+                  : isHiddenSection
+                    ? 'No hidden posts.'
+                    : hasHiddenPosts
+                      ? 'All loaded posts are hidden by your filters.'
+                      : 'No posts found in this feed.'}
             </p>
+            {isSavedFiltered && (
+              <div className="mrga-state-actions">
+                {hasMore && (
+                  <button
+                    type="button"
+                    className="mrga-btn mrga-btn-accent"
+                    disabled={loadingMore}
+                    aria-busy={loadingMore}
+                    onClick={onLoadMore}
+                  >
+                    {loadingMore && <IconRefresh width={13} height={13} className="is-spinning" />}
+                    <span>{loadingMore ? 'Searching older saved posts...' : 'Search older saved posts'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="mrga-btn"
+                  onClick={() => {
+                    onChangeSavedSearch?.('')
+                    onSelectSavedFolder?.(null)
+                  }}
+                >
+                  Reset filters
+                </button>
+              </div>
+            )}
           </div>
         ) : isInbox ? (
           <ul className="mrga-inbox-list">
@@ -1295,6 +1732,8 @@ export function FeedPane({
                 post={post}
                 density={density}
                 feedPreview={feedPreview}
+                isSavedSection={isSavedSection}
+                savedFoldersForPost={isSavedSection ? savedItemFolders?.[post.id] : undefined}
                 isHiddenSection={isHiddenSection}
                 isActive={activePostId === post.id}
                 isSelected={selectedPostId === post.id}
@@ -1310,6 +1749,7 @@ export function FeedPane({
                 onSelectSubreddit={onSelectSubreddit}
                 onSelectUser={onSelectUser}
                 onSelectFlair={onSelectFlair}
+                onSelectSavedFolder={isSavedSection ? onSelectSavedFolder : undefined}
                 onHidePost={onHidePost}
                 onUnhidePost={onUnhidePost}
                 onVote={onVote}
@@ -1318,7 +1758,7 @@ export function FeedPane({
           </ul>
         )}
 
-        {hasMore && !loading && !error && (!isEmpty || hasHiddenPosts) && (
+        {hasMore && !loading && !error && (!isEmpty || (hasHiddenPosts && !isSavedFiltered)) && (
           <div className="mrga-load-more" ref={loadMoreRef}>
             {loadMoreError ? (
               <div className="mrga-load-more-error" role="alert">
@@ -1341,7 +1781,15 @@ export function FeedPane({
                 onClick={onLoadMore}
               >
                 {loadingMore && <IconRefresh width={13} height={13} className="is-spinning" />}
-                <span>{loadingMore ? 'Loading more...' : 'Load more'}</span>
+                <span>
+                  {isSavedFiltered
+                    ? loadingMore
+                      ? 'Searching older saved posts...'
+                      : 'Search older saved posts'
+                    : loadingMore
+                      ? 'Loading more...'
+                      : 'Load more'}
+                </span>
               </button>
             )}
           </div>
@@ -1355,4 +1803,4 @@ export function FeedPane({
       </div>
     </section>
   )
-}
+})

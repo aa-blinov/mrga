@@ -2,6 +2,7 @@ node_modules/
 out/
 dist/
 coverage/
+build/translation-models/
 .DS_Store
 *.log
 *.local

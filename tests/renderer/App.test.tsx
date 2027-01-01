@@ -1089,4 +1089,470 @@ describe('App cold-start transient error recovery', () => {
       expect(screen.queryByLabelText(/jump to subreddit, u\/user/i)).not.toBeInTheDocument()
     })
   })
+
+  it('swaps split layout class and reverses splitter keyboard and drag math when paneOrder is feed-right', async () => {
+    const updateSettings = vi.fn()
+    ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+      getState: vi.fn().mockResolvedValue({
+        ...createTransientSnapshot(),
+        settings: { ...DEFAULT_SETTINGS, paneOrder: 'feed-right', splitRatio: 0.4 },
+        account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: [] }
+      }),
+      onStateUpdated: vi.fn(() => () => undefined),
+      onShellCommand: vi.fn(() => () => undefined),
+      fetchFeed: vi.fn().mockResolvedValue({ items: [], after: null, sourceTitle: 'Home' }),
+      refreshFeed: vi.fn(),
+      updateSettings,
+      setOverlayOpen: vi.fn(),
+      setFocusMode: vi.fn()
+    } as unknown as MrgaBridge
+
+    const { container } = render(<App />)
+    await screen.findByRole('button', { name: 'Home' })
+
+    const splitLayout = container.querySelector('.mrga-split-layout') as HTMLElement
+    expect(splitLayout).toHaveClass('is-swapped')
+
+    const splitter = container.querySelector('[role="separator"]') as HTMLElement
+    fireEvent.keyDown(splitter, { key: 'ArrowLeft' })
+    expect(updateSettings).toHaveBeenLastCalledWith({ splitRatio: 0.42 })
+
+    fireEvent.keyDown(splitter, { key: 'ArrowRight' })
+    expect(updateSettings).toHaveBeenLastCalledWith({ splitRatio: 0.4 })
+
+    const mainEl = container.querySelector('.mrga-main') as HTMLElement
+    mainEl.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        right: 1006,
+        top: 0,
+        bottom: 800,
+        width: 1006,
+        height: 800,
+        x: 0,
+        y: 0,
+        toJSON: () => ({})
+      }) as DOMRect
+
+    fireEvent.pointerDown(splitter, { button: 0, clientX: 606 })
+    const moveEv = new Event('pointermove', { bubbles: true })
+    Object.defineProperty(moveEv, 'clientX', { value: 706 })
+    window.dispatchEvent(moveEv)
+    fireEvent.pointerUp(window)
+    expect(updateSettings).toHaveBeenLastCalledWith({ splitRatio: 0.3 })
+  })
+
+  it('opens posts on ArrowDown/ArrowUp like Mail with debounce on rapid taps, pagination auto-open, and Shift+Arrow guard', async () => {
+    vi.useFakeTimers()
+    try {
+      const makePost = (id: string, title: string) => ({
+        id,
+        fullname: `t3_${id}`,
+        title,
+        author: 'alice',
+        subreddit: 'rust',
+        score: 10,
+        numComments: 0,
+        createdUtc: Math.floor(Date.now() / 1000) - 300,
+        permalink: `/r/rust/comments/${id}/t/`,
+        url: `https://old.reddit.com/r/rust/comments/${id}/t/`,
+        domain: 'self.rust',
+        isSelf: true,
+        selftext: '',
+        over18: false,
+        spoiler: false,
+        stickied: false,
+        saved: false,
+        likes: null,
+        thumbnailUrl: null,
+        flairText: null,
+        media: { kind: 'none' as const }
+      })
+      const p1 = makePost('a1', 'Arrow post 1')
+      const p2 = makePost('a2', 'Arrow post 2')
+      const p3 = makePost('a3', 'Arrow post 3')
+      const p4 = makePost('a4', 'Arrow post 4')
+      const allPosts = new Map([
+        [p1.permalink, p1],
+        [p2.permalink, p2],
+        [p3.permalink, p3],
+        [p4.permalink, p4]
+      ])
+
+      const fetchFeed = vi.fn(async (req?: { after?: string | null }) => {
+        if (req?.after === 'page2') {
+          return { items: [p4], after: null, sourceTitle: 'Home' }
+        }
+        return { items: [p1, p2, p3], after: 'page2', sourceTitle: 'Home' }
+      })
+      const fetchThread = vi.fn(async (permalink: string) => ({
+        post: allPosts.get(permalink) ?? p1,
+        comments: [],
+        sort: 'confidence' as const
+      }))
+
+      ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+        getState: vi.fn().mockResolvedValue({
+          ...createTransientSnapshot(),
+          account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: [] }
+        }),
+        onStateUpdated: vi.fn(() => () => undefined),
+        onShellCommand: vi.fn(() => () => undefined),
+        fetchFeed,
+        fetchThread,
+        openThread: vi.fn(),
+        closeThread: vi.fn(),
+        hidePost: vi.fn(async () => ({ ok: true })),
+        refreshFeed: vi.fn(),
+        updateSettings: vi.fn(),
+        setOverlayOpen: vi.fn(),
+        setFocusMode: vi.fn()
+      } as unknown as MrgaBridge
+
+      render(<App />)
+      await vi.waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Arrow post 1' })).toBeInTheDocument()
+      })
+
+      // Shift+ArrowDown must NOT hijack selection or open post
+      fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true })
+      expect(fetchThread).not.toHaveBeenCalled()
+
+      // First ArrowDown opens post 1 immediately
+      fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+      expect(fetchThread).toHaveBeenCalledTimes(1)
+      expect(fetchThread).toHaveBeenLastCalledWith('/r/rust/comments/a1/t/', 'confidence')
+
+      // ArrowUp at top does NOT re-fetch post 1
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+      fireEvent.keyDown(window, { key: 'ArrowUp', code: 'ArrowUp' })
+      expect(fetchThread).toHaveBeenCalledTimes(1)
+
+      // Rapid ArrowDown x2 debounces so only post 3 is fetched after 160ms
+      fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+      act(() => {
+        vi.advanceTimersByTime(40)
+      })
+      fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+      // Wait: first tap opened p2 immediately, second rapid tap debounces p3
+      expect(fetchThread).toHaveBeenCalledTimes(2)
+      expect(fetchThread).toHaveBeenLastCalledWith('/r/rust/comments/a2/t/', 'confidence')
+      act(() => {
+        vi.advanceTimersByTime(170)
+      })
+      expect(fetchThread).toHaveBeenCalledTimes(3)
+      expect(fetchThread).toHaveBeenLastCalledWith('/r/rust/comments/a3/t/', 'confidence')
+
+      // Press ArrowDown at the end to trigger pagination and auto-open appended post 4
+      act(() => {
+        vi.advanceTimersByTime(250)
+      })
+      fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+      await vi.waitFor(() => {
+        expect(fetchFeed).toHaveBeenCalledTimes(2)
+      })
+      await vi.waitFor(() => {
+        expect(fetchThread).toHaveBeenLastCalledWith('/r/rust/comments/a4/t/', 'confidence')
+      })
+
+      // ArrowDown after interacting with thread pane must NOT hijack selection or open posts
+      const callsBeforeThreadArrow = fetchThread.mock.calls.length
+      const threadPane = document.querySelector('.mrga-thread-pane') as HTMLElement
+      expect(threadPane).not.toBeNull()
+      fireEvent.pointerDown(threadPane)
+      fireEvent.keyDown(window, { key: 'ArrowUp', code: 'ArrowUp' })
+      expect(fetchThread).toHaveBeenCalledTimes(callsBeforeThreadArrow)
+      // Clicking back in feed pane re-enables arrow navigation;
+      // returning to recently opened post a3 serves it instantly from ThreadCache
+      const feedPane = document.querySelector('.mrga-feed-pane') as HTMLElement
+      if (feedPane) {
+        fireEvent.pointerDown(feedPane)
+        act(() => {
+          vi.advanceTimersByTime(250)
+        })
+        fireEvent.keyDown(window, { key: 'ArrowUp', code: 'ArrowUp' })
+        expect(fetchThread).toHaveBeenCalledTimes(callsBeforeThreadArrow)
+        expect(screen.getByRole('heading', { name: 'Arrow post 3' })).toBeInTheDocument()
+      }
+
+      // Pressing J cancels a pending debounced arrow-open
+      const callsBeforeJ = fetchThread.mock.calls.length
+      fireEvent.keyDown(window, { key: 'ArrowUp', code: 'ArrowUp' })
+      fireEvent.keyDown(window, { key: 'j', code: 'KeyJ' })
+      act(() => {
+        vi.advanceTimersByTime(200)
+      })
+      expect(fetchThread).toHaveBeenCalledTimes(callsBeforeJ)
+
+      // Hiding the selected post selects its neighbor instead of jumping to index 0
+      fireEvent.keyDown(window, { key: 'h', code: 'KeyH' })
+      await vi.waitFor(() => {
+        const selected = document.querySelector('.mrga-post-row.is-selected')
+        expect(selected?.getAttribute('data-post-id')).not.toBe('a1')
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('resolves system theme via matchMedia and runs scoped subreddit search', async () => {
+    const user = userEvent.setup()
+    const origMatchMedia = window.matchMedia
+    let mqListener: ((ev: MediaQueryListEvent) => void) | null = null
+    const mockMq = {
+      matches: false,
+      media: '(prefers-color-scheme: dark)',
+      addEventListener: vi.fn((ev: string, cb: (e: MediaQueryListEvent) => void) => {
+        if (ev === 'change') mqListener = cb
+      }),
+      removeEventListener: vi.fn(),
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(() => false)
+    }
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => mockMq)
+    })
+
+    const samplePost = {
+      id: 's1',
+      fullname: 't3_s1',
+      title: 'Scoped thread',
+      author: 'poster',
+      subreddit: 'rust',
+      score: 15,
+      numComments: 1,
+      createdUtc: Math.floor(Date.now() / 1000) - 300,
+      permalink: '/r/rust/comments/s1/scoped/',
+      url: 'https://old.reddit.com/r/rust/comments/s1/scoped/',
+      domain: 'self.rust',
+      isSelf: true,
+      selftext: 'body',
+      over18: false,
+      spoiler: false,
+      stickied: false,
+      saved: false,
+      likes: null,
+      thumbnailUrl: null,
+      flairText: null,
+      media: { kind: 'none' as const }
+    }
+    const opComment = {
+      id: 'op_c1',
+      fullname: 't1_op_c1',
+      author: 'poster',
+      body: 'OP reply body',
+      score: 4,
+      likes: null,
+      createdUtc: Math.floor(Date.now() / 1000) - 100,
+      isSubmitter: true,
+      distinguished: null,
+      depth: 0,
+      permalink: '/r/rust/comments/s1/scoped/op_c1/',
+      replies: []
+    }
+
+    const navigateQuery = vi.fn()
+    const fetchFeed = vi.fn().mockResolvedValue({
+      items: [samplePost],
+      after: null,
+      sourceTitle: 'r/rust'
+    })
+    const fetchThread = vi.fn().mockResolvedValue({
+      post: samplePost,
+      comments: [opComment],
+      sort: 'confidence' as const
+    })
+
+    ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+      getState: vi.fn().mockResolvedValue({
+        ...createTransientSnapshot(),
+        activeSection: null,
+        activeSubreddit: 'rust',
+        settings: { ...DEFAULT_SETTINGS, theme: 'system' },
+        account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: ['rust'] }
+      }),
+      onStateUpdated: vi.fn(() => () => undefined),
+      onShellCommand: vi.fn(() => () => undefined),
+      fetchFeed,
+      fetchThread,
+      navigateQuery,
+      navigateSubreddit: vi.fn(),
+      openThread: vi.fn(),
+      refreshFeed: vi.fn(),
+      updateSettings: vi.fn(),
+      setOverlayOpen: vi.fn(),
+      setFocusMode: vi.fn()
+    } as unknown as MrgaBridge
+
+    try {
+      render(<App />)
+      await screen.findByRole('button', { name: 'Scoped thread' })
+      expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+
+      act(() => {
+        mqListener?.({ matches: true } as MediaQueryListEvent)
+      })
+      expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+
+      // Scoped search in subreddit
+      await user.click(screen.getByRole('button', { name: 'Search in r/rust' }))
+      await user.type(screen.getByPlaceholderText('Search in r/rust...'), 'tokio{Enter}')
+      expect(navigateQuery).toHaveBeenCalledWith('tokio', 'rust')
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia
+      })
+    }
+  })
+
+  it('starts Home feed in parallel with accountLoading, renders post body immediately on open, and restores cached feed on Back', async () => {
+    const user = userEvent.setup()
+    const homePost = {
+      id: 'h1',
+      fullname: 't3_h1',
+      title: 'Instant open home post',
+      author: 'alice',
+      subreddit: 'rust',
+      score: 42,
+      numComments: 1,
+      createdUtc: Math.floor(Date.now() / 1000) - 600,
+      permalink: '/r/rust/comments/h1/instant/',
+      url: 'https://old.reddit.com/r/rust/comments/h1/instant/',
+      domain: 'self.rust',
+      isSelf: true,
+      selftext: 'Immediate post body',
+      stickied: false,
+      over18: false,
+      spoiler: false,
+      saved: false,
+      likes: null,
+      thumbnailUrl: null,
+      flairText: null,
+      media: { kind: 'none' as const }
+    }
+    const subPost = {
+      ...homePost,
+      id: 'r1',
+      fullname: 't3_r1',
+      title: 'Rust sub post',
+      permalink: '/r/rust/comments/r1/sub/',
+      url: 'https://old.reddit.com/r/rust/comments/r1/sub/'
+    }
+
+    let resolveThread!: (value: {
+      post: typeof homePost
+      comments: Array<{
+        id: string
+        fullname: string
+        author: string
+        body: string
+        score: number
+        likes: null
+        createdUtc: number
+        depth: number
+        isOp: boolean
+        stickied: boolean
+        replies: []
+      }>
+      sort: 'confidence'
+    }) => void
+
+    const fetchFeed = vi.fn(async (req?: { section?: string | null; subreddit?: string | null }) => {
+      if (req?.subreddit === 'rust') {
+        return { items: [subPost], after: null, sourceTitle: 'r/rust' }
+      }
+      return { items: [homePost], after: null, sourceTitle: 'Home' }
+    })
+    const fetchThread = vi.fn(
+      () =>
+        new Promise<{
+          post: typeof homePost
+          comments: Array<{
+            id: string
+            fullname: string
+            author: string
+            body: string
+            score: number
+            likes: null
+            createdUtc: number
+            depth: number
+            isOp: boolean
+            stickied: boolean
+            replies: []
+          }>
+          sort: 'confidence'
+        }>((resolve) => {
+          resolveThread = resolve
+        })
+    )
+
+    ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+      getState: vi.fn().mockResolvedValue({
+        ...createTransientSnapshot(),
+        accountLoading: true,
+        account: { loggedIn: false, username: null, unreadCount: 0, subreddits: ['rust'] }
+      }),
+      onStateUpdated: vi.fn(() => () => undefined),
+      onShellCommand: vi.fn(() => () => undefined),
+      fetchFeed,
+      fetchThread,
+      openThread: vi.fn(),
+      navigateSubreddit: vi.fn().mockResolvedValue(undefined),
+      navigateSection: vi.fn().mockResolvedValue(undefined),
+      refreshFeed: vi.fn(),
+      updateSettings: vi.fn(),
+      setOverlayOpen: vi.fn(),
+      setFocusMode: vi.fn()
+    } as unknown as MrgaBridge
+
+    render(<App />)
+
+    // Home feed starts even while accountLoading is still true
+    expect(await screen.findByRole('button', { name: 'Instant open home post' })).toBeInTheDocument()
+    expect(fetchFeed).toHaveBeenCalledTimes(1)
+
+    // Clicking post shows title & body immediately while comments are still loading
+    await user.click(screen.getByRole('button', { name: 'Instant open home post' }))
+    expect(screen.getByRole('heading', { name: 'Instant open home post' })).toBeInTheDocument()
+    expect(screen.getByText('Immediate post body')).toBeInTheDocument()
+    expect(screen.getByText('Loading comments...')).toBeInTheDocument()
+
+    resolveThread({
+      post: homePost,
+      comments: [
+        {
+          id: 'c1',
+          fullname: 't1_c1',
+          author: 'bob',
+          body: 'Loaded comment text',
+          score: 5,
+          likes: null,
+          createdUtc: Math.floor(Date.now() / 1000) - 60,
+          depth: 0,
+          isOp: false,
+          stickied: false,
+          replies: []
+        }
+      ],
+      sort: 'confidence'
+    })
+    expect(await screen.findByText('Loaded comment text')).toBeInTheDocument()
+
+    // Navigate to r/rust, then Back to Home -> Home is restored from FeedCache without re-fetching
+    await user.click(screen.getAllByRole('button', { name: 'r/rust' })[0])
+    expect(await screen.findByRole('button', { name: 'Rust sub post' })).toBeInTheDocument()
+    expect(fetchFeed).toHaveBeenCalledTimes(2)
+
+    await user.click(screen.getByRole('button', { name: /Back to Home/i }))
+    expect(await screen.findByRole('button', { name: 'Instant open home post' })).toBeInTheDocument()
+    expect(fetchFeed).toHaveBeenCalledTimes(2)
+  })
 })

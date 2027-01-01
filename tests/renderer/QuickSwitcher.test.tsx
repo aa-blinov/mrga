@@ -189,4 +189,25 @@ describe('QuickSwitcher', () => {
     expect(onSearch).toHaveBeenCalledWith('c++')
     expect(onSelectSubreddit).not.toHaveBeenCalled()
   })
+
+  it('offers scoped subreddit search and supports explicit r/sub query syntax', async () => {
+    const user = userEvent.setup()
+    const onSearch = vi.fn()
+
+    const { rerender } = render(
+      <QuickSwitcher {...props} activeSubreddit="rust" onSearch={onSearch} />
+    )
+    const input = screen.getByLabelText(/jump to subreddit/i)
+    await user.type(input, 'async')
+    await user.click(screen.getByRole('button', { name: /search in r\/rust for "async"/i }))
+    expect(onSearch).toHaveBeenCalledWith('async', 'rust')
+
+    await user.click(screen.getByRole('button', { name: /search all of reddit for "async"/i }))
+    expect(onSearch).toHaveBeenCalledWith('async', null)
+
+    rerender(<QuickSwitcher {...props} activeSubreddit={null} onSearch={onSearch} />)
+    await user.clear(input)
+    await user.type(input, 'r/sqlite wal tuning{Enter}')
+    expect(onSearch).toHaveBeenCalledWith('wal tuning', 'sqlite')
+  })
 })

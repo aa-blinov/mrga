@@ -7,6 +7,7 @@ import { IconClose } from './Icons'
 
 export interface QuickSwitcherProps {
   open: boolean
+  activeSubreddit?: string | null
   favorites: string[]
   subreddits: string[]
   customFeeds?: RedditCustomFeed[]
@@ -16,7 +17,7 @@ export interface QuickSwitcherProps {
   onSelectUser?: (username: string) => void
   onOpenThread?: (permalink: string, title: string) => void
   onSearchSubreddits?: (query: string) => Promise<SubredditSuggestion[]>
-  onSearch: (query: string) => void
+  onSearch: (query: string, subreddit?: string | null) => void
   onClose: () => void
 }
 
@@ -26,6 +27,7 @@ type SwitcherItem =
 
 export function QuickSwitcher({
   open,
+  activeSubreddit = null,
   favorites,
   subreddits,
   customFeeds = [],
@@ -68,6 +70,14 @@ export function QuickSwitcher({
   }, [open, mounted])
 
   const parsedTarget = useMemo(() => parseInternalRedditTarget(query), [query])
+  const scopedMatch = useMemo(() => {
+    const trimmed = query.trim()
+    const m = trimmed.match(/^\/?r\/([a-z0-9_]{2,40})\s+(.+)$/i)
+    if (!m) return null
+    const scopedQuery = m[2].trim()
+    if (!scopedQuery) return null
+    return { subreddit: m[1].toLowerCase(), query: scopedQuery }
+  }, [query])
 
   useEffect(() => {
     if (!open || !onSearchSubreddits) {
@@ -75,7 +85,7 @@ export function QuickSwitcher({
       setSearching(false)
       return
     }
-    if (parsedTarget?.kind === 'thread' || parsedTarget?.kind === 'user') {
+    if (scopedMatch || parsedTarget?.kind === 'thread' || parsedTarget?.kind === 'user') {
       searchSeqRef.current += 1
       setRemoteResults([])
       setSearching(false)
@@ -108,7 +118,7 @@ export function QuickSwitcher({
     }, 180)
 
     return () => window.clearTimeout(timer)
-  }, [open, query, parsedTarget, onSearchSubreddits])
+  }, [open, query, parsedTarget, scopedMatch, onSearchSubreddits])
 
   const localSubSet = useMemo(() => {
     const set = new Set<string>()
@@ -198,9 +208,14 @@ export function QuickSwitcher({
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
     if (!trimmedQuery) return
+    if (scopedMatch) {
+      onSearch(scopedMatch.query, scopedMatch.subreddit)
+      return
+    }
     if (activateTarget()) return
     if (/\s/.test(trimmedQuery)) {
-      onSearch(trimmedQuery)
+      if (activeSubreddit) onSearch(trimmedQuery, activeSubreddit)
+      else onSearch(trimmedQuery)
       return
     }
     const cleaned = trimmedQuery.replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '').toLowerCase()
@@ -322,18 +337,60 @@ export function QuickSwitcher({
             </div>
           )}
 
-          {trimmedQuery && !parsedTarget && (
+          {scopedMatch && (
             <button
               type="button"
               className="mrga-option-btn mrga-switcher-search-btn"
-              onClick={() => onSearch(trimmedQuery)}
+              onClick={() => onSearch(scopedMatch.query, scopedMatch.subreddit)}
             >
-              <span>Search posts for "{trimmedQuery}"</span>
-              <span className="mrga-option-meta">Posts</span>
+              <span>
+                Search in r/{scopedMatch.subreddit} for "{scopedMatch.query}"
+              </span>
+              <span className="mrga-option-meta">r/{scopedMatch.subreddit}</span>
             </button>
           )}
 
-          {items.length === 0 && !searching && uniqueRemoteResults.length === 0 && !parsedTarget && (
+          {trimmedQuery && !parsedTarget && !scopedMatch && activeSubreddit ? (
+            <>
+              <button
+                type="button"
+                className="mrga-option-btn mrga-switcher-search-btn"
+                onClick={() => onSearch(trimmedQuery, activeSubreddit)}
+              >
+                <span>
+                  Search in r/{activeSubreddit} for "{trimmedQuery}"
+                </span>
+                <span className="mrga-option-meta">r/{activeSubreddit}</span>
+              </button>
+              <button
+                type="button"
+                className="mrga-option-btn"
+                onClick={() => onSearch(trimmedQuery, null)}
+              >
+                <span>Search all of Reddit for "{trimmedQuery}"</span>
+                <span className="mrga-option-meta">All Reddit</span>
+              </button>
+            </>
+          ) : (
+            trimmedQuery &&
+            !parsedTarget &&
+            !scopedMatch && (
+              <button
+                type="button"
+                className="mrga-option-btn mrga-switcher-search-btn"
+                onClick={() => onSearch(trimmedQuery)}
+              >
+                <span>Search posts for "{trimmedQuery}"</span>
+                <span className="mrga-option-meta">Posts</span>
+              </button>
+            )
+          )}
+
+          {items.length === 0 &&
+            !searching &&
+            uniqueRemoteResults.length === 0 &&
+            !parsedTarget &&
+            !scopedMatch && (
             <p className="mrga-field-help">
               {trimmedQuery
                 ? 'Press Enter to open this subreddit or search Reddit.'

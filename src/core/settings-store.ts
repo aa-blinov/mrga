@@ -1,17 +1,22 @@
 import { MAX_SPLIT_RATIO, MIN_SPLIT_RATIO } from './layout-bounds'
 import type { VideoAutoplayMode } from './reddit-types'
+import { sanitizeSavedFolders, sanitizeSavedItemFolders } from './saved-organizer'
+import type { TranslationTargetLang } from './translation'
 
-export type ThemeMode = 'dark' | 'light'
+export type ThemeMode = 'system' | 'dark' | 'light'
 export type DensityMode = 'compact' | 'cozy'
 export type FeedPreviewMode = 'thumbnail' | 'full'
+export type PaneOrder = 'feed-left' | 'feed-right'
 
 export interface MrgaSettings {
   theme: ThemeMode
   density: DensityMode
   feedPreview: FeedPreviewMode
+  paneOrder: PaneOrder
   fontScale: number
   splitRatio: number
   sidebarCollapsed: boolean
+  sidebarDefaultCollapsed: boolean
   adBlockEnabled: boolean
   favorites: string[]
   recentSubreddits: string[]
@@ -27,6 +32,10 @@ export interface MrgaSettings {
   hiddenPostIds: string[]
   hideReadPosts: boolean
   markReadOnScroll: boolean
+  collapseAutoModerator: boolean
+  savedFolders: string[]
+  savedItemFolders: Record<string, string[]>
+  translationTarget: TranslationTargetLang
 }
 
 export const MIN_FONT_SCALE = 0.85
@@ -37,9 +46,11 @@ export const DEFAULT_SETTINGS: MrgaSettings = {
   theme: 'dark',
   density: 'compact',
   feedPreview: 'thumbnail',
+  paneOrder: 'feed-left',
   fontScale: 1,
   splitRatio: 0.42,
   sidebarCollapsed: false,
+  sidebarDefaultCollapsed: false,
   adBlockEnabled: true,
   favorites: [],
   recentSubreddits: [],
@@ -54,7 +65,11 @@ export const DEFAULT_SETTINGS: MrgaSettings = {
   readPostIds: [],
   hiddenPostIds: [],
   hideReadPosts: false,
-  markReadOnScroll: false
+  markReadOnScroll: false,
+  collapseAutoModerator: true,
+  savedFolders: [],
+  savedItemFolders: {},
+  translationTarget: 'auto'
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -135,16 +150,23 @@ export function sanitizeSettings(raw: unknown): MrgaSettings {
       mutedKeywords: [],
       mutedFlairs: [],
       readPostIds: [],
-      hiddenPostIds: []
+      hiddenPostIds: [],
+      savedFolders: [],
+      savedItemFolders: {}
     }
   }
 
   const input = raw as Record<string, unknown>
-  const theme: ThemeMode = input.theme === 'light' || input.theme === 'dark' ? input.theme : DEFAULT_SETTINGS.theme
+  const theme: ThemeMode =
+    input.theme === 'system' || input.theme === 'light' || input.theme === 'dark'
+      ? input.theme
+      : DEFAULT_SETTINGS.theme
   const density: DensityMode =
     input.density === 'cozy' || input.density === 'compact' ? input.density : DEFAULT_SETTINGS.density
   const feedPreview: FeedPreviewMode =
     input.feedPreview === 'full' ? 'full' : DEFAULT_SETTINGS.feedPreview
+  const paneOrder: PaneOrder =
+    input.paneOrder === 'feed-right' ? 'feed-right' : DEFAULT_SETTINGS.paneOrder
   const fontScale =
     typeof input.fontScale === 'number' && Number.isFinite(input.fontScale)
       ? clamp(Number(input.fontScale.toFixed(2)), MIN_FONT_SCALE, MAX_FONT_SCALE)
@@ -157,6 +179,10 @@ export function sanitizeSettings(raw: unknown): MrgaSettings {
     typeof input.sidebarCollapsed === 'boolean'
       ? input.sidebarCollapsed
       : DEFAULT_SETTINGS.sidebarCollapsed
+  const sidebarDefaultCollapsed =
+    typeof input.sidebarDefaultCollapsed === 'boolean'
+      ? input.sidebarDefaultCollapsed
+      : DEFAULT_SETTINGS.sidebarDefaultCollapsed
   const adBlockEnabled =
     typeof input.adBlockEnabled === 'boolean' ? input.adBlockEnabled : DEFAULT_SETTINGS.adBlockEnabled
   const blurNsfw =
@@ -175,14 +201,28 @@ export function sanitizeSettings(raw: unknown): MrgaSettings {
     typeof input.markReadOnScroll === 'boolean'
       ? input.markReadOnScroll
       : DEFAULT_SETTINGS.markReadOnScroll
+  const collapseAutoModerator =
+    typeof input.collapseAutoModerator === 'boolean'
+      ? input.collapseAutoModerator
+      : DEFAULT_SETTINGS.collapseAutoModerator
+  const savedFolders = sanitizeSavedFolders(input.savedFolders)
+  const savedItemFolders = sanitizeSavedItemFolders(input.savedItemFolders, savedFolders)
+  const translationTarget: TranslationTargetLang =
+    input.translationTarget === 'auto' ||
+    input.translationTarget === 'ru' ||
+    input.translationTarget === 'en'
+      ? input.translationTarget
+      : DEFAULT_SETTINGS.translationTarget
 
   return {
     theme,
     density,
     feedPreview,
+    paneOrder,
     fontScale,
     splitRatio,
     sidebarCollapsed,
+    sidebarDefaultCollapsed,
     adBlockEnabled,
     favorites: sanitizeSubredditList(input.favorites),
     recentSubreddits: sanitizeSubredditList(input.recentSubreddits),
@@ -197,8 +237,157 @@ export function sanitizeSettings(raw: unknown): MrgaSettings {
     readPostIds: sanitizePostIdList(input.readPostIds),
     hiddenPostIds: sanitizePostIdList(input.hiddenPostIds),
     hideReadPosts,
-    markReadOnScroll
+    markReadOnScroll,
+    collapseAutoModerator,
+    savedFolders,
+    savedItemFolders,
+    translationTarget
   }
+}
+
+export function resolveEffectiveTheme(
+  theme: ThemeMode,
+  systemPrefersDark: boolean
+): 'dark' | 'light' {
+  if (theme === 'system') {
+    return systemPrefersDark ? 'dark' : 'light'
+  }
+  return theme
+}
+
+export interface SettingsBackupEnvelope {
+  format: 'mrga-settings'
+  version: 1
+  exportedAt: string
+  settings: MrgaSettings
+}
+
+const SETTINGS_KEYS = new Set(Object.keys(DEFAULT_SETTINGS))
+
+export function serializeSettingsBackup(
+  settings: MrgaSettings,
+  exportedAt = new Date().toISOString()
+): string {
+  const envelope: SettingsBackupEnvelope = {
+    format: 'mrga-settings',
+    version: 1,
+    exportedAt,
+    settings: sanitizeSettings(settings)
+  }
+  return JSON.stringify(envelope, null, 2)
+}
+
+const VALID_THEMES = new Set(['system', 'dark', 'light'])
+const VALID_DENSITIES = new Set(['compact', 'cozy'])
+const VALID_FEED_PREVIEWS = new Set(['thumbnail', 'full'])
+const VALID_PANE_ORDERS = new Set(['feed-left', 'feed-right'])
+const VALID_VIDEO_AUTOPLAY = new Set(['autoplay-muted', 'click-to-play'])
+const VALID_TRANSLATION_TARGETS = new Set(['auto', 'ru', 'en'])
+
+const BOOLEAN_SETTINGS_KEYS = new Set<keyof MrgaSettings>([
+  'sidebarCollapsed',
+  'sidebarDefaultCollapsed',
+  'adBlockEnabled',
+  'blurNsfw',
+  'blurSpoilers',
+  'videoMuted',
+  'hideReadPosts',
+  'markReadOnScroll',
+  'collapseAutoModerator'
+])
+
+const ARRAY_SETTINGS_KEYS = new Set<keyof MrgaSettings>([
+  'favorites',
+  'recentSubreddits',
+  'mutedSubreddits',
+  'mutedDomains',
+  'mutedKeywords',
+  'mutedFlairs',
+  'readPostIds',
+  'hiddenPostIds',
+  'savedFolders'
+])
+
+function isValidSettingValue(key: keyof MrgaSettings, value: unknown): boolean {
+  switch (key) {
+    case 'theme':
+      return typeof value === 'string' && VALID_THEMES.has(value)
+    case 'density':
+      return typeof value === 'string' && VALID_DENSITIES.has(value)
+    case 'feedPreview':
+      return typeof value === 'string' && VALID_FEED_PREVIEWS.has(value)
+    case 'paneOrder':
+      return typeof value === 'string' && VALID_PANE_ORDERS.has(value)
+    case 'videoAutoplay':
+      return typeof value === 'string' && VALID_VIDEO_AUTOPLAY.has(value)
+    case 'translationTarget':
+      return typeof value === 'string' && VALID_TRANSLATION_TARGETS.has(value)
+    case 'fontScale':
+    case 'splitRatio':
+      return typeof value === 'number' && Number.isFinite(value)
+    case 'savedItemFolders':
+      return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+    default:
+      if (BOOLEAN_SETTINGS_KEYS.has(key)) return typeof value === 'boolean'
+      if (ARRAY_SETTINGS_KEYS.has(key)) return Array.isArray(value)
+      return false
+  }
+}
+
+export function parseSettingsBackup(
+  rawText: string
+):
+  | { ok: true; settings: MrgaSettings; partial: Partial<MrgaSettings> }
+  | { ok: false; error: string } {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawText)
+  } catch {
+    return { ok: false, error: 'Selected file is not valid JSON.' }
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Selected file does not contain MRGA settings.' }
+  }
+
+  const record = parsed as Record<string, unknown>
+  let sourceRecord: Record<string, unknown>
+  if (record.format === 'mrga-settings') {
+    if (!record.settings || typeof record.settings !== 'object' || Array.isArray(record.settings)) {
+      return { ok: false, error: 'Settings backup is missing its settings object.' }
+    }
+    sourceRecord = record.settings as Record<string, unknown>
+  } else {
+    const hasKnownKey = Object.keys(record).some((key) => SETTINGS_KEYS.has(key))
+    if (!hasKnownKey) {
+      return { ok: false, error: 'Selected JSON does not match MRGA settings.' }
+    }
+    sourceRecord = record
+  }
+
+  const hasValidSavedFolders =
+    Object.prototype.hasOwnProperty.call(sourceRecord, 'savedFolders') &&
+    Array.isArray(sourceRecord.savedFolders)
+  const sanitized = sanitizeSettings(
+    hasValidSavedFolders ? sourceRecord : { ...sourceRecord, savedFolders: undefined }
+  )
+  const partial: Partial<MrgaSettings> = {}
+  for (const key of Object.keys(sourceRecord)) {
+    if (!SETTINGS_KEYS.has(key)) continue
+    const typedKey = key as keyof MrgaSettings
+    if (!isValidSettingValue(typedKey, sourceRecord[key])) continue
+    if (typedKey === 'savedItemFolders' && !hasValidSavedFolders) {
+      partial.savedItemFolders = sanitizeSavedItemFolders(sourceRecord.savedItemFolders)
+      continue
+    }
+    ;(partial as Record<string, unknown>)[typedKey] = sanitized[typedKey]
+  }
+
+  if (Object.keys(partial).length === 0) {
+    return { ok: false, error: 'Selected JSON contains no valid MRGA settings.' }
+  }
+
+  return { ok: true, settings: sanitized, partial }
 }
 
 export function toggleFavorite(settings: MrgaSettings, subreddit: string): MrgaSettings {

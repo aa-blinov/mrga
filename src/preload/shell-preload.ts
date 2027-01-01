@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { IPC, type MrgaBridge, type ShellCommand, type ShellStateSnapshot } from '../shared/ipc'
+import {
+  IPC,
+  type MrgaBridge,
+  type ShellCommand,
+  type ShellStateSnapshot,
+  type TranslationProgressEvent
+} from '../shared/ipc'
 
 const bridge: MrgaBridge = {
   getState: () => ipcRenderer.invoke(IPC.GET_STATE),
@@ -20,7 +26,7 @@ const bridge: MrgaBridge = {
   navigateSection: (section) => ipcRenderer.invoke(IPC.NAVIGATE_SECTION, section),
   navigateSubreddit: (subreddit) => ipcRenderer.invoke(IPC.NAVIGATE_SUBREDDIT, subreddit),
   navigateCustomFeed: (feed) => ipcRenderer.invoke(IPC.NAVIGATE_CUSTOM_FEED, feed),
-  navigateQuery: (query) => ipcRenderer.invoke(IPC.NAVIGATE_QUERY, query),
+  navigateQuery: (query, subreddit) => ipcRenderer.invoke(IPC.NAVIGATE_QUERY, query, subreddit),
   navigateUser: (username, tab) => ipcRenderer.invoke(IPC.NAVIGATE_USER, username, tab),
   setUserTab: (tab) => ipcRenderer.invoke(IPC.SET_USER_TAB, tab),
   setSort: (sort) => ipcRenderer.invoke(IPC.SET_SORT, sort),
@@ -35,12 +41,25 @@ const bridge: MrgaBridge = {
   openSignIn: () => ipcRenderer.invoke(IPC.OPEN_SIGN_IN),
   signOut: () => ipcRenderer.invoke(IPC.SIGN_OUT),
   updateSettings: (partial) => ipcRenderer.invoke(IPC.UPDATE_SETTINGS, partial),
+  exportSettings: () => ipcRenderer.invoke(IPC.EXPORT_SETTINGS),
+  importSettings: () => ipcRenderer.invoke(IPC.IMPORT_SETTINGS),
+  translateText: (text, target) => ipcRenderer.invoke(IPC.TRANSLATE_TEXT, text, target),
+  onTranslationProgress: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: TranslationProgressEvent) => {
+      callback(progress)
+    }
+    ipcRenderer.on(IPC.TRANSLATION_PROGRESS, listener)
+    return () => ipcRenderer.removeListener(IPC.TRANSLATION_PROGRESS, listener)
+  },
+  getTranslationCache: () => ipcRenderer.invoke(IPC.GET_TRANSLATION_CACHE),
+  clearTranslationCache: () => ipcRenderer.invoke(IPC.CLEAR_TRANSLATION_CACHE),
   toggleFavorite: (subreddit) => ipcRenderer.invoke(IPC.TOGGLE_FAVORITE, subreddit),
   toggleFocusMode: () => ipcRenderer.invoke(IPC.TOGGLE_FOCUS_MODE),
   setOverlayOpen: (open) => ipcRenderer.invoke(IPC.SET_OVERLAY_OPEN, open),
   refreshFeed: () => ipcRenderer.invoke(IPC.REFRESH_FEED),
   fetchFeed: (params) => ipcRenderer.invoke(IPC.FETCH_FEED, params),
-  fetchThread: (permalink, sort) => ipcRenderer.invoke(IPC.FETCH_THREAD, permalink, sort),
+  fetchThread: (permalink, sort, background) =>
+    ipcRenderer.invoke(IPC.FETCH_THREAD, permalink, sort, background),
   fetchMoreComments: (linkFullname, children, sort, parentFullname, depth) =>
     ipcRenderer.invoke(IPC.FETCH_MORE_COMMENTS, linkFullname, children, sort, parentFullname, depth),
   fetchUserProfile: (username, tab, after) =>

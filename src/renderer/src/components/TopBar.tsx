@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import type { UpdateCheckResult } from '@core/reddit-types'
 import {
   IconClose,
@@ -27,7 +28,7 @@ export interface TopBarProps {
   onOpenSettings: () => void
 }
 
-export function TopBar({
+export const TopBar = memo(function TopBar({
   sidebarCollapsed,
   modernOpen,
   settingsOpen = false,
@@ -154,4 +155,4 @@ export function TopBar({
       </div>
     </header>
   )
-}
+})

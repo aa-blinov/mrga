@@ -226,4 +226,16 @@ describe('MarkdownText', () => {
     fireEvent.error(imgs[0])
     expect(await screen.findByRole('link', { name: previewUrl })).toBeInTheDocument()
   })
+
+  it('updates rendered output cleanly when memoized MarkdownText and MarkdownExcerpt props change', () => {
+    const onOpenExternal = vi.fn()
+    const { rerender } = render(<MarkdownText text="**First**" onOpenExternal={onOpenExternal} />)
+    expect(screen.getByText('First').tagName).toBe('STRONG')
+
+    rerender(<MarkdownText text="*Second*" onOpenExternal={onOpenExternal} />)
+    expect(screen.getByText('Second').tagName).toBe('EM')
+
+    rerender(<MarkdownText text="   " onOpenExternal={onOpenExternal} />)
+    expect(screen.queryByText('Second')).toBeNull()
+  })
 })

@@ -1,7 +1,7 @@
 {
   "name": "mrga",
   "productName": "MRGA",
-  "version": "1.1.9",
+  "version": "1.1.10",
   "private": true,
   "license": "MIT",
   "description": "Misha's Reddit Great Again: lightweight cross-platform desktop Reddit client over old.reddit.com",
@@ -38,16 +38,18 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "package:mac": "electron-vite build && electron-builder --mac",
-    "package:win": "electron-vite build && electron-builder --win",
-    "package:linux": "electron-vite build && electron-builder --linux",
-    "package:all": "electron-vite build && electron-builder --mac --win --linux"
+    "prepare:models": "node scripts/fetch-translation-models.mjs",
+    "package:mac": "pnpm prepare:models && electron-vite build && electron-builder --mac",
+    "package:win": "pnpm prepare:models && electron-vite build && electron-builder --win",
+    "package:linux": "pnpm prepare:models && electron-vite build && electron-builder --linux",
+    "package:all": "pnpm prepare:models && electron-vite build && electron-builder --mac --win --linux"
   },
   "dependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@anylang/bergamot-wasm": "^1.0.0",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.3.0",
     "@testing-library/user-event": "^14.6.1",

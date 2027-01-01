@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { formatCompactScore, formatRelativeTime } from '@core/reddit-parser'
 import type { RedditPost, UserProfileResult, UserProfileTab } from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
@@ -10,6 +10,7 @@ export interface UserProfilePaneProps {
   tab: UserProfileTab
   profile: UserProfileResult | null
   density: DensityMode
+  fontScale?: number
   loading: boolean
   loadingMore: boolean
   error: string | null
@@ -33,11 +34,12 @@ const PROFILE_TABS: Array<{ id: UserProfileTab; label: string }> = [
   { id: 'comments', label: 'Comments' }
 ]
 
-export function UserProfilePane({
+export const UserProfilePane = memo(function UserProfilePane({
   username,
   tab,
   profile,
   density,
+  fontScale = 1,
   loading,
   loadingMore,
   error,
@@ -54,11 +56,33 @@ export function UserProfilePane({
   onRetry,
   onRefresh
 }: UserProfilePaneProps) {
+  const paneRef = useRef<HTMLElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const loadMoreRef = useRef<HTMLDivElement>(null)
   const autoLoadLockRef = useRef(false)
+  const [narrowHeader, setNarrowHeader] = useState(false)
   const items = profile?.items ?? []
   const hasMore = Boolean(profile?.after)
+  const compactThreshold = (onGoBack ? 400 : 365) * Math.max(1, fontScale)
+
+  useEffect(() => {
+    const el = paneRef.current
+    if (!el) return
+    const updateWidth = (width: number) => {
+      if (width <= 0) return
+      setNarrowHeader(width < compactThreshold)
+    }
+    updateWidth(el.getBoundingClientRect().width)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      if (entry) {
+        updateWidth(entry.contentRect.width)
+      }
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [compactThreshold])
 
   useEffect(() => {
     if (!loadingMore) {
@@ -71,15 +95,20 @@ export function UserProfilePane({
     const scrollEl = scrollRef.current
     const sentinel = loadMoreRef.current
 
+    let scrollRafId: number | null = null
     const triggerIfNearBottom = () => {
-      if (autoLoadLockRef.current) return
-      const container = scrollRef.current
-      if (!container) return
-      const remaining = container.scrollHeight - container.scrollTop - container.clientHeight
-      if (remaining <= 420) {
-        autoLoadLockRef.current = true
-        onLoadMore()
-      }
+      if (scrollRafId !== null || autoLoadLockRef.current) return
+      scrollRafId = window.requestAnimationFrame(() => {
+        scrollRafId = null
+        if (autoLoadLockRef.current) return
+        const container = scrollRef.current
+        if (!container) return
+        const remaining = container.scrollHeight - container.scrollTop - container.clientHeight
+        if (remaining <= 960) {
+          autoLoadLockRef.current = true
+          onLoadMore()
+        }
+      })
     }
 
     let observer: IntersectionObserver | null = null
@@ -91,7 +120,7 @@ export function UserProfilePane({
             onLoadMore()
           }
         },
-        { root: scrollEl, rootMargin: '0px 0px 420px 0px' }
+        { root: scrollEl, rootMargin: '0px 0px 960px 0px' }
       )
       observer.observe(sentinel)
     }
@@ -102,14 +131,37 @@ export function UserProfilePane({
 
     return () => {
       observer?.disconnect()
+      if (scrollRafId !== null) {
+        window.cancelAnimationFrame(scrollRafId)
+      }
       if (scrollEl) {
         scrollEl.removeEventListener('scroll', triggerIfNearBottom)
       }
     }
   }, [hasMore, loading, loadingMore, error, loadMoreError, items.length, onLoadMore])
 
+  const headerTabs = (
+    <div className="mrga-sort-tabs" role="group" aria-label="Profile tab">
+      {PROFILE_TABS.map((opt) => (
+        <button
+          key={opt.id}
+          type="button"
+          className="mrga-sort-btn"
+          aria-pressed={tab === opt.id}
+          onClick={() => onChangeTab(opt.id)}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  )
+
   return (
-    <section className={`mrga-feed-pane density-${density}`} aria-label={`u/${username} profile`}>
+    <section
+      ref={paneRef}
+      className={`mrga-feed-pane density-${density}`}
+      aria-label={`u/${username} profile`}
+    >
       <div className="mrga-pane-header">
         <div className="mrga-pane-header-title-group">
           {onGoBack && (
@@ -124,36 +176,32 @@ export function UserProfilePane({
               <IconArrowLeft width={15} height={15} />
             </button>
           )}
-          <h2 className="mrga-pane-title">u/{profile?.username || username}</h2>
-          {onRefresh && (
-            <button
-              type="button"
-              className="mrga-icon-btn mrga-pane-refresh-btn"
-              aria-label="Refresh feed"
-              aria-busy={loading}
-              data-tooltip="Refresh feed (Cmd/Ctrl+R)"
-              data-tooltip-align="left"
-              onClick={onRefresh}
-            >
-              <IconRefresh width={14} height={14} className={loading ? 'is-spinning' : undefined} />
-            </button>
-          )}
+          <h2 className="mrga-pane-title" title={`u/${profile?.username || username}`}>
+            u/{profile?.username || username}
+          </h2>
         </div>
 
-        <div className="mrga-sort-tabs" role="group" aria-label="Profile tab">
-          {PROFILE_TABS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              className="mrga-sort-btn"
-              aria-pressed={tab === opt.id}
-              onClick={() => onChangeTab(opt.id)}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+        {(!narrowHeader || onRefresh) && (
+          <div className="mrga-pane-header-controls">
+            {!narrowHeader && headerTabs}
+            {onRefresh && (
+              <button
+                type="button"
+                className="mrga-icon-btn mrga-pane-refresh-btn"
+                aria-label="Refresh feed"
+                aria-busy={loading}
+                data-tooltip="Refresh feed (Cmd/Ctrl+R)"
+                data-tooltip-align="right"
+                onClick={onRefresh}
+              >
+                <IconRefresh width={14} height={14} className={loading ? 'is-spinning' : undefined} />
+              </button>
+            )}
+          </div>
+        )}
       </div>
+
+      {narrowHeader && <div className="mrga-subbar">{headerTabs}</div>}
 
       {profile && (profile.linkKarma > 0 || profile.commentKarma > 0 || profile.createdUtc > 0) && (
         <div className="mrga-profile-stats">
@@ -180,6 +228,7 @@ export function UserProfilePane({
       <div className="mrga-feed-scroll" ref={scrollRef}>
         {loading ? (
           <div className="mrga-inline-state" role="status">
+            <span className="mrga-spinner" aria-hidden="true" />
             <p>Loading profile u/{username}...</p>
           </div>
         ) : error ? (
@@ -308,7 +357,14 @@ export function UserProfilePane({
                 disabled={loadingMore}
                 onClick={onLoadMore}
               >
-                {loadingMore ? 'Loading more...' : 'Load more'}
+                {loadingMore ? (
+                  <span className="mrga-loading-inline">
+                    <span className="mrga-spinner mrga-spinner-sm" aria-hidden="true" />
+                    <span>Loading more...</span>
+                  </span>
+                ) : (
+                  'Load more'
+                )}
               </button>
             )}
           </div>
@@ -316,4 +372,4 @@ export function UserProfilePane({
       </div>
     </section>
   )
-}
+})

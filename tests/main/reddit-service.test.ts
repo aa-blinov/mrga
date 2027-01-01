@@ -147,6 +147,45 @@ describe('RedditService resilience', () => {
     expect(r2.items[0].title).toBe('Fallback SQL')
   })
 
+  it('scopes search to a subreddit with restrict_sr=1 and falls back to HTML search', async () => {
+    const jsonFetch = vi.fn(async (url: string) => {
+      expect(url).toBe(
+        'https://old.reddit.com/r/rust/search.json?q=async&restrict_sr=1&sort=top&t=week&limit=25&raw_json=1'
+      )
+      return jsonRes({ data: { after: null, children: [] } }, url)
+    })
+    const svc1 = new RedditService({ fetch: jsonFetch } as unknown as Session, 'Mozilla/5.0')
+    const r1 = await svc1.fetchFeed({
+      section: null,
+      subreddit: 'rust',
+      query: 'async',
+      sort: 'top',
+      timeRange: 'week'
+    })
+    expect(r1.sourceTitle).toBe('r/rust')
+
+    const fallbackFetch = vi.fn(async (url: string) => {
+      if (url.includes('/search.json')) return jsonRes({}, url, 403)
+      expect(url).toBe(
+        'https://old.reddit.com/r/rust/search/?q=async&restrict_sr=1&sort=relevance&t=all'
+      )
+      return htmlRes(
+        `<div class="search-result search-result-link" data-fullname="t3_r1"><a href="https://old.reddit.com/r/rust/comments/r1/async/" class="search-title">Scoped Async</a><a class="search-subreddit-link">r/rust</a><a class="author">alice</a><span class="search-score">7 points</span><a class="search-comments">1 comment</a></div>`,
+        url
+      )
+    })
+    const svc2 = new RedditService({ fetch: fallbackFetch } as unknown as Session, 'Mozilla/5.0')
+    const r2 = await svc2.fetchFeed({
+      section: null,
+      subreddit: 'rust',
+      query: 'async',
+      sort: 'best',
+      timeRange: 'all'
+    })
+    expect(r2.items).toHaveLength(1)
+    expect(r2.items[0].title).toBe('Scoped Async')
+  })
+
   it('searches Reddit communities via /api/subreddit_autocomplete_v2.json', async () => {
     const fetchMock = vi.fn(async (url: string) => {
       expect(url).toContain('/api/subreddit_autocomplete_v2.json?query=homelab')
@@ -499,5 +538,89 @@ describe('RedditService resilience', () => {
     expect(requestedUrls.some((u) => u.startsWith('https://www.reddit.com/user/alice/overview.json'))).toBe(true)
     expect(requestedUrls.some((u) => u.startsWith('https://www.reddit.com/r/rust/about.json'))).toBe(true)
     expect(requestedUrls.some((u) => u.startsWith('https://www.reddit.com/api/subreddit_autocomplete_v2.json'))).toBe(true)
+  })
+
+  it('applies flair filter to scoped subreddit search in both JSON and HTML URLs', async () => {
+    const requestedUrls: string[] = []
+    const fetchMock = vi.fn(async (url: string) => {
+      requestedUrls.push(url)
+      if (url.includes('.json')) {
+        return new Response('', { status: 403 })
+      }
+      return htmlRes('<div id="siteTable"></div>', url)
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    await svc.fetchFeed({
+      section: null,
+      subreddit: 'rust',
+      flair: 'Release',
+      query: 'async',
+      sort: 'new'
+    })
+
+    expect(requestedUrls[0]).toContain(
+      `q=${encodeURIComponent('async flair:"Release"')}&restrict_sr=1&sort=new`
+    )
+    expect(requestedUrls[1]).toContain(
+      `https://www.reddit.com/r/rust/search.json?q=${encodeURIComponent('async flair:"Release"')}&restrict_sr=1&sort=new`
+    )
+    expect(requestedUrls[2]).toContain(
+      `/r/rust/search/?q=${encodeURIComponent('async flair:"Release"')}&restrict_sr=1&sort=new`
+    )
+  })
+
+  it('caches fetchSubredditAbout, deduplicates concurrent requests, and invalidates on setSubscription', async () => {
+    let aboutCalls = 0
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/api/me.json')) {
+        return jsonRes({ data: { name: 'alice', modhash: 'uh1' } }, url)
+      }
+      if (url.includes('/r/rust/about.json')) {
+        aboutCalls += 1
+        return jsonRes({ data: { display_name: 'rust', subscribers: 1000 } }, url)
+      }
+      if (url.includes('/api/subscribe')) {
+        return jsonRes({ json: { errors: [] } }, url)
+      }
+      return jsonRes({}, url)
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const [a, b] = await Promise.all([
+      svc.fetchSubredditAbout('rust'),
+      svc.fetchSubredditAbout('r/Rust')
+    ])
+    expect(a.subscribers).toBe(1000)
+    expect(b.subscribers).toBe(1000)
+    expect(aboutCalls).toBe(1)
+
+    const c = await svc.fetchSubredditAbout('rust')
+    expect(c.subscribers).toBe(1000)
+    expect(aboutCalls).toBe(1)
+
+    await svc.setSubscription('rust', true)
+    await svc.fetchSubredditAbout('rust')
+    expect(aboutCalls).toBe(2)
+  })
+
+  it('requests limit=50 for Saved section feeds', async () => {
+    const requestedUrls: string[] = []
+    const fetchMock = vi.fn(async (url: string) => {
+      requestedUrls.push(url)
+      return jsonRes({ data: { children: [], after: null } }, url)
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    await svc.fetchFeed({
+      section: 'saved',
+      subreddit: null,
+      query: null,
+      sort: 'best',
+      username: 'alice'
+    })
+    expect(requestedUrls[0]).toBe(
+      'https://old.reddit.com/user/alice/saved/.json?limit=50&raw_json=1'
+    )
   })
 })

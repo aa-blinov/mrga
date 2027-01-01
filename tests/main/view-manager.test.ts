@@ -26,6 +26,19 @@ const mockState = vi.hoisted(() => {
   const cookiesGet = vi.fn(async () => [])
   const cookiesRemove = vi.fn(async () => undefined)
   const sesFetch = vi.fn(async (_url: string) => new Response(JSON.stringify({ data: {} }), { status: 401 }))
+  const nativeThemeListeners = new Set<() => void>()
+  const nativeTheme = {
+    shouldUseDarkColors: true,
+    themeSource: 'dark' as 'system' | 'light' | 'dark',
+    on: vi.fn((event: string, listener: () => void) => {
+      if (event === 'updated') nativeThemeListeners.add(listener)
+    }),
+    removeListener: vi.fn((event: string, listener: () => void) => {
+      if (event === 'updated') nativeThemeListeners.delete(listener)
+    })
+  }
+  const showSaveDialog = vi.fn(async () => ({ canceled: true, filePath: '' }))
+  const showOpenDialog = vi.fn(async () => ({ canceled: true, filePaths: [] as string[] }))
 
   return {
     createdViews,
@@ -36,7 +49,11 @@ const mockState = vi.hoisted(() => {
     cookiesRemoveListener,
     cookiesGet,
     cookiesRemove,
-    sesFetch
+    sesFetch,
+    nativeTheme,
+    nativeThemeListeners,
+    showSaveDialog,
+    showOpenDialog
   }
 })
 
@@ -64,9 +81,15 @@ vi.mock('electron', () => {
 
   return {
     app: {
-      getVersion: () => '1.1.0'
+      getVersion: () => '1.1.0',
+      getPath: () => '/tmp/mrga-test-userdata'
     },
     BrowserWindow: class {},
+    dialog: {
+      showSaveDialog: mockState.showSaveDialog,
+      showOpenDialog: mockState.showOpenDialog
+    },
+    nativeTheme: mockState.nativeTheme,
     WebContentsView: MockWebContentsView,
     session: {
       fromPartition: () => ({
@@ -97,8 +120,10 @@ vi.mock('../../src/main/update-checker', () => ({
 vi.mock('../../src/main/settings-persistence', async () => {
   const { DEFAULT_SETTINGS } = await import('../../src/core/settings-store')
   return {
+    backupPersistedSettings: vi.fn(),
     loadPersistedSettings: () => ({ ...DEFAULT_SETTINGS }),
-    savePersistedSettings: vi.fn()
+    savePersistedSettings: vi.fn(),
+    savePersistedSettingsAsync: vi.fn(async () => undefined)
   }
 })
 
@@ -195,26 +220,30 @@ describe('ViewManager lazy modernView and leak cleanup', () => {
 
   it('debounces rapid updateSettings disk writes and flushes pending changes on dispose', async () => {
     vi.useFakeTimers()
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
     try {
-      const { savePersistedSettings } = await import('../../src/main/settings-persistence')
-      const win = createMockWindow()
-      const vm = new ViewManager(win)
+      const { savePersistedSettings, savePersistedSettingsAsync } = await import(
+        '../../src/main/settings-persistence'
+      )
 
       vm.updateSettings({ splitRatio: 0.35 })
       vm.updateSettings({ splitRatio: 0.4 })
       vm.updateSettings({ splitRatio: 0.45 })
+      expect(savePersistedSettingsAsync).not.toHaveBeenCalled()
       expect(savePersistedSettings).not.toHaveBeenCalled()
 
       vi.advanceTimersByTime(350)
-      expect(savePersistedSettings).toHaveBeenCalledTimes(1)
-      expect(vi.mocked(savePersistedSettings).mock.calls[0][0].splitRatio).toBe(0.45)
+      expect(savePersistedSettingsAsync).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(savePersistedSettingsAsync).mock.calls[0][0].splitRatio).toBe(0.45)
 
       vm.updateSettings({ fontScale: 1.2 })
-      expect(savePersistedSettings).toHaveBeenCalledTimes(1)
+      expect(savePersistedSettings).not.toHaveBeenCalled()
       vm.dispose()
-      expect(savePersistedSettings).toHaveBeenCalledTimes(2)
-      expect(vi.mocked(savePersistedSettings).mock.calls[1][0].fontScale).toBe(1.2)
+      expect(savePersistedSettings).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(savePersistedSettings).mock.calls[0][0].fontScale).toBe(1.2)
     } finally {
+      vm.dispose()
       vi.useRealTimers()
     }
   })
@@ -340,6 +369,214 @@ describe('ViewManager lazy modernView and leak cleanup', () => {
 
     vm.navigateQuery('ollama')
     expect(vm.getState().feedUrl).toBe('https://old.reddit.com/search/?q=ollama')
+    vm.dispose()
+  })
+
+  it('scopes feedUrl and activeSubreddit for subreddit search queries', () => {
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
+
+    vm.navigateQuery('async', 'r/Rust')
+    const st = vm.getState()
+    expect(st.activeSubreddit).toBe('rust')
+    expect(st.activeQuery).toBe('async')
+    expect(st.feedUrl).toBe('https://old.reddit.com/r/rust/search/?q=async&restrict_sr=1')
+    vm.dispose()
+  })
+
+  it('syncs nativeTheme.themeSource and reacts to system theme changes', () => {
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
+
+    mockState.nativeTheme.shouldUseDarkColors = false
+    vm.updateSettings({ theme: 'system' })
+    expect(mockState.nativeTheme.themeSource).toBe('system')
+    expect(win.setBackgroundColor).toHaveBeenLastCalledWith('#f7f4ee')
+
+    mockState.nativeTheme.shouldUseDarkColors = true
+    for (const listener of mockState.nativeThemeListeners) listener()
+    expect(win.setBackgroundColor).toHaveBeenLastCalledWith('#131416')
+
+    vm.dispose()
+    expect(mockState.nativeThemeListeners.size).toBe(0)
+  })
+
+  it('exports and imports settings backups via dialog', async () => {
+    const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('fs')
+    const { tmpdir } = await import('os')
+    const { join } = await import('path')
+    const dir = mkdtempSync(join(tmpdir(), 'mrga-backup-'))
+    const exportPath = join(dir, 'settings.json')
+    const badPath = join(dir, 'bad.json')
+    try {
+      const win = createMockWindow()
+      const vm = new ViewManager(win)
+      vm.updateSettings({ theme: 'light', favorites: ['rust'], collapseAutoModerator: false })
+
+      mockState.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: exportPath })
+      const expRes = await vm.exportSettings()
+      expect(expRes).toEqual({ ok: true, path: exportPath })
+      const saved = JSON.parse(readFileSync(exportPath, 'utf-8'))
+      expect(saved.format).toBe('mrga-settings')
+      expect(saved.settings.favorites).toEqual(['rust'])
+
+      vm.updateSettings({ theme: 'dark', favorites: [], collapseAutoModerator: true })
+      mockState.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [exportPath] })
+      const impRes = await vm.importSettings()
+      expect(impRes.ok).toBe(true)
+      expect(vm.getState().settings.theme).toBe('light')
+      expect(vm.getState().settings.favorites).toEqual(['rust'])
+      expect(vm.getState().settings.collapseAutoModerator).toBe(false)
+
+      writeFileSync(badPath, '{"not":"settings"}', 'utf-8')
+      mockState.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [badPath] })
+      const badRes = await vm.importSettings()
+      expect(badRes.ok).toBe(false)
+
+      // Partial import backs up current settings and preserves unspecified keys
+      const persistence = await import('../../src/main/settings-persistence')
+      const backupSpy = vi.mocked(persistence.backupPersistedSettings)
+      backupSpy.mockClear()
+      vm.updateSettings({
+        theme: 'dark',
+        favorites: ['rust', 'typescript'],
+        savedFolders: ['AI'],
+        readPostIds: ['p1']
+      })
+      const partialPath = join(dir, 'partial.json')
+      writeFileSync(partialPath, '{"theme":"light"}', 'utf-8')
+      mockState.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [partialPath] })
+      const partialRes = await vm.importSettings()
+      expect(partialRes.ok).toBe(true)
+      expect(backupSpy).toHaveBeenCalledTimes(1)
+      expect(vm.getState().settings.theme).toBe('light')
+      expect(vm.getState().settings.favorites).toEqual(['rust', 'typescript'])
+      expect(vm.getState().settings.savedFolders).toEqual(['AI'])
+      expect(vm.getState().settings.readPostIds).toEqual(['p1'])
+
+      // Partial import with only savedFolders merges folders and keeps existing assignments,
+      // while invalid keys are omitted instead of resetting current settings.
+      vm.updateSettings({
+        theme: 'light',
+        savedFolders: ['AI', 'Docs'],
+        savedItemFolders: { p1: ['AI'], p2: ['Docs'] }
+      })
+      const mergePath = join(dir, 'merge.json')
+      writeFileSync(
+        mergePath,
+        JSON.stringify({ theme: 'broken', savedFolders: ['Linux'] }),
+        'utf-8'
+      )
+      mockState.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [mergePath] })
+      const mergeRes = await vm.importSettings()
+      expect(mergeRes.ok).toBe(true)
+      expect(vm.getState().settings.theme).toBe('light')
+      expect(vm.getState().settings.savedFolders).toEqual(['AI', 'Docs', 'Linux'])
+      expect(vm.getState().settings.savedItemFolders).toEqual({ p1: ['AI'], p2: ['Docs'] })
+
+      vm.dispose()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('starts with sidebarCollapsed true when sidebarDefaultCollapsed is enabled', async () => {
+    const persistence = await import('../../src/main/settings-persistence')
+    const base = persistence.loadPersistedSettings()
+    const spy = vi.spyOn(persistence, 'loadPersistedSettings').mockReturnValueOnce({
+      ...base,
+      sidebarDefaultCollapsed: true,
+      sidebarCollapsed: false
+    })
+    try {
+      const win = createMockWindow()
+      const vm = new ViewManager(win)
+
+      expect(vm.getState().settings.sidebarDefaultCollapsed).toBe(true)
+      expect(vm.getState().settings.sidebarCollapsed).toBe(true)
+      vm.dispose()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('reuses in-flight background thread prefetch on foreground open without aborting active thread', async () => {
+    const threadJson = (title: string) =>
+      new Response(
+        JSON.stringify([
+          {
+            data: {
+              children: [
+                {
+                  kind: 't3',
+                  data: { id: 'p1', name: 't3_p1', title, subreddit: 'rust' }
+                }
+              ]
+            }
+          },
+          { data: { children: [] } }
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+
+    let resolveA!: (r: Response) => void
+    let resolveB!: (r: Response) => void
+    let callsA = 0
+    let callsB = 0
+    const signalsA: AbortSignal[] = []
+
+    mockState.sesFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes('/comments/a/')) {
+        callsA += 1
+        if (init?.signal) signalsA.push(init.signal)
+        return new Promise<Response>((resolve) => {
+          resolveA = resolve
+        })
+      }
+      if (url.includes('/comments/b/')) {
+        callsB += 1
+        return new Promise<Response>((resolve) => {
+          resolveB = resolve
+        })
+      }
+      return Promise.resolve(new Response(JSON.stringify({ data: {} }), { status: 401 }))
+    })
+
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
+
+    const fgA = vm.fetchThread('/r/rust/comments/a/test/', 'confidence', false)
+    const bgB = vm.fetchThread('/r/rust/comments/b/test/', 'confidence', true)
+    // Background prefetch must NOT abort foreground A
+    expect(signalsA[0]?.aborted).toBe(false)
+
+    resolveA(threadJson('Post A'))
+    expect((await fgA).post.title).toBe('Post A')
+    expect(callsA).toBe(1)
+
+    // Opening B in foreground reuses the in-flight background prefetch promise
+    const fgB = vm.fetchThread('/r/rust/comments/b/test/', 'confidence', false)
+    expect(callsB).toBe(1)
+    resolveB(threadJson('Post B'))
+    expect((await Promise.all([bgB, fgB]))[1].post.title).toBe('Post B')
+
+    vm.dispose()
+  })
+
+  it('uses a non-Chrome MRGA User-Agent header when downloading translation models via session.fetch', async () => {
+    const capturedHeaders: Headers[] = []
+    mockState.sesFetch.mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedHeaders.push(new Headers(init?.headers))
+      return new Response('', { status: 500 })
+    })
+
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
+    // Trigger ru-en download (not bundled)
+    const res = await vm.translateText('Привет мир тест', 'en')
+    expect(res.ok).toBe(false)
+    expect(capturedHeaders.length).toBeGreaterThan(0)
+    expect(capturedHeaders[0].get('User-Agent')).toBe('MRGA/1.1.0')
     vm.dispose()
   })
 })

@@ -13,6 +13,8 @@ import {
   resolveBackTarget,
   type FeedLocation
 } from '@core/feed-history'
+import { buildFeedCacheKey, FeedCache } from '@core/feed-cache'
+import { ThreadCache } from '@core/thread-cache'
 import {
   formatBridgeError,
   mergeFeedPosts,
@@ -42,10 +44,18 @@ import {
   recordReadPostIds,
   removeHiddenPostId,
   removeHiddenPostIds,
+  resolveEffectiveTheme,
   type MrgaSettings
 } from '@core/settings-store'
 import { parseInternalRedditTarget, type NavSection } from '@core/url-router'
-import type { ShellStateSnapshot } from '@shared/ipc'
+import {
+  addSavedFolder,
+  countSavedFolders,
+  deleteSavedFolder,
+  filterSavedPosts,
+  toggleSavedItemFolder
+} from '@core/saved-organizer'
+import type { ShellStateSnapshot, TranslationProgressEvent } from '@shared/ipc'
 import { AddSubredditModal } from './components/AddSubredditModal'
 import { AuthGate } from './components/AuthGate'
 import { CustomFeedModal } from './components/CustomFeedModal'
@@ -177,7 +187,9 @@ function getExpectedFeedTitle(loc: FeedLocation): string {
   }
   if (loc.kind === 'subreddit') return `r/${loc.subreddit}`
   if (loc.kind === 'custom-feed') return loc.feed.displayName || loc.feed.name
-  if (loc.kind === 'search') return `Search: ${loc.query}`
+  if (loc.kind === 'search') {
+    return loc.subreddit ? `r/${loc.subreddit}` : `Search: ${loc.query}`
+  }
   return `u/${loc.username}`
 }
 
@@ -193,6 +205,7 @@ async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<voi
 
 export function App() {
   const [state, setState] = useState<ShellStateSnapshot>(INITIAL_STATE)
+  const [stateHydrated, setStateHydrated] = useState(false)
   const [modal, setModal] = useState<ActiveModal>('none')
   const [editingCustomFeedPath, setEditingCustomFeedPath] = useState<string | null>(null)
   const [subBusy, setSubBusy] = useState(false)
@@ -200,12 +213,21 @@ export function App() {
   const [dragging, setDragging] = useState(false)
   const [updateDismissed, setUpdateDismissed] = useState(false)
   const [findRequestNonce, setFindRequestNonce] = useState(0)
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
+    return window.matchMedia('(prefers-color-scheme: dark)').matches
+  })
   const [inlineFeedVideoActive, setInlineFeedVideoActive] = useState(false)
   const [hiddenUndoStack, setHiddenUndoStack] = useState<
     Array<{ items: Array<{ id: string; fullname: string; title: string }> }>
   >([])
   const [sessionReadIds, setSessionReadIds] = useState<Set<string>>(() => new Set())
   const [toastPaused, setToastPaused] = useState(false)
+  const [savedSearchQuery, setSavedSearchQuery] = useState('')
+  const [activeSavedFolder, setActiveSavedFolder] = useState<string | null>(null)
+  const [translationProgress, setTranslationProgress] = useState<TranslationProgressEvent | null>(
+    null
+  )
 
   // Structured Feed state
   const [feedTitle, setFeedTitle] = useState('Home')
@@ -247,6 +269,8 @@ export function App() {
   modalRef.current = modal
   const selectedIdRef = useRef(selectedPostId)
   selectedIdRef.current = selectedPostId
+  const activePostIdRef = useRef(activePostId)
+  activePostIdRef.current = activePostId
   const activePermalinkRef = useRef(activePermalink)
   activePermalinkRef.current = activePermalink
   const activeThreadRef = useRef(activeThread)
@@ -255,16 +279,26 @@ export function App() {
   activeInboxItemRef.current = activeInboxItem
   const postsRef = useRef(posts)
   postsRef.current = posts
+  const inboxItemsRef = useRef(inboxItems)
+  inboxItemsRef.current = inboxItems
+  const feedTitleRef = useRef(feedTitle)
+  feedTitleRef.current = feedTitle
   const afterRef = useRef(after)
   afterRef.current = after
   const feedHistoryRef = useRef(feedHistory)
   feedHistoryRef.current = feedHistory
   const dragSplitRatioRef = useRef<number | null>(null)
   const feedReqIdRef = useRef(0)
+  const feedCacheRef = useRef(new FeedCache())
+  const forceFeedRefreshRef = useRef(false)
+  const rateLimitedUntilRef = useRef(0)
   const feedLoadingRef = useRef(false)
   const loadingMoreRef = useRef(false)
   const emptyAppendPagesRef = useRef(0)
   const advanceSelectionAfterAppendRef = useRef(false)
+  const advanceOpenAfterAppendRef = useRef(false)
+  const arrowOpenTimerRef = useRef<number | null>(null)
+  const lastArrowNavAtRef = useRef(0)
   const lastRefreshAtRef = useRef(0)
   const clearSessionReadOnLoadRef = useRef(false)
   const profileReqIdRef = useRef(0)
@@ -273,9 +307,13 @@ export function App() {
   const userProfileRef = useRef(userProfile)
   userProfileRef.current = userProfile
   const threadReqIdRef = useRef(0)
+  const threadCacheRef = useRef(new ThreadCache())
   const pendingNavCountRef = useRef(0)
   const wasFullscreenRef = useRef(false)
   const lastFullscreenExitAtRef = useRef(0)
+  const isNarrowRef = useRef(isNarrow)
+  isNarrowRef.current = isNarrow
+  const lastInteractionInThreadRef = useRef(false)
   const hiddenUndoStackRef = useRef(hiddenUndoStack)
   hiddenUndoStackRef.current = hiddenUndoStack
 
@@ -292,15 +330,50 @@ export function App() {
     [state.settings.readPostIds]
   )
 
-  const visiblePosts = useMemo(
+  const isSavedSection =
+    state.activeSection === 'saved' &&
+    !state.activeSubreddit &&
+    !state.activeCustomFeed &&
+    !state.activeQuery &&
+    !state.activeUser
+
+  const savedFolderCounts = useMemo(
     () =>
-      filterFeedPosts(posts, state.settings, {
-        activeSection: state.activeSection,
-        activeSubreddit: state.activeSubreddit,
-        keepVisibleReadIds: sessionReadIds
-      }),
-    [posts, state.settings, state.activeSection, state.activeSubreddit, sessionReadIds]
+      isSavedSection
+        ? countSavedFolders(posts, state.settings.savedFolders, state.settings.savedItemFolders)
+        : undefined,
+    [isSavedSection, posts, state.settings.savedFolders, state.settings.savedItemFolders]
   )
+
+  const visiblePosts = useMemo(() => {
+    const base = filterFeedPosts(posts, state.settings, {
+      activeSection: state.activeSection,
+      activeSubreddit: state.activeSubreddit,
+      keepVisibleReadIds: sessionReadIds
+    })
+    if (!isSavedSection) return base
+    return filterSavedPosts(base, {
+      query: savedSearchQuery,
+      folder: activeSavedFolder,
+      assignments: state.settings.savedItemFolders
+    })
+  }, [
+    posts,
+    state.settings,
+    state.activeSection,
+    state.activeSubreddit,
+    sessionReadIds,
+    isSavedSection,
+    savedSearchQuery,
+    activeSavedFolder
+  ])
+
+  useEffect(() => {
+    if (!isSavedSection) {
+      setSavedSearchQuery('')
+      setActiveSavedFolder(null)
+    }
+  }, [isSavedSection])
 
   const visiblePostsRef = useRef(visiblePosts)
   visiblePostsRef.current = visiblePosts
@@ -357,11 +430,52 @@ export function App() {
   }, [])
 
   const loadFeed = useCallback(
-    async (opts?: { after?: string | null; inboxFilter?: InboxFilter }) => {
+    async (opts?: { after?: string | null; inboxFilter?: InboxFilter; forceRefresh?: boolean }) => {
       const bridge = window.mrga
       if (!bridge) return
-      const reqId = ++feedReqIdRef.current
+      const cur = stateRef.current
+      const effectiveInboxFilter = opts?.inboxFilter ?? inboxFilter
+      const feedKey = buildFeedCacheKey({
+        section: cur.activeSection,
+        subreddit: cur.activeSubreddit,
+        flair: cur.activeFlair,
+        customFeedPath: cur.activeCustomFeed?.path ?? null,
+        query: cur.activeQuery,
+        sort: cur.feedSort,
+        timeRange: cur.feedTimeRange,
+        inboxFilter: effectiveInboxFilter
+      })
       const isAppend = Boolean(opts?.after)
+      const forceRefresh = Boolean(opts?.forceRefresh || forceFeedRefreshRef.current)
+      if (!isAppend) {
+        forceFeedRefreshRef.current = false
+        if (!forceRefresh) {
+          const cached = feedCacheRef.current.get(feedKey)
+          if (cached) {
+            feedReqIdRef.current += 1
+            feedLoadingRef.current = false
+            loadingMoreRef.current = false
+            emptyAppendPagesRef.current = 0
+            advanceSelectionAfterAppendRef.current = false
+            setFeedTitle(cached.sourceTitle)
+            setPosts(cached.items)
+            setInboxItems(cached.inboxItems)
+            setAfter(cached.after)
+            setFeedError(null)
+            setLoadMoreError(null)
+            setFeedLoading(false)
+            setLoadingMore(false)
+            const targetScroll = cached.scrollTop
+            window.requestAnimationFrame(() => {
+              const scrollEl = document.querySelector('.mrga-feed-scroll')
+              if (scrollEl) scrollEl.scrollTop = targetScroll
+            })
+            return
+          }
+        }
+      }
+
+      const reqId = ++feedReqIdRef.current
       setLoadMoreError(null)
       if (isAppend) {
         loadingMoreRef.current = true
@@ -377,7 +491,6 @@ export function App() {
       }
 
       try {
-        const cur = stateRef.current
         const res = await bridge.fetchFeed({
           section: cur.activeSection,
           subreddit: cur.activeSubreddit,
@@ -387,7 +500,7 @@ export function App() {
           sort: cur.feedSort,
           timeRange: cur.feedTimeRange,
           after: opts?.after ?? null,
-          inboxFilter: opts?.inboxFilter ?? inboxFilter
+          inboxFilter: effectiveInboxFilter
         })
         if (reqId !== feedReqIdRef.current) return
         if (res.authRequired) {
@@ -399,13 +512,25 @@ export function App() {
         }
         setFeedTitle(res.sourceTitle)
         if (res.inboxItems) {
-          setInboxItems((prev) => {
-            if (!isAppend) return res.inboxItems!
-            const seen = new Set(prev.map((m) => m.id))
-            return [...prev, ...res.inboxItems!.filter((m) => !seen.has(m.id))]
-          })
+          const nextInbox = isAppend
+            ? (() => {
+                const prev = inboxItemsRef.current
+                const seen = new Set(prev.map((m) => m.id))
+                return [...prev, ...res.inboxItems!.filter((m) => !seen.has(m.id))]
+              })()
+            : res.inboxItems
+          const nextAfter = res.inboxItems.length > 0 ? res.after : null
+          setInboxItems(nextInbox)
           setPosts([])
-          setAfter(res.inboxItems.length > 0 ? res.after : null)
+          setAfter(nextAfter)
+          const scrollEl = document.querySelector('.mrga-feed-scroll')
+          feedCacheRef.current.set(feedKey, {
+            items: [],
+            inboxItems: nextInbox,
+            after: nextAfter,
+            sourceTitle: res.sourceTitle,
+            scrollTop: isAppend ? (scrollEl?.scrollTop ?? 0) : 0
+          })
         } else {
           setInboxItems([])
           if (!isAppend) {
@@ -415,6 +540,13 @@ export function App() {
             }
             setPosts(res.items)
             setAfter(res.after)
+            feedCacheRef.current.set(feedKey, {
+              items: res.items,
+              inboxItems: [],
+              after: res.after,
+              sourceTitle: res.sourceTitle,
+              scrollTop: 0
+            })
             if (selectedIdRef.current && !res.items.some((p) => p.id === selectedIdRef.current)) {
               setSelectedPostId(null)
             }
@@ -430,22 +562,34 @@ export function App() {
             if (gainedNew) emptyAppendPagesRef.current = 0
             else emptyAppendPagesRef.current += 1
             const cursorAdvanced = Boolean(res.after) && res.after !== opts?.after
-            setPosts(next)
-            setAfter(
+            const nextAfter =
               !cursorAdvanced || (!gainedNew && emptyAppendPagesRef.current >= 2)
                 ? null
                 : res.after
-            )
+            setPosts(next)
+            setAfter(nextAfter)
+            const scrollEl = document.querySelector('.mrga-feed-scroll')
+            feedCacheRef.current.set(feedKey, {
+              items: next,
+              inboxItems: [],
+              after: nextAfter,
+              sourceTitle: res.sourceTitle,
+              scrollTop: scrollEl?.scrollTop ?? 0
+            })
           }
         }
         setFeedError(null)
         setLoadMoreError(null)
       } catch (err) {
         if (reqId !== feedReqIdRef.current) return
+        const msg = formatBridgeError(err, isAppend ? 'Failed to load more posts.' : 'Failed to load feed.')
+        if (msg.includes('429')) {
+          rateLimitedUntilRef.current = Date.now() + 60_000
+        }
         if (isAppend) {
-          setLoadMoreError(formatBridgeError(err, 'Failed to load more posts.'))
+          setLoadMoreError(msg)
         } else {
-          setFeedError(formatBridgeError(err, 'Failed to load feed.'))
+          setFeedError(msg)
         }
       } finally {
         if (reqId === feedReqIdRef.current) {
@@ -528,17 +672,43 @@ export function App() {
   )
 
   const loadThread = useCallback(
-    async (permalink: string, sort: CommentSort, opts?: { commentsOnly?: boolean }) => {
+    async (
+      permalink: string,
+      sort: CommentSort,
+      opts?: { commentsOnly?: boolean; forceRefresh?: boolean; seedPost?: RedditPost }
+    ) => {
       const bridge = window.mrga
       if (!bridge) return
       const reqId = ++threadReqIdRef.current
       const commentsOnly = Boolean(opts?.commentsOnly)
+      const seedPost = opts?.seedPost
       setActivePermalink(permalink)
+
+      if (!opts?.forceRefresh) {
+        const cached = threadCacheRef.current.get(permalink, sort)
+        if (cached) {
+          setActivePostId(cached.post.id)
+          markPostRead(cached.post.id)
+          setActiveThread(cached)
+          setThreadStatus('ready')
+          setThreadError(null)
+          setCommentsLoading(false)
+          setCommentsError(null)
+          return
+        }
+      }
 
       if (commentsOnly) {
         setCommentsLoading(true)
         setCommentsError(null)
         setActiveThread((prev) => (prev ? { ...prev, sort } : prev))
+      } else if (seedPost) {
+        // Render the post body and media immediately while comments load in parallel.
+        setActiveThread({ post: seedPost, comments: [], sort })
+        setThreadStatus('ready')
+        setThreadError(null)
+        setCommentsLoading(true)
+        setCommentsError(null)
       } else {
         setThreadStatus('loading')
         setThreadError(null)
@@ -550,6 +720,15 @@ export function App() {
         const res = await bridge.fetchThread(permalink, sort)
         if (reqId !== threadReqIdRef.current) return
         if (commentsOnly) {
+          const merged = activeThreadRef.current
+            ? {
+                ...activeThreadRef.current,
+                comments: res.comments,
+                moreComments: res.moreComments,
+                sort: res.sort
+              }
+            : res
+          threadCacheRef.current.set(permalink, res.sort, merged)
           setActiveThread((prev) =>
             prev
               ? { ...prev, comments: res.comments, moreComments: res.moreComments, sort: res.sort }
@@ -557,15 +736,21 @@ export function App() {
           )
           setCommentsLoading(false)
         } else {
+          threadCacheRef.current.set(permalink, res.sort, res)
           setActivePostId(res.post.id)
           markPostRead(res.post.id)
           setActiveThread(res)
           setThreadStatus('ready')
+          setCommentsLoading(false)
+          setCommentsError(null)
         }
       } catch (err) {
         if (reqId !== threadReqIdRef.current) return
         const msg = formatBridgeError(err, 'Failed to load comments.')
-        if (commentsOnly) {
+        if (msg.includes('429')) {
+          rateLimitedUntilRef.current = Date.now() + 60_000
+        }
+        if (commentsOnly || seedPost) {
           setCommentsError(msg)
           setCommentsLoading(false)
         } else {
@@ -577,17 +762,28 @@ export function App() {
     [markPostRead]
   )
 
+  const cancelPendingArrowOpen = useCallback(() => {
+    if (arrowOpenTimerRef.current !== null) {
+      window.clearTimeout(arrowOpenTimerRef.current)
+      arrowOpenTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => cancelPendingArrowOpen, [cancelPendingArrowOpen])
+
   const openPost = useCallback(
     (post: RedditPost) => {
+      cancelPendingArrowOpen()
       advanceSelectionAfterAppendRef.current = false
+      advanceOpenAfterAppendRef.current = false
       setActivePostId(post.id)
       setSelectedPostId(post.id)
       setActiveInboxItem(null)
       markPostRead(post.id)
       window.mrga?.openThread(post.permalink, post.title)
-      void loadThread(post.permalink, commentSort)
+      void loadThread(post.permalink, commentSort, { seedPost: post })
     },
-    [commentSort, loadThread, markPostRead]
+    [cancelPendingArrowOpen, commentSort, loadThread, markPostRead]
   )
 
   const openThreadByPermalink = useCallback(
@@ -601,6 +797,10 @@ export function App() {
   )
 
   const closeThread = useCallback(() => {
+    cancelPendingArrowOpen()
+    advanceSelectionAfterAppendRef.current = false
+    advanceOpenAfterAppendRef.current = false
+    lastInteractionInThreadRef.current = false
     threadReqIdRef.current += 1
     setActivePostId(null)
     setActivePermalink(null)
@@ -611,7 +811,7 @@ export function App() {
     setCommentsLoading(false)
     setCommentsError(null)
     window.mrga?.closeThread()
-  }, [])
+  }, [cancelPendingArrowOpen])
 
   const recordHistoryBeforeNavigate = useCallback((next: FeedLocation) => {
     const current = getCurrentFeedLocation(stateRef.current)
@@ -620,6 +820,9 @@ export function App() {
 
   const applyFeedLocation = useCallback(
     (loc: FeedLocation) => {
+      cancelPendingArrowOpen()
+      advanceOpenAfterAppendRef.current = false
+      lastInteractionInThreadRef.current = false
       const cur = stateRef.current
       const isSameLocation =
         (loc.kind === 'section' &&
@@ -635,29 +838,79 @@ export function App() {
         (loc.kind === 'custom-feed' &&
           cur.activeCustomFeed?.path === loc.feed.path &&
           !cur.activeUser) ||
-        (loc.kind === 'search' && cur.activeQuery === loc.query && !cur.activeUser)
+        (loc.kind === 'search' &&
+          cur.activeQuery === loc.query &&
+          (cur.activeSubreddit ?? null) === (loc.subreddit?.toLowerCase() ?? null) &&
+          !cur.activeUser)
 
       if (loc.kind !== 'user') {
+        const prevKey = buildFeedCacheKey({
+          section: cur.activeSection,
+          subreddit: cur.activeSubreddit,
+          flair: cur.activeFlair,
+          customFeedPath: cur.activeCustomFeed?.path ?? null,
+          query: cur.activeQuery,
+          sort: cur.feedSort,
+          timeRange: cur.feedTimeRange,
+          inboxFilter
+        })
         if (isSameLocation) {
           const scrollEl = document.querySelector('.mrga-feed-scroll')
           if (scrollEl) scrollEl.scrollTop = 0
+          feedCacheRef.current.delete(prevKey)
+          forceFeedRefreshRef.current = true
           clearSessionReadOnLoadRef.current = true
           setFeedNonce((n) => n + 1)
         } else {
+          if (!cur.activeUser && (postsRef.current.length > 0 || inboxItemsRef.current.length > 0)) {
+            const scrollEl = document.querySelector('.mrga-feed-scroll')
+            feedCacheRef.current.set(prevKey, {
+              items: postsRef.current,
+              inboxItems: inboxItemsRef.current,
+              after: afterRef.current,
+              sourceTitle: feedTitleRef.current,
+              scrollTop: scrollEl?.scrollTop ?? 0
+            })
+          }
           clearSessionReadOnLoadRef.current = false
           setSessionReadIds(new Set())
           // Invalidate any stale in-flight feed fetch so previous subreddit data cannot overwrite the new target.
           feedReqIdRef.current += 1
           advanceSelectionAfterAppendRef.current = false
-          feedLoadingRef.current = true
-          loadingMoreRef.current = false
-          setPosts([])
-          setInboxItems([])
-          setAfter(null)
-          setFeedError(null)
-          setFeedLoading(true)
-          setLoadingMore(false)
-          setFeedTitle(getExpectedFeedTitle(loc))
+          const nextKey = buildFeedCacheKey({
+            section: loc.kind === 'section' ? loc.section : null,
+            subreddit:
+              loc.kind === 'subreddit' || loc.kind === 'search' ? (loc.subreddit ?? null) : null,
+            flair: loc.kind === 'subreddit' ? (loc.flair ?? null) : null,
+            customFeedPath: loc.kind === 'custom-feed' ? loc.feed.path : null,
+            query: loc.kind === 'search' ? loc.query : null,
+            sort: cur.feedSort,
+            timeRange: cur.feedTimeRange,
+            inboxFilter
+          })
+          const nextCached = feedCacheRef.current.get(nextKey)
+          if (nextCached) {
+            feedLoadingRef.current = false
+            loadingMoreRef.current = false
+            setPosts(nextCached.items)
+            setInboxItems(nextCached.inboxItems)
+            setAfter(nextCached.after)
+            setFeedError(null)
+            setLoadMoreError(null)
+            setFeedLoading(false)
+            setLoadingMore(false)
+            setFeedTitle(nextCached.sourceTitle)
+          } else {
+            feedLoadingRef.current = true
+            loadingMoreRef.current = false
+            setPosts([])
+            setInboxItems([])
+            setAfter(null)
+            setFeedError(null)
+            setFeedLoading(true)
+            setLoadingMore(false)
+            setFeedTitle(getExpectedFeedTitle(loc))
+          }
         }
       }
 
@@ -720,20 +973,23 @@ export function App() {
         trackNavIpc(window.mrga?.navigateUser(loc.username, 'overview'))
       } else {
         setActiveInboxItem(null)
+        const scopedSub = loc.subreddit
+          ? loc.subreddit.trim().replace(/^\/?r\//i, '').toLowerCase() || null
+          : null
         setState((prev) => ({
           ...prev,
           activeSection: null,
-          activeSubreddit: null,
+          activeSubreddit: scopedSub,
           activeFlair: null,
           activeCustomFeed: null,
           activeQuery: loc.query,
           activeUser: null,
           modernOverlayUrl: null
         }))
-        trackNavIpc(window.mrga?.navigateQuery(loc.query))
+        trackNavIpc(window.mrga?.navigateQuery(loc.query, scopedSub))
       }
     },
-    [trackNavIpc]
+    [cancelPendingArrowOpen, trackNavIpc]
   )
 
   const handleGoBack = useCallback(() => {
@@ -797,14 +1053,30 @@ export function App() {
   )
 
   const handleSearch = useCallback(
-    (query: string) => {
+    (query: string, subreddit?: string | null) => {
+      const cleanQuery = query.trim()
+      if (!cleanQuery) return
+      const cleanSub = subreddit
+        ? subreddit.trim().replace(/^\/?r\//i, '').toLowerCase() || null
+        : null
       setModal('none')
-      const next: FeedLocation = { kind: 'search', query, label: `Search: ${query}` }
+      const next: FeedLocation = {
+        kind: 'search',
+        query: cleanQuery,
+        ...(cleanSub ? { subreddit: cleanSub } : {}),
+        label: cleanSub ? `r/${cleanSub}: ${cleanQuery}` : `Search: ${cleanQuery}`
+      }
       recordHistoryBeforeNavigate(next)
       applyFeedLocation(next)
     },
     [applyFeedLocation, recordHistoryBeforeNavigate]
   )
+
+  const handleClearSubredditSearch = useCallback(() => {
+    const sub = stateRef.current.activeSubreddit
+    if (!sub) return
+    applyFeedLocation({ kind: 'subreddit', subreddit: sub, label: `r/${sub}` })
+  }, [applyFeedLocation])
 
   const handleOpenLink = useCallback(
     (url: string) => {
@@ -830,11 +1102,23 @@ export function App() {
 
   const handleHidePost = useCallback(
     async (post: RedditPost) => {
+      cancelPendingArrowOpen()
+      const list = visiblePostsRef.current
+      const idx = list.findIndex((p) => p.id === post.id)
+      const neighbor =
+        idx >= 0 ? (list[idx + 1] ?? list[idx - 1] ?? null) : null
+      if (
+        selectedIdRef.current === post.id ||
+        activePostIdRef.current === post.id
+      ) {
+        setSelectedPostId(neighbor?.id ?? null)
+      }
       setState((prev) => {
         const hiddenPostIds = recordHiddenPostId(prev.settings.hiddenPostIds, post.id)
         window.mrga?.updateSettings({ hiddenPostIds })
         return { ...prev, settings: { ...prev.settings, hiddenPostIds } }
       })
+      feedCacheRef.current.invalidateSection('hidden')
       setHiddenUndoStack((prev) =>
         [
           ...prev.filter((entry) => !(entry.items.length === 1 && entry.items[0].id === post.id)),
@@ -846,19 +1130,44 @@ export function App() {
       }
       await window.mrga?.hidePost(post.fullname, true)
     },
-    [closeThread]
+    [cancelPendingArrowOpen, closeThread]
   )
 
   const handleHideReadPosts = useCallback(
     async (readPosts: RedditPost[]) => {
       if (readPosts.length === 0) return
+      cancelPendingArrowOpen()
       const ids = readPosts.map((p) => p.id)
       const idSet = new Set(ids)
+      const curSelected = selectedIdRef.current
+      if (curSelected && idSet.has(curSelected)) {
+        const list = visiblePostsRef.current
+        const idx = list.findIndex((p) => p.id === curSelected)
+        let neighbor: RedditPost | null = null
+        if (idx >= 0) {
+          for (let i = idx + 1; i < list.length; i += 1) {
+            if (!idSet.has(list[i].id)) {
+              neighbor = list[i]
+              break
+            }
+          }
+          if (!neighbor) {
+            for (let i = idx - 1; i >= 0; i -= 1) {
+              if (!idSet.has(list[i].id)) {
+                neighbor = list[i]
+                break
+              }
+            }
+          }
+        }
+        setSelectedPostId(neighbor?.id ?? null)
+      }
       setState((prev) => {
         const hiddenPostIds = recordHiddenPostIds(prev.settings.hiddenPostIds, ids)
         window.mrga?.updateSettings({ hiddenPostIds })
         return { ...prev, settings: { ...prev.settings, hiddenPostIds } }
       })
+      feedCacheRef.current.invalidateSection('hidden')
       setHiddenUndoStack((prev) =>
         [
           ...prev,
@@ -873,15 +1182,17 @@ export function App() {
         true
       )
     },
-    [closeThread]
+    [cancelPendingArrowOpen, closeThread]
   )
 
   const handleUnhidePost = useCallback(async (post: RedditPost) => {
+    cancelPendingArrowOpen()
     setState((prev) => {
       const hiddenPostIds = removeHiddenPostId(prev.settings.hiddenPostIds, post.id)
       window.mrga?.updateSettings({ hiddenPostIds })
       return { ...prev, settings: { ...prev.settings, hiddenPostIds } }
     })
+    feedCacheRef.current.invalidateSection('hidden')
     setHiddenUndoStack((prev) =>
       prev
         .map((entry) => ({ items: entry.items.filter((i) => i.id !== post.id) }))
@@ -894,7 +1205,7 @@ export function App() {
       }
     }
     await window.mrga?.hidePost(post.fullname, false)
-  }, [closeThread])
+  }, [cancelPendingArrowOpen, closeThread])
 
   const handleUndoHide = useCallback(async () => {
     const stack = hiddenUndoStackRef.current
@@ -908,6 +1219,7 @@ export function App() {
       window.mrga?.updateSettings({ hiddenPostIds })
       return { ...prev, settings: { ...prev.settings, hiddenPostIds } }
     })
+    feedCacheRef.current.invalidateSection('hidden')
     await hidePostsBatched(
       entry.items.map((i) => i.fullname),
       false
@@ -934,6 +1246,16 @@ export function App() {
     const nextLikes = dir === 1 ? true : dir === -1 ? false : null
 
     const revert = () => {
+      feedCacheRef.current.updatePost(post.id, (p) => ({
+        ...p,
+        likes: prevLikes,
+        score: prevScore
+      }))
+      threadCacheRef.current.updatePost(post.id, (p) => ({
+        ...p,
+        likes: prevLikes,
+        score: prevScore
+      }))
       setPosts((prev) =>
         prev.map((p) => (p.id === post.id ? { ...p, likes: prevLikes, score: prevScore } : p))
       )
@@ -944,6 +1266,17 @@ export function App() {
       )
     }
 
+    feedCacheRef.current.updatePost(post.id, (p) => ({
+      ...p,
+      likes: nextLikes,
+      score: p.score + delta
+    }))
+    feedCacheRef.current.invalidateSection('upvoted')
+    threadCacheRef.current.updatePost(post.id, (p) => ({
+      ...p,
+      likes: nextLikes,
+      score: p.score + delta
+    }))
     setPosts((prev) =>
       prev.map((p) => (p.id === post.id ? { ...p, likes: nextLikes, score: p.score + delta } : p))
     )
@@ -964,11 +1297,16 @@ export function App() {
   const handleSavePost = useCallback(async (post: RedditPost, saved: boolean) => {
     const prevSaved = post.saved
     const revert = () => {
+      feedCacheRef.current.updatePost(post.id, (p) => ({ ...p, saved: prevSaved }))
+      threadCacheRef.current.updatePost(post.id, (p) => ({ ...p, saved: prevSaved }))
       setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, saved: prevSaved } : p)))
       setActiveThread((prev) =>
         prev && prev.post.id === post.id ? { ...prev, post: { ...prev.post, saved: prevSaved } } : prev
       )
     }
+    feedCacheRef.current.updatePost(post.id, (p) => ({ ...p, saved }))
+    feedCacheRef.current.invalidateSection('saved')
+    threadCacheRef.current.updatePost(post.id, (p) => ({ ...p, saved }))
     setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, saved } : p)))
     setActiveThread((prev) =>
       prev && prev.post.id === post.id ? { ...prev, post: { ...prev.post, saved } } : prev
@@ -987,8 +1325,20 @@ export function App() {
     const prevVal = prevLikes === true ? 1 : prevLikes === false ? -1 : 0
     const delta = dir - prevVal
     const nextLikes = dir === 1 ? true : dir === -1 ? false : null
+    const cachedPermalink = activePermalinkRef.current
+    const cachedSort = activeThreadRef.current?.sort
 
     const revert = () => {
+      if (cachedPermalink && cachedSort) {
+        threadCacheRef.current.updateThread(cachedPermalink, cachedSort, (th) => ({
+          ...th,
+          comments: updateCommentInTree(th.comments, comment.id, (c) => ({
+            ...c,
+            likes: prevLikes,
+            score: prevScore
+          }))
+        }))
+      }
       setActiveThread((prev) =>
         prev
           ? {
@@ -1003,6 +1353,16 @@ export function App() {
       )
     }
 
+    if (cachedPermalink && cachedSort) {
+      threadCacheRef.current.updateThread(cachedPermalink, cachedSort, (th) => ({
+        ...th,
+        comments: updateCommentInTree(th.comments, comment.id, (c) => ({
+          ...c,
+          likes: nextLikes,
+          score: c.score + delta
+        }))
+      }))
+    }
     setActiveThread((prev) =>
       prev
         ? {
@@ -1029,7 +1389,11 @@ export function App() {
       if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
       const res = await bridge.submitComment(parentFullname, text)
       if (res.ok && activePermalinkRef.current) {
-        void loadThread(activePermalinkRef.current, commentSort, { commentsOnly: true })
+        threadCacheRef.current.invalidatePermalink(activePermalinkRef.current)
+        void loadThread(activePermalinkRef.current, commentSort, {
+          commentsOnly: true,
+          forceRefresh: true
+        })
       }
       return res
     },
@@ -1041,6 +1405,17 @@ export function App() {
     if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
     const res = await bridge.editComment(fullname, text)
     if (res.ok) {
+      const cachedPermalink = activePermalinkRef.current
+      const cachedSort = activeThreadRef.current?.sort
+      if (cachedPermalink && cachedSort) {
+        threadCacheRef.current.updateThread(cachedPermalink, cachedSort, (th) => ({
+          ...th,
+          comments: updateCommentByFullname(th.comments, fullname, (c) => ({
+            ...c,
+            body: text
+          }))
+        }))
+      }
       setActiveThread((prev) =>
         prev
           ? {
@@ -1061,6 +1436,14 @@ export function App() {
     if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
     const res = await bridge.deleteThing(fullname)
     if (res.ok) {
+      const cachedPermalink = activePermalinkRef.current
+      const cachedSort = activeThreadRef.current?.sort
+      if (cachedPermalink && cachedSort) {
+        threadCacheRef.current.updateThread(cachedPermalink, cachedSort, (th) => ({
+          ...th,
+          comments: deleteCommentByFullname(th.comments, fullname)
+        }))
+      }
       setActiveThread((prev) =>
         prev
           ? {
@@ -1101,10 +1484,11 @@ export function App() {
       }
       setActiveThread((prev) => {
         if (!prev || prev.post.id !== current.post.id) return prev
+        let nextThread: ThreadResult
         if (isRoot) {
           const existingIds = new Set(prev.comments.map((c) => c.id))
           const appended = loaded.filter((c) => !existingIds.has(c.id))
-          return {
+          nextThread = {
             ...prev,
             comments: [...prev.comments, ...appended],
             moreComments:
@@ -1112,11 +1496,14 @@ export function App() {
                 ? { ...more, children: remaining, count: remaining.length }
                 : undefined
           }
+        } else {
+          nextThread = {
+            ...prev,
+            comments: mergeLoadedMoreComments(prev.comments, more.parentFullname, loaded, remaining)
+          }
         }
-        return {
-          ...prev,
-          comments: mergeLoadedMoreComments(prev.comments, more.parentFullname, loaded, remaining)
-        }
+        threadCacheRef.current.set(nextThread.post.permalink, nextThread.sort, nextThread)
+        return nextThread
       })
       return { ok: true }
     },
@@ -1127,6 +1514,9 @@ export function App() {
     const now = Date.now()
     if (now - lastRefreshAtRef.current < 150) return
     lastRefreshAtRef.current = now
+    threadCacheRef.current.clear()
+    feedCacheRef.current.clear()
+    forceFeedRefreshRef.current = true
     const cur = stateRef.current
     if (cur.authRequired || cur.modernOverlayUrl) {
       window.mrga?.refreshFeed()
@@ -1151,11 +1541,14 @@ export function App() {
     const bridge = window.mrga
     if (!bridge) {
       setState((prev) => ({ ...prev, accountLoading: false }))
+      setStateHydrated(true)
       return
     }
     let mounted = true
     bridge.getState().then((snapshot) => {
-      if (mounted) setState(snapshot)
+      if (!mounted) return
+      setState(snapshot)
+      setStateHydrated(true)
     })
     const offState = bridge.onStateUpdated((snapshot) => {
       if (!mounted) return
@@ -1193,21 +1586,36 @@ export function App() {
         else if (activePermalinkRef.current || activeInboxItemRef.current) closeThread()
       }
     })
+    const offProgress = bridge.onTranslationProgress?.((ev) => {
+      if (mounted) setTranslationProgress(ev)
+    })
     return () => {
       mounted = false
       offState()
       offCmd()
+      offProgress?.()
     }
   }, [closeThread, triggerRefresh])
 
   const closeModal = useCallback(() => setModal('none'), [])
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    setSystemPrefersDark(mq.matches)
+    const onChange = (event: MediaQueryListEvent) => setSystemPrefersDark(event.matches)
+    mq.addEventListener?.('change', onChange)
+    return () => mq.removeEventListener?.('change', onChange)
+  }, [])
+
+  const effectiveTheme = resolveEffectiveTheme(state.settings.theme, systemPrefersDark)
+
+  useEffect(() => {
     const root = document.documentElement
     const prevTheme = root.getAttribute('data-theme')
-    if (prevTheme && prevTheme !== state.settings.theme) {
+    if (prevTheme && prevTheme !== effectiveTheme) {
       root.classList.add('is-theme-switching')
-      root.setAttribute('data-theme', state.settings.theme)
+      root.setAttribute('data-theme', effectiveTheme)
       void root.offsetHeight
       const rafId = window.requestAnimationFrame(() => {
         root.classList.remove('is-theme-switching')
@@ -1217,9 +1625,9 @@ export function App() {
         root.classList.remove('is-theme-switching')
       }
     }
-    root.setAttribute('data-theme', state.settings.theme)
+    root.setAttribute('data-theme', effectiveTheme)
     return undefined
-  }, [state.settings.theme])
+  }, [effectiveTheme])
 
   useEffect(() => {
     const onFsChange = () => {
@@ -1289,9 +1697,15 @@ export function App() {
     if (!advanceSelectionAfterAppendRef.current) return
     const curIdx = visiblePosts.findIndex((p) => p.id === selectedIdRef.current)
     if (curIdx >= 0 && curIdx + 1 < visiblePosts.length) {
+      const shouldOpen = advanceOpenAfterAppendRef.current
       advanceSelectionAfterAppendRef.current = false
+      advanceOpenAfterAppendRef.current = false
       const next = visiblePosts[curIdx + 1]
-      setSelectedPostId(next.id)
+      if (shouldOpen) {
+        openPost(next)
+      } else {
+        setSelectedPostId(next.id)
+      }
       window.requestAnimationFrame(() => {
         document
           .querySelector(`[data-post-id="${next.id}"]`)
@@ -1301,8 +1715,9 @@ export function App() {
     }
     if (!loadingMore && (!after || loadMoreError)) {
       advanceSelectionAfterAppendRef.current = false
+      advanceOpenAfterAppendRef.current = false
     }
-  }, [visiblePosts, loadingMore, after, loadMoreError])
+  }, [visiblePosts, loadingMore, after, loadMoreError, openPost])
 
   useEffect(() => {
     const onResize = () => {
@@ -1315,17 +1730,26 @@ export function App() {
 
   const normalizedCustomFeedPath =
     state.activeCustomFeed?.path?.trim().replace(/^\/+|\/+$/g, '').toLowerCase() ?? ''
+  const needsAccountForFeed =
+    state.activeSection === 'saved' ||
+    state.activeSection === 'upvoted' ||
+    state.activeSection === 'hidden' ||
+    state.activeSection === 'history' ||
+    state.activeSection === 'inbox'
+  const feedWaitForAccount = needsAccountForFeed ? state.accountLoading : false
+  const feedAccountKey = needsAccountForFeed ? (state.account.username ?? '') : ''
 
-  // Trigger structured feed fetch
+  // Trigger structured feed fetch (public/Home feeds start in parallel with account loading)
   useEffect(() => {
-    if (!window.mrga) return
-    if (state.authRequired || state.accountLoading) return
+    if (!window.mrga || !stateHydrated) return
+    if (state.authRequired || feedWaitForAccount) return
     if (state.modernOverlayUrl || state.activeUser) return
     void loadFeed({ inboxFilter })
   }, [
+    stateHydrated,
     state.authRequired,
-    state.accountLoading,
-    state.account.loggedIn,
+    feedWaitForAccount,
+    feedAccountKey,
     state.activeSection,
     state.activeSubreddit,
     state.activeFlair,
@@ -1338,6 +1762,49 @@ export function App() {
     inboxFilter,
     feedNonce,
     loadFeed
+  ])
+
+  // Politely prefetch the next post's comments after the active thread finishes loading
+  useEffect(() => {
+    if (!window.mrga) return
+    if (!activePostId || threadStatus !== 'ready' || commentsLoading) return
+    if (state.activeUser || state.activeSection === 'inbox') return
+    if (Date.now() < rateLimitedUntilRef.current) return
+    const idx = visiblePosts.findIndex((p) => p.id === activePostId)
+    const nextPost = idx >= 0 ? visiblePosts[idx + 1] : null
+    if (!nextPost || threadCacheRef.current.get(nextPost.permalink, commentSort)) return
+
+    const targetPermalink = nextPost.permalink
+    const targetSort = commentSort
+    let canceled = false
+    const timer = window.setTimeout(() => {
+      if (canceled || Date.now() < rateLimitedUntilRef.current) return
+      window.mrga
+        ?.fetchThread(targetPermalink, targetSort, true)
+        .then((res) => {
+          if (!canceled && res) {
+            threadCacheRef.current.set(targetPermalink, res.sort, res)
+          }
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err ?? '')
+          if (msg.includes('429')) {
+            rateLimitedUntilRef.current = Date.now() + 60_000
+          }
+        })
+    }, 450)
+    return () => {
+      canceled = true
+      window.clearTimeout(timer)
+    }
+  }, [
+    activePostId,
+    threadStatus,
+    commentsLoading,
+    commentSort,
+    visiblePosts,
+    state.activeUser,
+    state.activeSection
   ])
 
   // Trigger user profile fetch
@@ -1465,8 +1932,81 @@ export function App() {
       const list = visiblePostsRef.current
       if (list.length === 0) return
 
+      if (key === 'ArrowDown' || key === 'ArrowUp') {
+        if (event.shiftKey || document.fullscreenElement) return
+        const role = target?.getAttribute?.('role')
+        if (role === 'separator' || role === 'slider') return
+        const detailOpen = Boolean(activePermalinkRef.current || activeInboxItemRef.current)
+        if (detailOpen && (stateRef.current.focusMode || isNarrowRef.current)) return
+        const activeEl = document.activeElement as HTMLElement | null
+        if (
+          target?.closest?.('.mrga-thread-pane') ||
+          activeEl?.closest?.('.mrga-thread-pane') ||
+          lastInteractionInThreadRef.current
+        ) {
+          return
+        }
+        event.preventDefault()
+        const currentId = selectedIdRef.current ?? activePostIdRef.current
+        const idx = list.findIndex((p) => p.id === currentId)
+        const nextIdx =
+          key === 'ArrowDown'
+            ? idx < 0
+              ? 0
+              : Math.min(list.length - 1, idx + 1)
+            : idx < 0
+              ? 0
+              : Math.max(0, idx - 1)
+        const nextPost = list[nextIdx]
+        setSelectedPostId(nextPost.id)
+        document
+          .querySelector(`[data-post-id="${nextPost.id}"]`)
+          ?.scrollIntoView?.({ block: 'nearest' })
+
+        if (key === 'ArrowUp') {
+          advanceSelectionAfterAppendRef.current = false
+          advanceOpenAfterAppendRef.current = false
+        } else {
+          const wasAtEnd = idx === list.length - 1
+          if (nextIdx >= list.length - 3) {
+            handleLoadMore()
+          }
+          if (nextIdx === list.length - 1) {
+            if (wasAtEnd && (afterRef.current || loadingMoreRef.current)) {
+              advanceSelectionAfterAppendRef.current = true
+              advanceOpenAfterAppendRef.current = true
+            }
+            window.requestAnimationFrame(() => {
+              document
+                .querySelector('.mrga-load-more')
+                ?.scrollIntoView?.({ block: 'nearest' })
+            })
+          }
+        }
+
+        if (nextPost.id === activePostIdRef.current) {
+          cancelPendingArrowOpen()
+          return
+        }
+        const now = Date.now()
+        const isRapid = event.repeat || now - lastArrowNavAtRef.current < 180
+        lastArrowNavAtRef.current = now
+        cancelPendingArrowOpen()
+        if (!isRapid) {
+          openPost(nextPost)
+        } else {
+          arrowOpenTimerRef.current = window.setTimeout(() => {
+            arrowOpenTimerRef.current = null
+            openPost(nextPost)
+          }, 160)
+        }
+        return
+      }
+
       if (key === 'j' || key === 'k') {
         event.preventDefault()
+        cancelPendingArrowOpen()
+        advanceOpenAfterAppendRef.current = false
         const idx = list.findIndex((p) => p.id === selectedIdRef.current)
         const nextIdx =
           key === 'j'
@@ -1511,6 +2051,7 @@ export function App() {
       } else if (key === 's') {
         void handleSavePost(currentPost, !currentPost.saved)
       } else if (key === 'h') {
+        cancelPendingArrowOpen()
         if (stateRef.current.activeSection === 'hidden') {
           void handleUnhidePost(currentPost)
         } else {
@@ -1529,12 +2070,24 @@ export function App() {
         handleGoBack()
       }
     }
+    const onPointerDown = (event: PointerEvent) => {
+      const el = event.target as HTMLElement | null
+      if (el?.closest?.('.mrga-thread-pane')) {
+        if (activePermalinkRef.current || activeInboxItemRef.current) {
+          lastInteractionInThreadRef.current = true
+        }
+      } else if (el?.closest?.('.mrga-feed-pane')) {
+        lastInteractionInThreadRef.current = false
+      }
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('mouseup', onMouseUp)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('mouseup', onMouseUp)
     }
-  }, [closeThread, handleGoBack, handleHidePost, handleLoadMore, handleSavePost, handleUndoHide, handleUnhidePost, handleVotePost, openPost, triggerRefresh, updateSettings])
+  }, [cancelPendingArrowOpen, closeThread, handleGoBack, handleHidePost, handleLoadMore, handleSavePost, handleUndoHide, handleUnhidePost, handleVotePost, openPost, triggerRefresh, updateSettings])
 
   useEffect(() => {
     if (!dragging) return
@@ -1543,7 +2096,10 @@ export function App() {
       if (!rect) return
       const usable = rect.width - DEFAULT_SPLITTER_WIDTH
       if (usable <= 0) return
-      const ratio = (event.clientX - rect.left) / usable
+      const swapped = stateRef.current.settings.paneOrder === 'feed-right'
+      const ratio = swapped
+        ? (rect.right - event.clientX) / usable
+        : (event.clientX - rect.left) / usable
       const clamped = Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, Number(ratio.toFixed(3))))
       dragSplitRatioRef.current = clamped
       setState((prev) => ({ ...prev, settings: { ...prev.settings, splitRatio: clamped } }))
@@ -1575,7 +2131,7 @@ export function App() {
     !state.activeUser
   const showSortBar =
     !isInbox &&
-    !state.activeQuery &&
+    (!state.activeQuery || Boolean(state.activeSubreddit)) &&
     !state.activeUser &&
     state.activeSection !== 'saved' &&
     state.activeSection !== 'upvoted' &&
@@ -1694,6 +2250,8 @@ export function App() {
   }, [])
 
   const handleSignOut = useCallback(() => {
+    threadCacheRef.current.clear()
+    feedCacheRef.current.clear()
     setModal('none')
     setPosts([])
     setInboxItems([])
@@ -1884,15 +2442,88 @@ export function App() {
     [handleToggleSubscription]
   )
 
+  const handleExportSettings = useCallback(async () => {
+    const bridge = window.mrga
+    if (!bridge?.exportSettings) return { ok: false, error: 'Bridge unavailable.' }
+    return bridge.exportSettings()
+  }, [])
+
+  const handleImportSettings = useCallback(async () => {
+    const bridge = window.mrga
+    if (!bridge?.importSettings) return { ok: false, error: 'Bridge unavailable.' }
+    const res = await bridge.importSettings()
+    if (res.ok && res.settings) {
+      setState((prev) => ({ ...prev, settings: res.settings! }))
+    }
+    return res
+  }, [])
+
+  const handleCreateSavedFolder = useCallback(
+    (name: string) => {
+      const savedFolders = addSavedFolder(stateRef.current.settings.savedFolders, name)
+      updateSettings({ savedFolders })
+    },
+    [updateSettings]
+  )
+
+  const handleDeleteSavedFolder = useCallback(
+    (name: string) => {
+      const next = deleteSavedFolder(
+        stateRef.current.settings.savedFolders,
+        stateRef.current.settings.savedItemFolders,
+        name
+      )
+      setActiveSavedFolder((prev) =>
+        prev && prev.toLowerCase() === name.trim().toLowerCase() ? null : prev
+      )
+      updateSettings(next)
+    },
+    [updateSettings]
+  )
+
+  const handleTogglePostFolder = useCallback(
+    (postId: string, folder: string) => {
+      const next = toggleSavedItemFolder(
+        stateRef.current.settings.savedFolders,
+        stateRef.current.settings.savedItemFolders,
+        postId,
+        folder
+      )
+      updateSettings(next)
+    },
+    [updateSettings]
+  )
+
+  const handleTranslateText = useCallback(async (text: string) => {
+    const bridge = window.mrga
+    if (!bridge?.translateText) return { ok: false, error: 'Translation unavailable.' }
+    return bridge.translateText(text, stateRef.current.settings.translationTarget)
+  }, [])
+
+  const handleGetTranslationCache = useCallback(async () => {
+    const bridge = window.mrga
+    if (!bridge?.getTranslationCache) return { downloadedPairs: [], totalBytes: 0 }
+    return bridge.getTranslationCache()
+  }, [])
+
+  const handleClearTranslationCache = useCallback(async () => {
+    const bridge = window.mrga
+    if (!bridge?.clearTranslationCache) return { ok: false, error: 'Bridge unavailable.' }
+    return bridge.clearTranslationCache()
+  }, [])
+
   const handleRetryComments = useCallback(() => {
     if (activePermalinkRef.current) {
-      void loadThread(activePermalinkRef.current, commentSort, { commentsOnly: true })
+      void loadThread(activePermalinkRef.current, commentSort, {
+        commentsOnly: true,
+        forceRefresh: true
+      })
     }
   }, [commentSort, loadThread])
 
   const handleRetryThread = useCallback(() => {
     if (activePermalinkRef.current) {
-      void loadThread(activePermalinkRef.current, commentSort)
+      void loadThread(activePermalinkRef.current, commentSort, { forceRefresh: true })
     }
   }, [commentSort, loadThread])
 
@@ -1942,13 +2573,84 @@ export function App() {
     !(state.focusMode && Boolean(activePermalink))
   const showThreadPane = showNativeSplit && (!isNarrow || hasDetailOpen)
   const showSplitter = showFeedPane && showThreadPane && !isNarrow
+  const isSwapped = state.settings.paneOrder === 'feed-right'
 
-  const backTarget = resolveBackTarget(feedHistory, getCurrentFeedLocation(state)).target
+  const handleToggleVideoMuted = useCallback(
+    () => updateSettings({ videoMuted: !stateRef.current.settings.videoMuted }),
+    [updateSettings]
+  )
+  const handleToggleSidebar = useCallback(
+    () => updateSettings({ sidebarCollapsed: !stateRef.current.settings.sidebarCollapsed }),
+    [updateSettings]
+  )
+  const handleOpenQuickSwitcher = useCallback(() => setModal('switcher'), [])
+  const handleToggleModern = useCallback(() => {
+    if (stateRef.current.modernOverlayUrl) {
+      window.mrga?.closeModern()
+    } else {
+      window.mrga?.openModern(
+        activePermalinkRef.current
+          ? `https://old.reddit.com${activePermalinkRef.current}`
+          : stateRef.current.feedUrl
+      )
+    }
+  }, [])
+  const handleToggleShortcuts = useCallback(
+    () => setModal((m) => (m === 'shortcuts' ? 'none' : 'shortcuts')),
+    []
+  )
+  const handleToggleSettings = useCallback(
+    () => setModal((m) => (m === 'settings' ? 'none' : 'settings')),
+    []
+  )
+  const handleDismissUpdate = useCallback(() => setUpdateDismissed(true), [])
+  const handleSelectSectionRoot = useCallback(
+    (section: NavSection) => handleSelectSection(section, { asRoot: true }),
+    [handleSelectSection]
+  )
+  const handleSelectSubredditRoot = useCallback(
+    (sub: string) => handleSelectSubreddit(sub, { asRoot: true }),
+    [handleSelectSubreddit]
+  )
+  const handleSelectCustomFeedRoot = useCallback(
+    (feed: RedditCustomFeed) => handleSelectCustomFeed(feed, { asRoot: true }),
+    [handleSelectCustomFeed]
+  )
+  const handleOpenCreateCustomFeed = useCallback(() => {
+    setEditingCustomFeedPath(null)
+    setModal('custom-feed')
+  }, [])
+  const handleOpenManageCustomFeed = useCallback((feed: RedditCustomFeed) => {
+    setEditingCustomFeedPath(feed.path)
+    setModal('custom-feed')
+  }, [])
+  const handleOpenAddSubreddit = useCallback(() => setModal('add-subreddit'), [])
+  const handleToggleFavoriteSub = useCallback((sub: string) => {
+    window.mrga?.toggleFavorite(sub)
+  }, [])
+  const handleOpenSignIn = useCallback(() => {
+    window.mrga?.openSignIn()
+  }, [])
+  const handleRetryProfile = useCallback(() => setProfileNonce((n) => n + 1), [])
+  const handleOpenSubredditInfoModal = useCallback(() => setModal('subreddit-info'), [])
+  const handleSearchInActiveSubreddit = useCallback(
+    (q: string) => handleSearch(q, stateRef.current.activeSubreddit),
+    [handleSearch]
+  )
+  const handleSelectFlairBound = useCallback(
+    (flair: string | null) => handleSelectFlair(flair),
+    [handleSelectFlair]
+  )
+
+  const backTarget = useMemo(
+    () => resolveBackTarget(feedHistory, getCurrentFeedLocation(state)).target,
+    [feedHistory, state]
+  )
 
   return (
     <div
       className={`mrga-app platform-${state.platform}${dragging ? ' is-dragging' : ''}`}
-      data-theme={state.settings.theme}
+      data-theme={effectiveTheme}
     >
       <TopBar
         sidebarCollapsed={state.settings.sidebarCollapsed}
@@ -1958,23 +2660,14 @@ export function App() {
         videoMuted={state.settings.videoMuted}
         platform={state.platform}
         updateInfo={updateDismissed ? null : state.updateInfo}
-        onDismissUpdate={() => setUpdateDismissed(true)}
+        onDismissUpdate={handleDismissUpdate}
         onOpenUpdate={handleOpenExternal}
-        onToggleVideoMuted={() =>
-          updateSettings({ videoMuted: !state.settings.videoMuted })
-        }
-        onToggleSidebar={() => updateSettings({ sidebarCollapsed: !state.settings.sidebarCollapsed })}
-        onOpenQuickSwitcher={() => setModal('switcher')}
-        onToggleModern={() => {
-          if (state.modernOverlayUrl) window.mrga?.closeModern()
-          else {
-            window.mrga?.openModern(
-              activePermalink ? `https://old.reddit.com${activePermalink}` : state.feedUrl
-            )
-          }
-        }}
-        onOpenShortcuts={() => setModal((m) => (m === 'shortcuts' ? 'none' : 'shortcuts'))}
-        onOpenSettings={() => setModal((m) => (m === 'settings' ? 'none' : 'settings'))}
+        onToggleVideoMuted={handleToggleVideoMuted}
+        onToggleSidebar={handleToggleSidebar}
+        onOpenQuickSwitcher={handleOpenQuickSwitcher}
+        onToggleModern={handleToggleModern}
+        onOpenShortcuts={handleToggleShortcuts}
+        onOpenSettings={handleToggleSettings}
       />
 
       <div className="mrga-workspace">
@@ -1986,20 +2679,14 @@ export function App() {
           favorites={state.settings.favorites}
           account={state.account}
           accountLoading={state.accountLoading}
-          onSelectSection={(section) => handleSelectSection(section, { asRoot: true })}
-          onSelectSubreddit={(sub) => handleSelectSubreddit(sub, { asRoot: true })}
-          onSelectCustomFeed={(feed) => handleSelectCustomFeed(feed, { asRoot: true })}
-          onCreateCustomFeed={() => {
-            setEditingCustomFeedPath(null)
-            setModal('custom-feed')
-          }}
-          onManageCustomFeed={(feed) => {
-            setEditingCustomFeedPath(feed.path)
-            setModal('custom-feed')
-          }}
-          onAddSubreddit={() => setModal('add-subreddit')}
-          onToggleFavorite={(sub) => window.mrga?.toggleFavorite(sub)}
-          onSignIn={() => window.mrga?.openSignIn()}
+          onSelectSection={handleSelectSectionRoot}
+          onSelectSubreddit={handleSelectSubredditRoot}
+          onSelectCustomFeed={handleSelectCustomFeedRoot}
+          onCreateCustomFeed={handleOpenCreateCustomFeed}
+          onManageCustomFeed={handleOpenManageCustomFeed}
+          onAddSubreddit={handleOpenAddSubreddit}
+          onToggleFavorite={handleToggleFavoriteSub}
+          onSignIn={handleOpenSignIn}
         />
 
         <main className="mrga-main" ref={mainRef} aria-label="Reddit workspace">
@@ -2012,7 +2699,7 @@ export function App() {
           )}
 
           {showNativeSplit && (
-            <div className="mrga-split-layout">
+            <div className={`mrga-split-layout${isSwapped ? ' is-swapped' : ''}`}>
               {showFeedPane && (
                 <div
                   className={`mrga-split-feed${showSplitter ? '' : ' is-solo'}`}
@@ -2024,6 +2711,7 @@ export function App() {
                       tab={state.activeUserTab}
                       profile={userProfile}
                       density={state.settings.density}
+                      fontScale={state.settings.fontScale}
                       loading={profileLoading}
                       loadingMore={profileLoadingMore}
                       error={profileError}
@@ -2037,7 +2725,7 @@ export function App() {
                       onOpenThreadByPermalink={openThreadByPermalink}
                       onOpenLink={handleOpenLink}
                       onLoadMore={handleLoadMoreProfile}
-                      onRetry={() => setProfileNonce((n) => n + 1)}
+                      onRetry={handleRetryProfile}
                       onRefresh={triggerRefresh}
                     />
                   ) : (
@@ -2046,6 +2734,7 @@ export function App() {
                       items={visiblePosts}
                       inboxItems={inboxItems}
                       isInbox={isInbox}
+                      isSavedSection={isSavedSection}
                       isHiddenSection={state.activeSection === 'hidden'}
                       isPersonalSection={
                         state.activeSection === 'saved' ||
@@ -2054,11 +2743,23 @@ export function App() {
                         state.activeSection === 'history'
                       }
                       isSearch={Boolean(state.activeQuery)}
+                      savedFolders={state.settings.savedFolders}
+                      savedItemFolders={state.settings.savedItemFolders}
+                      savedSearchQuery={savedSearchQuery}
+                      activeSavedFolder={activeSavedFolder}
+                      savedTotalCount={posts.length}
+                      savedFolderCounts={savedFolderCounts}
+                      onChangeSavedSearch={setSavedSearchQuery}
+                      onSelectSavedFolder={setActiveSavedFolder}
+                      onCreateSavedFolder={handleCreateSavedFolder}
+                      onDeleteSavedFolder={handleDeleteSavedFolder}
+                      onTogglePostFolder={handleTogglePostFolder}
                       sort={state.feedSort}
                       timeRange={state.feedTimeRange}
                       activeFlair={state.activeFlair}
                       showSortBar={showSortBar}
                       density={state.settings.density}
+                      fontScale={state.settings.fontScale}
                       feedPreview={state.settings.feedPreview}
                       blurNsfw={state.settings.blurNsfw}
                       blurSpoilers={state.settings.blurSpoilers}
@@ -2068,7 +2769,13 @@ export function App() {
                       onResolveRedgifs={handleResolveRedgifs}
                       onInlinePlayingChange={setInlineFeedVideoActive}
                       readPostIds={readPostIdsSet}
-                      loading={feedLoading || (state.accountLoading && posts.length === 0 && inboxItems.length === 0)}
+                      loading={
+                        feedLoading ||
+                        (needsAccountForFeed &&
+                          state.accountLoading &&
+                          posts.length === 0 &&
+                          inboxItems.length === 0)
+                      }
                       loadingMore={loadingMore}
                       error={feedError}
                       loadMoreError={loadMoreError}
@@ -2101,9 +2808,21 @@ export function App() {
                       onMarkAllInboxRead={handleMarkAllInboxReadVoid}
                       onManageCustomFeed={handleManageActiveCustomFeed}
                       onOpenSubredditInfo={
-                        state.activeSubreddit ? () => setModal('subreddit-info') : undefined
+                        state.activeSubreddit ? handleOpenSubredditInfoModal : undefined
                       }
                       onRefresh={triggerRefresh}
+                      searchSubreddit={state.activeSubreddit}
+                      activeSearchQuery={
+                        state.activeSubreddit && state.activeQuery ? state.activeQuery : null
+                      }
+                      onSearchInSubreddit={
+                        state.activeSubreddit ? handleSearchInActiveSubreddit : undefined
+                      }
+                      onClearSubredditSearch={
+                        state.activeSubreddit && state.activeQuery
+                          ? handleClearSubredditSearch
+                          : undefined
+                      }
                       subscriptionState={activeSubscriptionState}
                       onToggleSubscription={handleToggleSubscriptionVoid}
                       backLabel={backTarget?.label ?? null}
@@ -2132,13 +2851,21 @@ export function App() {
                   onKeyDown={(event) => {
                     if (event.key === 'ArrowLeft') {
                       event.preventDefault()
+                      const delta = isSwapped ? 0.02 : -0.02
                       updateSettings({
-                        splitRatio: Math.max(MIN_SPLIT_RATIO, state.settings.splitRatio - 0.02)
+                        splitRatio: Math.min(
+                          MAX_SPLIT_RATIO,
+                          Math.max(MIN_SPLIT_RATIO, Number((state.settings.splitRatio + delta).toFixed(3)))
+                        )
                       })
                     } else if (event.key === 'ArrowRight') {
                       event.preventDefault()
+                      const delta = isSwapped ? -0.02 : 0.02
                       updateSettings({
-                        splitRatio: Math.min(MAX_SPLIT_RATIO, state.settings.splitRatio + 0.02)
+                        splitRatio: Math.min(
+                          MAX_SPLIT_RATIO,
+                          Math.max(MIN_SPLIT_RATIO, Number((state.settings.splitRatio + delta).toFixed(3)))
+                        )
                       })
                     } else if (event.key === 'Home') {
                       event.preventDefault()
@@ -2168,6 +2895,7 @@ export function App() {
                       blurSpoilers={state.settings.blurSpoilers}
                       videoAutoplay={state.settings.videoAutoplay}
                       videoMuted={state.settings.videoMuted}
+                      collapseAutoModerator={state.settings.collapseAutoModerator}
                       findRequestNonce={findRequestNonce}
                       isNarrow={isNarrow}
                       focusMode={state.focusMode}
@@ -2194,6 +2922,11 @@ export function App() {
                       onSaveMedia={handleSaveMedia}
                       onMarkInboxItemRead={handleMarkInboxItemReadVoid}
                       onResolveRedgifs={handleResolveRedgifs}
+                      savedFolders={state.settings.savedFolders}
+                      savedItemFolders={state.settings.savedItemFolders}
+                      onTogglePostFolder={handleTogglePostFolder}
+                      onTranslateText={handleTranslateText}
+                      translationProgress={translationProgress}
                     />
                   </ErrorBoundary>
                 </div>
@@ -2203,69 +2936,86 @@ export function App() {
         </main>
       </div>
 
-      <QuickSwitcher
-        open={modal === 'switcher'}
-        favorites={state.settings.favorites}
-        subreddits={state.account.subreddits}
-        customFeeds={state.account.customFeeds ?? []}
-        recentSubreddits={state.settings.recentSubreddits}
-        onSelectSubreddit={handleSelectSubreddit}
-        onSelectCustomFeed={handleSelectCustomFeed}
-        onSelectUser={handleSelectUser}
-        onOpenThread={openThreadByPermalink}
-        onSearchSubreddits={handleSearchSubreddits}
-        onSearch={handleSearch}
-        onClose={closeModal}
-      />
+      {modal === 'switcher' && (
+        <QuickSwitcher
+          open
+          activeSubreddit={state.activeSubreddit}
+          favorites={state.settings.favorites}
+          subreddits={state.account.subreddits}
+          customFeeds={state.account.customFeeds ?? []}
+          recentSubreddits={state.settings.recentSubreddits}
+          onSelectSubreddit={handleSelectSubreddit}
+          onSelectCustomFeed={handleSelectCustomFeed}
+          onSelectUser={handleSelectUser}
+          onOpenThread={openThreadByPermalink}
+          onSearchSubreddits={handleSearchSubreddits}
+          onSearch={handleSearch}
+          onClose={closeModal}
+        />
+      )}
 
-      <SettingsDrawer
-        open={modal === 'settings'}
-        settings={state.settings}
-        username={state.account.username}
-        onUpdateSettings={updateSettings}
-        onSignOut={state.account.loggedIn ? handleSignOut : undefined}
-        onClose={closeModal}
-      />
+      {modal === 'settings' && (
+        <SettingsDrawer
+          open
+          settings={state.settings}
+          username={state.account.username}
+          onUpdateSettings={updateSettings}
+          onExportSettings={handleExportSettings}
+          onImportSettings={handleImportSettings}
+          onGetTranslationCache={handleGetTranslationCache}
+          onClearTranslationCache={handleClearTranslationCache}
+          onSignOut={state.account.loggedIn ? handleSignOut : undefined}
+          onClose={closeModal}
+        />
+      )}
 
-      <ShortcutsModal open={modal === 'shortcuts'} onClose={closeModal} />
+      {modal === 'shortcuts' && <ShortcutsModal open onClose={closeModal} />}
 
-      <CustomFeedModal
-        open={modal === 'custom-feed'}
-        feed={editingCustomFeed}
-        onCreate={handleCreateCustomFeed}
-        onRename={handleUpdateCustomFeed}
-        onAddSubreddit={handleAddSubToCustomFeed}
-        onRemoveSubreddit={handleRemoveSubFromCustomFeed}
-        onDelete={handleDeleteCustomFeed}
-        onClose={closeModal}
-      />
+      {modal === 'custom-feed' && (
+        <CustomFeedModal
+          open
+          feed={editingCustomFeed}
+          onCreate={handleCreateCustomFeed}
+          onRename={handleUpdateCustomFeed}
+          onAddSubreddit={handleAddSubToCustomFeed}
+          onRemoveSubreddit={handleRemoveSubFromCustomFeed}
+          onDelete={handleDeleteCustomFeed}
+          onClose={closeModal}
+        />
+      )}
 
-      <AddSubredditModal
-        open={modal === 'add-subreddit'}
-        subscribedSubreddits={state.account.subreddits}
-        onSearch={handleSearchSubreddits}
-        onSubscribe={handleToggleSubscription}
-        onOpenSubreddit={handleSelectSubreddit}
-        onClose={closeModal}
-      />
+      {modal === 'add-subreddit' && (
+        <AddSubredditModal
+          open
+          subscribedSubreddits={state.account.subreddits}
+          onSearch={handleSearchSubreddits}
+          onSubscribe={handleToggleSubscription}
+          onOpenSubreddit={handleSelectSubreddit}
+          onClose={closeModal}
+        />
+      )}
 
-      <SubredditInfoModal
-        open={modal === 'subreddit-info'}
-        subreddit={state.activeSubreddit}
-        onFetchAbout={handleFetchSubredditAbout}
-        onSelectFlair={(flair) => handleSelectFlair(flair)}
-        onOpenLink={handleOpenLink}
-        onClose={closeModal}
-      />
+      {modal === 'subreddit-info' && (
+        <SubredditInfoModal
+          open
+          subreddit={state.activeSubreddit}
+          onFetchAbout={handleFetchSubredditAbout}
+          onSelectFlair={handleSelectFlairBound}
+          onOpenLink={handleOpenLink}
+          onClose={closeModal}
+        />
+      )}
 
-      <SubmitPostModal
-        open={modal === 'submit-post'}
-        defaultSubreddit={state.activeSubreddit}
-        onFetchAbout={handleFetchSubredditAbout}
-        onSubmit={handleSubmitPost}
-        onOpenLink={handleOpenLink}
-        onClose={closeModal}
-      />
+      {modal === 'submit-post' && (
+        <SubmitPostModal
+          open
+          defaultSubreddit={state.activeSubreddit}
+          onFetchAbout={handleFetchSubredditAbout}
+          onSubmit={handleSubmitPost}
+          onOpenLink={handleOpenLink}
+          onClose={closeModal}
+        />
+      )}
 
       {hiddenUndoStack.length > 0 && (() => {
         const latest = hiddenUndoStack[hiddenUndoStack.length - 1]

@@ -21,6 +21,7 @@ import type {
   UserProfileTab
 } from '../core/reddit-types'
 import type { MrgaSettings } from '../core/settings-store'
+import type { TranslationPair, TranslationTargetLang } from '../core/translation'
 import type { NavSection } from '../core/url-router'
 
 export interface FetchFeedRequest {
@@ -40,6 +41,44 @@ export interface ActiveThreadState {
   title: string
   status: ThreadStatus
   errorMessage: string | null
+}
+
+export interface SettingsExportResult {
+  ok: boolean
+  canceled?: boolean
+  path?: string
+  error?: string
+}
+
+export interface SettingsImportResult {
+  ok: boolean
+  canceled?: boolean
+  path?: string
+  settings?: MrgaSettings
+  error?: string
+}
+
+export interface TranslateTextResult {
+  ok: boolean
+  translatedText?: string
+  from?: 'en' | 'ru'
+  to?: 'en' | 'ru'
+  unchanged?: boolean
+  error?: string
+}
+
+export interface TranslationProgressEvent {
+  pair: TranslationPair
+  phase: 'downloading' | 'loading' | 'ready'
+  percent: number
+  receivedBytes?: number
+  totalBytes?: number
+}
+
+export interface TranslationCacheInfo {
+  bundledPairs?: TranslationPair[]
+  downloadedPairs: TranslationPair[]
+  totalBytes: number
 }
 
 export interface ShellStateSnapshot {
@@ -88,6 +127,12 @@ export const IPC = {
   OPEN_SIGN_IN: 'mrga:open-sign-in',
   SIGN_OUT: 'mrga:sign-out',
   UPDATE_SETTINGS: 'mrga:update-settings',
+  EXPORT_SETTINGS: 'mrga:export-settings',
+  IMPORT_SETTINGS: 'mrga:import-settings',
+  TRANSLATE_TEXT: 'mrga:translate-text',
+  TRANSLATION_PROGRESS: 'mrga:translation-progress',
+  GET_TRANSLATION_CACHE: 'mrga:get-translation-cache',
+  CLEAR_TRANSLATION_CACHE: 'mrga:clear-translation-cache',
   TOGGLE_FAVORITE: 'mrga:toggle-favorite',
   TOGGLE_FOCUS_MODE: 'mrga:toggle-focus-mode',
   SET_OVERLAY_OPEN: 'mrga:set-overlay-open',
@@ -143,7 +188,7 @@ export interface MrgaBridge {
   navigateSection: (section: NavSection) => Promise<void>
   navigateSubreddit: (subreddit: string) => Promise<void>
   navigateCustomFeed: (feed: RedditCustomFeed) => Promise<void>
-  navigateQuery: (query: string) => Promise<void>
+  navigateQuery: (query: string, subreddit?: string | null) => Promise<void>
   navigateUser: (username: string, tab?: UserProfileTab) => Promise<void>
   setUserTab: (tab: UserProfileTab) => Promise<void>
   setSort: (sort: FeedSort) => Promise<void>
@@ -158,12 +203,18 @@ export interface MrgaBridge {
   openSignIn: () => Promise<void>
   signOut: () => Promise<void>
   updateSettings: (partial: Partial<MrgaSettings>) => Promise<void>
+  exportSettings: () => Promise<SettingsExportResult>
+  importSettings: () => Promise<SettingsImportResult>
+  translateText: (text: string, target?: TranslationTargetLang) => Promise<TranslateTextResult>
+  onTranslationProgress: (callback: (event: TranslationProgressEvent) => void) => () => void
+  getTranslationCache: () => Promise<TranslationCacheInfo>
+  clearTranslationCache: () => Promise<{ ok: boolean; error?: string }>
   toggleFavorite: (subreddit: string) => Promise<void>
   toggleFocusMode: () => Promise<void>
   setOverlayOpen: (open: boolean) => Promise<void>
   refreshFeed: () => Promise<void>
   fetchFeed: (params?: FetchFeedRequest) => Promise<FeedPageResult>
-  fetchThread: (permalink: string, sort: CommentSort) => Promise<ThreadResult>
+  fetchThread: (permalink: string, sort: CommentSort, background?: boolean) => Promise<ThreadResult>
   fetchMoreComments: (
     linkFullname: string,
     children: string[],

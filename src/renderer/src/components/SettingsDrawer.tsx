@@ -8,6 +8,11 @@ import {
   normalizeTextFilter,
   type MrgaSettings
 } from '@core/settings-store'
+import type {
+  SettingsExportResult,
+  SettingsImportResult,
+  TranslationCacheInfo
+} from '../../../shared/ipc'
 import { useAnimatedPresence } from '../hooks/useAnimatedPresence'
 import { IconClose, IconLogOut } from './Icons'
 
@@ -16,6 +21,10 @@ export interface SettingsDrawerProps {
   settings: MrgaSettings
   username?: string | null
   onUpdateSettings: (partial: Partial<MrgaSettings>) => void
+  onExportSettings?: () => Promise<SettingsExportResult>
+  onImportSettings?: () => Promise<SettingsImportResult>
+  onGetTranslationCache?: () => Promise<TranslationCacheInfo>
+  onClearTranslationCache?: () => Promise<{ ok: boolean; error?: string }>
   onSignOut?: () => void
   onClose: () => void
 }
@@ -95,15 +104,39 @@ export function SettingsDrawer({
   settings,
   username = null,
   onUpdateSettings,
+  onExportSettings,
+  onImportSettings,
+  onGetTranslationCache,
+  onClearTranslationCache,
   onSignOut,
   onClose
 }: SettingsDrawerProps) {
   const { mounted, state } = useAnimatedPresence(open, 160)
   const [confirmSignOut, setConfirmSignOut] = useState(false)
+  const [backupBusy, setBackupBusy] = useState(false)
+  const [backupStatus, setBackupStatus] = useState<{ kind: 'ok' | 'error'; message: string } | null>(
+    null
+  )
+  const [translationCache, setTranslationCache] = useState<TranslationCacheInfo | null>(null)
+  const [clearingModels, setClearingModels] = useState(false)
+
+  useEffect(() => {
+    if (!open || !onGetTranslationCache) return
+    let cancelled = false
+    onGetTranslationCache()
+      .then((info) => {
+        if (!cancelled) setTranslationCache(info)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [open, onGetTranslationCache])
 
   useEffect(() => {
     if (!open) {
       setConfirmSignOut(false)
+      setBackupStatus(null)
       return
     }
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -150,9 +183,19 @@ export function SettingsDrawer({
               <div className="mrga-setting-row">
                 <div>
                   <div className="mrga-field-label">Theme</div>
-                  <p className="mrga-field-help">Obsidian Studio (Dark) or Editorial Paper (Light).</p>
+                  <p className="mrga-field-help">
+                    Follow system appearance, Obsidian Studio (Dark), or Editorial Paper (Light).
+                  </p>
                 </div>
                 <div className="mrga-segmented" role="group" aria-label="Theme mode">
+                  <button
+                    type="button"
+                    className="mrga-segmented-btn"
+                    aria-pressed={settings.theme === 'system'}
+                    onClick={() => onUpdateSettings({ theme: 'system' })}
+                  >
+                    Auto
+                  </button>
                   <button
                     type="button"
                     className="mrga-segmented-btn"
@@ -170,6 +213,25 @@ export function SettingsDrawer({
                     Light
                   </button>
                 </div>
+              </div>
+
+              <div className="mrga-setting-slider-row">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label className="mrga-field-label" htmlFor="mrga-font-scale">
+                    Font scale
+                  </label>
+                  <span className="mrga-option-meta">{Math.round(settings.fontScale * 100)}%</span>
+                </div>
+                <input
+                  id="mrga-font-scale"
+                  className="mrga-range"
+                  type="range"
+                  min={MIN_FONT_SCALE}
+                  max={MAX_FONT_SCALE}
+                  step={0.05}
+                  value={settings.fontScale}
+                  onChange={(event) => onUpdateSettings({ fontScale: Number(event.target.value) })}
+                />
               </div>
 
               <div className="mrga-setting-row">
@@ -224,23 +286,56 @@ export function SettingsDrawer({
                 </div>
               </div>
 
-              <div className="mrga-setting-slider-row">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <label className="mrga-field-label" htmlFor="mrga-font-scale">
-                    Font scale
-                  </label>
-                  <span className="mrga-option-meta">{Math.round(settings.fontScale * 100)}%</span>
+              <div className="mrga-setting-row">
+                <div>
+                  <div className="mrga-field-label">Pane order</div>
+                  <p className="mrga-field-help">
+                    Place the post list on the left or on the right.
+                  </p>
                 </div>
-                <input
-                  id="mrga-font-scale"
-                  className="mrga-range"
-                  type="range"
-                  min={MIN_FONT_SCALE}
-                  max={MAX_FONT_SCALE}
-                  step={0.05}
-                  value={settings.fontScale}
-                  onChange={(event) => onUpdateSettings({ fontScale: Number(event.target.value) })}
-                />
+                <div className="mrga-segmented" role="group" aria-label="Pane order">
+                  <button
+                    type="button"
+                    className="mrga-segmented-btn"
+                    aria-pressed={settings.paneOrder === 'feed-left'}
+                    onClick={() => onUpdateSettings({ paneOrder: 'feed-left' })}
+                  >
+                    Feed left
+                  </button>
+                  <button
+                    type="button"
+                    className="mrga-segmented-btn"
+                    aria-pressed={settings.paneOrder === 'feed-right'}
+                    onClick={() => onUpdateSettings({ paneOrder: 'feed-right' })}
+                  >
+                    Feed right
+                  </button>
+                </div>
+              </div>
+
+              <div className="mrga-setting-row">
+                <div>
+                  <div className="mrga-field-label">Hide sidebar by default</div>
+                  <p className="mrga-field-help">
+                    Start with the left navigation sidebar collapsed.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  className="mrga-btn mrga-switch-btn"
+                  aria-label="Hide sidebar by default"
+                  aria-checked={settings.sidebarDefaultCollapsed}
+                  onClick={() => {
+                    const next = !settings.sidebarDefaultCollapsed
+                    onUpdateSettings({
+                      sidebarDefaultCollapsed: next,
+                      sidebarCollapsed: next
+                    })
+                  }}
+                >
+                  {settings.sidebarDefaultCollapsed ? 'On' : 'Off'}
+                </button>
               </div>
 
               <div className="mrga-setting-row">
@@ -300,6 +395,62 @@ export function SettingsDrawer({
                 >
                   {settings.markReadOnScroll ? 'On' : 'Off'}
                 </button>
+              </div>
+
+              <div className="mrga-setting-row">
+                <div>
+                  <div className="mrga-field-label">Collapse AutoModerator</div>
+                  <p className="mrga-field-help">
+                    Automatically collapse AutoModerator comments when opening a thread.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  className="mrga-btn mrga-switch-btn"
+                  aria-label="Collapse AutoModerator"
+                  aria-checked={settings.collapseAutoModerator}
+                  onClick={() =>
+                    onUpdateSettings({ collapseAutoModerator: !settings.collapseAutoModerator })
+                  }
+                >
+                  {settings.collapseAutoModerator ? 'On' : 'Off'}
+                </button>
+              </div>
+
+              <div className="mrga-setting-row">
+                <div>
+                  <div className="mrga-field-label">Translate language</div>
+                  <p className="mrga-field-help">
+                    Target language for offline post and comment translation.
+                  </p>
+                </div>
+                <div className="mrga-segmented" role="group" aria-label="Translate language">
+                  <button
+                    type="button"
+                    className="mrga-segmented-btn"
+                    aria-pressed={settings.translationTarget === 'auto'}
+                    onClick={() => onUpdateSettings({ translationTarget: 'auto' })}
+                  >
+                    Auto
+                  </button>
+                  <button
+                    type="button"
+                    className="mrga-segmented-btn"
+                    aria-pressed={settings.translationTarget === 'ru'}
+                    onClick={() => onUpdateSettings({ translationTarget: 'ru' })}
+                  >
+                    RU
+                  </button>
+                  <button
+                    type="button"
+                    className="mrga-segmented-btn"
+                    aria-pressed={settings.translationTarget === 'en'}
+                    onClick={() => onUpdateSettings({ translationTarget: 'en' })}
+                  >
+                    EN
+                  </button>
+                </div>
               </div>
             </div>
           </section>
@@ -490,6 +641,139 @@ export function SettingsDrawer({
                   Clear
                 </button>
               </div>
+
+              {(onGetTranslationCache || onClearTranslationCache) && (
+                <div className="mrga-setting-row">
+                  <div>
+                    <div className="mrga-field-label">Translation models</div>
+                    <p className="mrga-field-help">
+                      {(() => {
+                        const bundled = translationCache?.bundledPairs ?? []
+                        const bundledLabel = bundled.map((p) => p.toUpperCase()).join(', ')
+                        const extraBytes = translationCache?.totalBytes ?? 0
+                        const extraMb = (extraBytes / (1024 * 1024)).toFixed(1)
+                        if (bundled.length > 0 && extraBytes === 0) {
+                          return `${bundledLabel} bundled (offline ready)`
+                        }
+                        if (bundled.length > 0 && extraBytes > 0) {
+                          return `${bundledLabel} bundled; extra cache ${extraMb} MB`
+                        }
+                        if (extraBytes > 0) {
+                          return `${translationCache!.downloadedPairs.map((p) => p.toUpperCase()).join(', ') || 'Cached'} (${extraMb} MB)`
+                        }
+                        return 'Not downloaded yet (downloads ~35 MB on first use).'
+                      })()}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="mrga-btn"
+                    disabled={
+                      clearingModels || !translationCache || translationCache.totalBytes === 0
+                    }
+                    onClick={async () => {
+                      if (!onClearTranslationCache) return
+                      setClearingModels(true)
+                      try {
+                        const res = await onClearTranslationCache()
+                        if (res.ok) {
+                          setTranslationCache((prev) => ({
+                            bundledPairs: prev?.bundledPairs ?? [],
+                            downloadedPairs: [],
+                            totalBytes: 0
+                          }))
+                        }
+                      } finally {
+                        setClearingModels(false)
+                      }
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+
+              {(onExportSettings || onImportSettings) && (
+                <div className="mrga-setting-row">
+                  <div>
+                    <div className="mrga-field-label">Settings backup</div>
+                    <p
+                      className={
+                        backupStatus?.kind === 'error' ? 'mrga-form-error' : 'mrga-field-help'
+                      }
+                      role={backupStatus ? 'status' : undefined}
+                    >
+                      {backupStatus
+                        ? backupStatus.message
+                        : 'Export or import preferences, favorites, filters, saved folders, and read/hidden history as JSON.'}
+                    </p>
+                  </div>
+                  <div className="mrga-backup-actions">
+                    {onExportSettings && (
+                      <button
+                        type="button"
+                        className="mrga-btn"
+                        disabled={backupBusy}
+                        onClick={async () => {
+                          setBackupBusy(true)
+                          setBackupStatus(null)
+                          try {
+                            const res = await onExportSettings()
+                            if (res.ok) {
+                              setBackupStatus({ kind: 'ok', message: 'Settings exported.' })
+                            } else if (!res.canceled) {
+                              setBackupStatus({
+                                kind: 'error',
+                                message: res.error || 'Could not export settings.'
+                              })
+                            }
+                          } catch {
+                            setBackupStatus({
+                              kind: 'error',
+                              message: 'Could not export settings.'
+                            })
+                          } finally {
+                            setBackupBusy(false)
+                          }
+                        }}
+                      >
+                        Export
+                      </button>
+                    )}
+                    {onImportSettings && (
+                      <button
+                        type="button"
+                        className="mrga-btn"
+                        disabled={backupBusy}
+                        onClick={async () => {
+                          setBackupBusy(true)
+                          setBackupStatus(null)
+                          try {
+                            const res = await onImportSettings()
+                            if (res.ok) {
+                              setBackupStatus({ kind: 'ok', message: 'Settings imported.' })
+                            } else if (!res.canceled) {
+                              setBackupStatus({
+                                kind: 'error',
+                                message: res.error || 'Could not import settings.'
+                              })
+                            }
+                          } catch {
+                            setBackupStatus({
+                              kind: 'error',
+                              message: 'Could not import settings.'
+                            })
+                          } finally {
+                            setBackupBusy(false)
+                          }
+                        }}
+                      >
+                        Import
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </section>
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   extractMarkdownExcerpt,
   extractStandalonePreviewImage,
@@ -111,9 +111,11 @@ function MarkdownPreviewImage({
   onOpenImage?: (url: string, caption?: string) => void
 }) {
   const [failed, setFailed] = useState(false)
+  const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
     setFailed(false)
+    setLoaded(false)
   }, [src])
 
   if (failed || !isSafeHref(src)) {
@@ -123,7 +125,7 @@ function MarkdownPreviewImage({
   const button = (
     <button
       type="button"
-      className="mrga-md-image-btn"
+      className={`mrga-md-image-btn${block ? ' is-block' : ''}${loaded ? ' is-loaded' : ''}`}
       aria-label={caption ? `Open image: ${caption}` : 'Open image fullscreen'}
       onClick={() => (onOpenImage ? onOpenImage(src, caption) : onOpenExternal(src))}
     >
@@ -133,7 +135,8 @@ function MarkdownPreviewImage({
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
-        className="mrga-md-image"
+        className={`mrga-md-image${loaded ? ' is-loaded' : ''}`}
+        onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)}
       />
     </button>
@@ -824,26 +827,34 @@ function renderBlocks(
   })
 }
 
-export function MarkdownText({
+export const MarkdownText = memo(function MarkdownText({
   text,
   onOpenExternal,
   onOpenImage,
   embedCaptionLinks = false
 }: MarkdownTextProps) {
-  if (!text || !text.trim()) return null
-  const blocks = parseMarkdownBlocks(text)
+  const blocks = useMemo(
+    () => (text && text.trim() ? parseMarkdownBlocks(text) : []),
+    [text]
+  )
   if (blocks.length === 0) return null
   return (
     <div className="mrga-markdown">
       {renderBlocks(blocks, onOpenExternal, 'b', onOpenImage, embedCaptionLinks)}
     </div>
   )
-}
+})
 
 const noopOpenExternal = () => undefined
 
-export function MarkdownExcerpt({ text, className }: { text: string; className?: string }) {
-  const excerpt = extractMarkdownExcerpt(text)
+export const MarkdownExcerpt = memo(function MarkdownExcerpt({
+  text,
+  className
+}: {
+  text: string
+  className?: string
+}) {
+  const excerpt = useMemo(() => extractMarkdownExcerpt(text), [text])
   if (!excerpt) return null
   return <p className={className}>{renderInline(excerpt, noopOpenExternal, 'ex', false, true)}</p>
-}
+})

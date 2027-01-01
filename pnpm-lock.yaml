@@ -15,6 +15,9 @@ importers:
         specifier: ^19.0.0
         version: 19.3.1(react@19.3.1)
     devDependencies:
+      '@anylang/bergamot-wasm':
+        specifier: ^1.0.0
+        version: 1.0.0
       '@testing-library/jest-dom':
         specifier: ^6.6.3
         version: 6.9.1
@@ -62,6 +65,10 @@ packages:
 
   '@adobe/css-tools@4.5.0':
     resolution: {integrity: sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q==}
+
+  '@anylang/bergamot-wasm@1.0.0':
+    resolution: {integrity: sha512-J0pftFAI2A8lI9GtEcE6UgywvKYTU8gaGW2wyUdXfji1PyeSFh9jCeM7TijMp/QXZxK3nidg+EQ1N6gRKQk+OA==}
+    engines: {node: '>=18'}
 
   '@asamuzakjp/css-color@3.2.0':
     resolution: {integrity: sha512-K1A6z8tS3XsmCMM86xoWdn7Fkdn9m6RSVtocUrJYIwZnFVkng/PvkEoWtOWmP+Scc6saYWHWZYbndEEXxl24jw==}
@@ -2074,6 +2081,8 @@ packages:
 snapshots:
 
   '@adobe/css-tools@4.5.0': {}
+
+  '@anylang/bergamot-wasm@1.0.0': {}
 
   '@asamuzakjp/css-color@3.2.0':
     dependencies:

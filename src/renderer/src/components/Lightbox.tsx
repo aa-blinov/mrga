@@ -114,7 +114,7 @@ export function Lightbox({
 
   useEffect(() => {
     if (!open) return
-    const blockedNavKeys = new Set(['j', 'k', 'n', 'p', 'u', 'd', 's', 'h', 'o', 'Enter', '/', '?'])
+    const blockedNavKeys = new Set(['j', 'k', 'n', 'p', 'u', 'd', 's', 'h', 'o', 'Enter', '/', '?', 'ArrowUp', 'ArrowDown'])
     const onKeyDown = (event: KeyboardEvent) => {
       const key = resolveShortcutKey(event)
       if (key === 'Escape') {

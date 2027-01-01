@@ -1,4 +1,6 @@
-import { app, BrowserWindow, WebContentsView, session, shell } from 'electron'
+import { readFileSync, statSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { app, BrowserWindow, dialog, nativeTheme, WebContentsView, session, shell } from 'electron'
 import {
   computeLayoutBounds,
   computeResponsiveSidebarWidth
@@ -24,10 +26,14 @@ import type {
   UserProfileResult,
   UserProfileTab
 } from '../core/reddit-types'
+import { sanitizeSavedFolders } from '../core/saved-organizer'
 import {
   normalizeSubredditName,
+  parseSettingsBackup,
   recordRecentSubreddit,
+  resolveEffectiveTheme,
   sanitizeSettings,
+  serializeSettingsBackup,
   toggleFavorite,
   type MrgaSettings
 } from '../core/settings-store'
@@ -42,17 +48,29 @@ import {
   toOldRedditUrl,
   type NavSection
 } from '../core/url-router'
+import type { TranslationTargetLang } from '../core/translation'
 import {
   IPC,
   type ActiveThreadState,
   type FetchFeedRequest,
+  type SettingsExportResult,
+  type SettingsImportResult,
   type ShellCommand,
-  type ShellStateSnapshot
+  type ShellStateSnapshot,
+  type TranslateTextResult,
+  type TranslationCacheInfo,
+  type TranslationProgressEvent
 } from '../shared/ipc'
 import { copyImageToClipboard, saveMediaToDisk } from './media-actions'
 import { RedditService } from './reddit-service'
 import { RedgifsResolver } from './redgifs-resolver'
-import { loadPersistedSettings, savePersistedSettings } from './settings-persistence'
+import {
+  backupPersistedSettings,
+  loadPersistedSettings,
+  savePersistedSettings,
+  savePersistedSettingsAsync
+} from './settings-persistence'
+import { TranslationService } from './translation-service'
 import { checkLatestRelease } from './update-checker'
 
 type SignInStage = 'idle' | 'bootstrapping' | 'login'
@@ -64,7 +82,9 @@ export class ViewManager {
   private readonly cleanUA: string
   private readonly redditService: RedditService
   private readonly redgifsResolver: RedgifsResolver
+  private readonly translationService: TranslationService
   private readonly onWindowResize = () => this.updateBounds()
+  private readonly onNativeThemeUpdated = () => this.applyThemeToNativeViews()
 
   private settings: MrgaSettings
   private account: AccountSnapshot = {
@@ -105,6 +125,9 @@ export class ViewManager {
   private settingsDirty = false
   private activeFeedAbort: AbortController | null = null
   private activeThreadAbort: AbortController | null = null
+  private prefetchThreadAbort: AbortController | null = null
+  private prefetchThreadKey: string | null = null
+  private readonly inFlightThreads = new Map<string, Promise<ThreadResult>>()
   private cookieListener:
     | ((event: Electron.Event, cookie: Electron.Cookie, cause: string, removed: boolean) => void)
     | null = null
@@ -112,21 +135,68 @@ export class ViewManager {
   constructor(win: BrowserWindow) {
     this.win = win
     this.settings = loadPersistedSettings()
+    if (this.settings.sidebarDefaultCollapsed) {
+      this.settings = { ...this.settings, sidebarCollapsed: true }
+    }
 
     this.cleanUA = sanitizeUserAgent(this.partitionSession.getUserAgent())
     this.partitionSession.setUserAgent(this.cleanUA)
     this.redditService = new RedditService(this.partitionSession, this.cleanUA)
     this.redgifsResolver = new RedgifsResolver(this.cleanUA)
+    const userDataDir = typeof app.getPath === 'function' ? app.getPath('userData') : process.cwd()
+    const bundledModelsDir = app.isPackaged
+      ? join(process.resourcesPath, 'translation-models')
+      : join(__dirname, '../../build/translation-models')
+    this.translationService = new TranslationService({
+      modelsDir: join(userDataDir, 'translation-models'),
+      bundledModelsDir,
+      workerPath: join(__dirname, 'translation-worker.js'),
+      fetchFn: (input, init) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url
+        const headers = new Headers(init?.headers)
+        // Mozilla attachments CDN returns HTTP 406 for Chrome/Electron User-Agent strings.
+        headers.set('User-Agent', `MRGA/${app.getVersion()}`)
+        return this.partitionSession.fetch(url, { ...init, headers })
+      },
+      onProgress: (event: TranslationProgressEvent) => {
+        if (!this.isDestroyed && !this.win.isDestroyed()) {
+          this.win.webContents.send(IPC.TRANSLATION_PROGRESS, event)
+        }
+      }
+    })
 
     this.installNetworkFilter()
     this.bindCookieListener()
 
     this.win.on('resize', this.onWindowResize)
+    nativeTheme?.on?.('updated', this.onNativeThemeUpdated)
+    this.applyThemeToNativeViews()
     this.updateBounds()
   }
 
   private themeBg(): string {
-    return this.settings.theme === 'light' ? '#f7f4ee' : '#131416'
+    const prefersDark = Boolean(nativeTheme?.shouldUseDarkColors)
+    return resolveEffectiveTheme(this.settings.theme, prefersDark) === 'light'
+      ? '#f7f4ee'
+      : '#131416'
+  }
+
+  private applyThemeToNativeViews(): void {
+    if (nativeTheme) {
+      nativeTheme.themeSource = this.settings.theme
+    }
+    const bg = this.themeBg()
+    if (!this.isDestroyed && !this.win.isDestroyed()) {
+      this.win.setBackgroundColor(bg)
+    }
+    if (this.modernView && !this.modernView.webContents.isDestroyed()) {
+      this.modernView.setBackgroundColor(bg)
+    }
   }
 
   private installNetworkFilter(): void {
@@ -406,7 +476,7 @@ export class ViewManager {
       this.settingsSaveTimer = null
       if (!this.settingsDirty) return
       this.settingsDirty = false
-      savePersistedSettings(this.settings)
+      void savePersistedSettingsAsync(this.settings)
     }, delayMs)
   }
 
@@ -490,6 +560,21 @@ export class ViewManager {
 
   public async resolveRedgifs(slug: string): Promise<RedgifsResolveResult> {
     return this.redgifsResolver.resolve(slug)
+  }
+
+  public async translateText(
+    text: string,
+    target?: TranslationTargetLang
+  ): Promise<TranslateTextResult> {
+    return this.translationService.translate(text, target ?? this.settings.translationTarget)
+  }
+
+  public getTranslationCache(): TranslationCacheInfo {
+    return this.translationService.getCacheInfo()
+  }
+
+  public async clearTranslationCache(): Promise<{ ok: boolean; error?: string }> {
+    return this.translationService.clearCache()
   }
 
   public async createCustomFeed(
@@ -656,17 +741,54 @@ export class ViewManager {
     return res
   }
 
-  public async fetchThread(permalink: string, sort: CommentSort): Promise<ThreadResult> {
-    this.activeThreadAbort?.abort()
-    const controller = new AbortController()
-    this.activeThreadAbort = controller
-    try {
-      return await this.redditService.fetchThread(permalink, sort, controller.signal)
-    } finally {
-      if (this.activeThreadAbort === controller) {
-        this.activeThreadAbort = null
+  public async fetchThread(
+    permalink: string,
+    sort: CommentSort,
+    background = false
+  ): Promise<ThreadResult> {
+    const key = `${permalink}::${sort}`
+    const existing = this.inFlightThreads.get(key)
+    if (existing) {
+      if (!background && this.prefetchThreadKey === key) {
+        // Promote the in-flight prefetch to foreground without aborting it.
+        this.activeThreadAbort?.abort()
+        this.activeThreadAbort = this.prefetchThreadAbort
+        this.prefetchThreadAbort = null
+        this.prefetchThreadKey = null
       }
+      return existing
     }
+
+    const controller = new AbortController()
+    if (background) {
+      this.prefetchThreadAbort?.abort()
+      this.prefetchThreadAbort = controller
+      this.prefetchThreadKey = key
+    } else {
+      this.activeThreadAbort?.abort()
+      this.prefetchThreadAbort?.abort()
+      this.prefetchThreadAbort = null
+      this.prefetchThreadKey = null
+      this.activeThreadAbort = controller
+    }
+
+    const promise = this.redditService
+      .fetchThread(permalink, sort, controller.signal)
+      .finally(() => {
+        if (this.inFlightThreads.get(key) === promise) {
+          this.inFlightThreads.delete(key)
+        }
+        if (this.activeThreadAbort === controller) {
+          this.activeThreadAbort = null
+        }
+        if (this.prefetchThreadAbort === controller) {
+          this.prefetchThreadAbort = null
+          this.prefetchThreadKey = null
+        }
+      })
+
+    this.inFlightThreads.set(key, promise)
+    return promise
   }
 
   public async vote(fullname: string, dir: 1 | 0 | -1): Promise<{ ok: boolean }> {
@@ -821,19 +943,24 @@ export class ViewManager {
     this.emitState()
   }
 
-  public navigateQuery(query: string): void {
+  public navigateQuery(query: string, subreddit?: string | null): void {
     this.signInStage = 'idle'
     this.modernOverlayUrl = null
     this.destroyModernView()
+    const cleanQuery = query.trim() || null
+    const cleanSub = subreddit ? normalizeSubredditName(subreddit) || null : null
     this.activeSection = null
-    this.activeSubreddit = null
+    this.activeSubreddit = cleanQuery ? cleanSub : null
     this.activeFlair = null
     this.activeCustomFeed = null
     this.activeUser = null
-    this.activeQuery = query.trim() || null
-    this.feedUrl = query.trim()
-      ? `https://old.reddit.com/search/?q=${encodeURIComponent(query.trim())}`
-      : 'https://old.reddit.com/best/'
+    this.activeQuery = cleanQuery
+    this.feedUrl =
+      cleanQuery && cleanSub
+        ? `https://old.reddit.com/r/${encodeURIComponent(cleanSub)}/search/?q=${encodeURIComponent(cleanQuery)}&restrict_sr=1`
+        : cleanQuery
+          ? `https://old.reddit.com/search/?q=${encodeURIComponent(cleanQuery)}`
+          : 'https://old.reddit.com/best/'
     this.updateBounds()
     this.emitState()
   }
@@ -1130,11 +1257,7 @@ export class ViewManager {
     this.settings = sanitizeSettings({ ...this.settings, ...partial })
     this.scheduleSettingsSave()
 
-    const bg = this.themeBg()
-    this.win.setBackgroundColor(bg)
-    if (this.modernView && !this.modernView.webContents.isDestroyed()) {
-      this.modernView.setBackgroundColor(bg)
-    }
+    this.applyThemeToNativeViews()
 
     if (
       typeof partial.sidebarCollapsed === 'boolean' &&
@@ -1145,6 +1268,70 @@ export class ViewManager {
       this.updateBounds()
     }
     this.emitState()
+  }
+
+  public async exportSettings(): Promise<SettingsExportResult> {
+    if (this.isDestroyed || this.win.isDestroyed()) {
+      return { ok: false, error: 'Window unavailable.' }
+    }
+    try {
+      const pick = await dialog.showSaveDialog(this.win, {
+        title: 'Export MRGA settings',
+        defaultPath: 'mrga-settings.json',
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      })
+      if (pick.canceled || !pick.filePath) {
+        return { ok: false, canceled: true }
+      }
+      writeFileSync(pick.filePath, serializeSettingsBackup(this.settings), 'utf-8')
+      return { ok: true, path: pick.filePath }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not export settings.'
+      }
+    }
+  }
+
+  public async importSettings(): Promise<SettingsImportResult> {
+    if (this.isDestroyed || this.win.isDestroyed()) {
+      return { ok: false, error: 'Window unavailable.' }
+    }
+    try {
+      const pick = await dialog.showOpenDialog(this.win, {
+        title: 'Import MRGA settings',
+        properties: ['openFile'],
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      })
+      const filePath = pick.filePaths?.[0]
+      if (pick.canceled || !filePath) {
+        return { ok: false, canceled: true }
+      }
+      if (statSync(filePath).size > 2 * 1024 * 1024) {
+        return { ok: false, error: 'Settings file is too large.' }
+      }
+      const raw = readFileSync(filePath, 'utf-8')
+      const parsed = parseSettingsBackup(raw)
+      if (!parsed.ok) {
+        return { ok: false, error: parsed.error }
+      }
+      backupPersistedSettings()
+      const nextPartial: Partial<MrgaSettings> = { ...parsed.partial }
+      if (nextPartial.savedFolders && !nextPartial.savedItemFolders) {
+        nextPartial.savedFolders = sanitizeSavedFolders([
+          ...this.settings.savedFolders,
+          ...nextPartial.savedFolders
+        ])
+      }
+      this.updateSettings(nextPartial)
+      this.flushSettingsSave()
+      return { ok: true, path: filePath, settings: this.settings }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not import settings.'
+      }
+    }
   }
 
   public toggleFavorite(subreddit: string): void {
@@ -1178,18 +1365,24 @@ export class ViewManager {
     this.activeFeedAbort = null
     this.activeThreadAbort?.abort()
     this.activeThreadAbort = null
+    this.prefetchThreadAbort?.abort()
+    this.prefetchThreadAbort = null
+    this.prefetchThreadKey = null
+    this.inFlightThreads.clear()
     this.stopSidebarAnimation()
     if (this.signInCheckTimer) {
       clearTimeout(this.signInCheckTimer)
       this.signInCheckTimer = null
     }
     this.win.removeListener('resize', this.onWindowResize)
+    nativeTheme?.removeListener?.('updated', this.onNativeThemeUpdated)
     if (this.cookieListener) {
       this.partitionSession.cookies.removeListener('changed', this.cookieListener)
       this.cookieListener = null
     }
     this.partitionSession.webRequest.onBeforeRequest(null)
     this.redgifsResolver.dispose()
+    this.translationService.dispose()
     this.destroyModernView()
   }
 }

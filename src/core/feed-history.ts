@@ -5,7 +5,7 @@ export type FeedLocation =
   | { kind: 'section'; section: NavSection; label: string }
   | { kind: 'subreddit'; subreddit: string; label: string; flair?: string | null }
   | { kind: 'custom-feed'; feed: RedditCustomFeed; label: string }
-  | { kind: 'search'; query: string; label: string }
+  | { kind: 'search'; query: string; subreddit?: string | null; label: string }
   | { kind: 'user'; username: string; label: string }
 
 export const MAX_FEED_HISTORY = 30
@@ -32,8 +32,12 @@ export function feedLocationKey(loc: FeedLocation): string {
     }
     case 'custom-feed':
       return `multi:${loc.feed.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase()}`
-    case 'search':
-      return `search:${loc.query.trim().toLowerCase()}`
+    case 'search': {
+      const cleanSub = loc.subreddit?.trim().replace(/^\/?r\//i, '').toLowerCase()
+      return cleanSub
+        ? `search:${cleanSub}:${loc.query.trim().toLowerCase()}`
+        : `search:${loc.query.trim().toLowerCase()}`
+    }
     case 'user':
       return `user:${loc.username.trim().replace(/^\/?(?:u|user)\//i, '').toLowerCase()}`
   }
@@ -53,6 +57,10 @@ export function getCurrentFeedLocation(snapshot: {
   }
   if (snapshot.activeQuery && snapshot.activeQuery.trim()) {
     const query = snapshot.activeQuery.trim()
+    if (snapshot.activeSubreddit && snapshot.activeSubreddit.trim()) {
+      const cleanSub = snapshot.activeSubreddit.trim().replace(/^\/?r\//i, '').toLowerCase()
+      return { kind: 'search', query, subreddit: cleanSub, label: `r/${cleanSub}: ${query}` }
+    }
     return { kind: 'search', query, label: `Search: ${query}` }
   }
   if (snapshot.activeCustomFeed) {

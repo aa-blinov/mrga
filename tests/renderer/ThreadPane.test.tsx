@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { RedditComment, RedditPost } from '@core/reddit-types'
@@ -901,5 +901,261 @@ describe('ThreadPane', () => {
     const videoElB = container.querySelector('video')
     expect(videoElB).not.toBeNull()
     expect(videoElB).not.toBe(videoElA)
+  })
+
+  it('auto-collapses AutoModerator comments when enabled and lets users expand them manually', async () => {
+    const user = userEvent.setup()
+    const autoMod: RedditComment = {
+      id: 'am1',
+      fullname: 't1_am1',
+      author: 'AutoModerator',
+      body: 'Read the sidebar rules before posting.',
+      score: 1,
+      likes: null,
+      createdUtc: Math.floor(Date.now() / 1000) - 60,
+      isSubmitter: false,
+      distinguished: 'moderator',
+      depth: 0,
+      permalink: '/r/ClaudeDuet/comments/p1/duet/am1/',
+      replies: []
+    }
+
+    render(
+      <ThreadPane
+        {...baseProps}
+        collapseAutoModerator={true}
+        thread={{ post: POST, comments: [autoMod], sort: 'confidence' }}
+      />
+    )
+
+    expect(screen.queryByText('Read the sidebar rules before posting.')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Expand thread' }))
+    expect(screen.getByText('Read the sidebar rules before posting.')).toBeInTheDocument()
+  })
+
+  it('uses uniform button sizing across gallery Previous, Copy, Save, and Next controls', () => {
+    const galleryPost: RedditPost = {
+      ...POST,
+      id: 'gal1',
+      media: {
+        kind: 'gallery',
+        items: [
+          { url: 'https://i.redd.it/one.jpg', fullUrl: 'https://i.redd.it/one.jpg' },
+          { url: 'https://i.redd.it/two.jpg', fullUrl: 'https://i.redd.it/two.jpg' }
+        ]
+      }
+    }
+
+    const { container } = render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: galleryPost, comments: [], sort: 'confidence' }}
+        onCopyImage={vi.fn(async () => ({ ok: true }))}
+        onSaveMedia={vi.fn(async () => ({ ok: true }))}
+      />
+    )
+
+    const buttons = Array.from(container.querySelectorAll('.mrga-gallery-bar button'))
+    expect(buttons).toHaveLength(4)
+    for (const btn of buttons) {
+      expect(btn).toHaveClass('mrga-btn')
+      expect(btn).not.toHaveClass('mrga-btn-sm')
+    }
+  })
+
+  it('supports Saved folder picker on saved posts and toggles post/comment translation', async () => {
+    const user = userEvent.setup()
+    const onTogglePostFolder = vi.fn()
+    const onTranslateText = vi.fn(async (text: string) => ({
+      ok: true,
+      translatedText: `RU:${text}`,
+      from: 'en' as const,
+      to: 'ru' as const
+    }))
+
+    const savedPost: RedditPost = { ...POST, saved: true }
+    const { container } = render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: savedPost, comments: [COMMENTS[0]], sort: 'confidence' }}
+        savedFolders={['AI']}
+        savedItemFolders={{ [savedPost.id]: ['AI'] }}
+        onTogglePostFolder={onTogglePostFolder}
+        onTranslateText={onTranslateText}
+      />
+    )
+
+    // Saved folder picker
+    await user.click(screen.getByRole('button', { name: 'Organize saved post in folders' }))
+    await user.click(screen.getByRole('button', { name: 'AI' }))
+    expect(onTogglePostFolder).toHaveBeenCalledWith(savedPost.id, 'AI')
+
+    await user.type(screen.getByLabelText('New folder name'), 'Guides{Enter}')
+    expect(onTogglePostFolder).toHaveBeenCalledWith(savedPost.id, 'Guides')
+
+    // Post translation & revert via highlighted toggle button (no banner block)
+    await user.click(screen.getByRole('button', { name: 'Translate post' }))
+    expect(await screen.findByText(`RU:${savedPost.title}`)).toBeInTheDocument()
+    expect(container.querySelector('.mrga-translate-banner')).toBeNull()
+    const revertPostBtn = screen.getByRole('button', { name: 'Show original post' })
+    expect(revertPostBtn).toHaveClass('is-active')
+    expect(revertPostBtn).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(revertPostBtn)
+    expect(screen.getByText(savedPost.title)).toBeInTheDocument()
+    const translatePostBtn = screen.getByRole('button', { name: 'Translate post' })
+    expect(translatePostBtn).not.toHaveClass('is-active')
+
+    // Comment translation & revert via highlighted toggle button
+    await user.click(screen.getAllByRole('button', { name: 'Translate comment' })[0])
+    expect(await screen.findByText(`RU:${COMMENTS[0].body}`)).toBeInTheDocument()
+    expect(container.querySelector('.mrga-translate-banner')).toBeNull()
+    const revertCommentBtn = screen.getByRole('button', { name: 'Show original comment' })
+    expect(revertCommentBtn).toHaveClass('is-translated')
+    expect(revertCommentBtn).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(revertCommentBtn)
+    expect(screen.getByText(COMMENTS[0].body)).toBeInTheDocument()
+  })
+
+  it('ignores stale post translation responses, clears stale comment translation on edit, and expands matching AutoModerator comment', async () => {
+    const user = userEvent.setup()
+    let resolveFirstTitle!: (v: { ok: boolean; translatedText: string; from: 'en'; to: 'ru' }) => void
+    const onTranslateText = vi.fn((text: string) => {
+      if (text === 'Post A title') {
+        return new Promise<{ ok: boolean; translatedText: string; from: 'en'; to: 'ru' }>((resolve) => {
+          resolveFirstTitle = resolve
+        })
+      }
+      return Promise.resolve({ ok: true, translatedText: `RU:${text}`, from: 'en' as const, to: 'ru' as const })
+    })
+
+    const postA: RedditPost = { ...POST, id: 'pa', title: 'Post A title', selftext: '' }
+    const postB: RedditPost = { ...POST, id: 'pb', title: 'Post B title', selftext: '' }
+    const autoModComment = {
+      ...COMMENTS[0],
+      id: 'am1',
+      author: 'AutoModerator',
+      body: 'Rules summary needle',
+      replies: []
+    }
+
+    const { rerender } = render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: postA, comments: [autoModComment], sort: 'confidence' }}
+        collapseAutoModerator
+        onTranslateText={onTranslateText}
+      />
+    )
+
+    // Start translating Post A, then switch to Post B before Post A finishes
+    await user.click(screen.getByRole('button', { name: 'Translate post' }))
+    rerender(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: postB, comments: [autoModComment], sort: 'confidence' }}
+        collapseAutoModerator
+        onTranslateText={onTranslateText}
+      />
+    )
+    resolveFirstTitle({ ok: true, translatedText: 'RU:STALE_A', from: 'en', to: 'ru' })
+    await Promise.resolve()
+    expect(screen.queryByText('RU:STALE_A')).toBeNull()
+    expect(screen.getByText('Post B title')).toBeInTheDocument()
+
+    // Search expands matching AutoModerator comment itself
+    rerender(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: postB, comments: [autoModComment], sort: 'confidence' }}
+        collapseAutoModerator
+        findRequestNonce={1}
+        onTranslateText={onTranslateText}
+      />
+    )
+    const findInput = within(screen.getByRole('search', { name: 'Find in comments' })).getByRole(
+      'textbox'
+    )
+    await user.type(findInput, 'needle')
+    expect(await screen.findByText('Rules summary needle')).toBeInTheDocument()
+
+    // Translate comment, then update its body -> stale translation clears
+    await user.click(screen.getByRole('button', { name: 'Translate comment' }))
+    expect(await screen.findByText('RU:Rules summary needle')).toBeInTheDocument()
+    rerender(
+      <ThreadPane
+        {...baseProps}
+        thread={{
+          post: postB,
+          comments: [{ ...autoModComment, body: 'Edited rules body' }],
+          sort: 'confidence'
+        }}
+        collapseAutoModerator
+        onTranslateText={onTranslateText}
+      />
+    )
+    expect(screen.queryByText('RU:Rules summary needle')).toBeNull()
+    expect(screen.getByText('Edited rules body')).toBeInTheDocument()
+  })
+
+  it('allows collapsing a matching comment during find and shows notice when text is already in target language', async () => {
+    const user = userEvent.setup()
+    const onTranslateText = vi.fn(async (text: string) => ({
+      ok: true,
+      translatedText: text,
+      from: 'ru' as const,
+      to: 'ru' as const,
+      unchanged: true
+    }))
+
+    const ruPost: RedditPost = { ...POST, id: 'ru1', title: 'Привет мир', selftext: '' }
+    const ruComment: RedditComment = {
+      ...COMMENTS[0],
+      id: 'rc1',
+      author: 'AutoModerator',
+      body: 'Тестовый комментарий needle',
+      replies: []
+    }
+
+    render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: ruPost, comments: [ruComment], sort: 'confidence' }}
+        collapseAutoModerator
+        findRequestNonce={1}
+        onTranslateText={onTranslateText}
+      />
+    )
+
+    const findInput = within(screen.getByRole('search', { name: 'Find in comments' })).getByRole(
+      'textbox'
+    )
+    await user.type(findInput, 'needle')
+    expect(await screen.findByText('Тестовый комментарий needle')).toBeInTheDocument()
+
+    // Collapse the matching comment manually while find is active
+    await user.click(screen.getByRole('button', { name: 'Collapse thread' }))
+    expect(screen.queryByText('Тестовый комментарий needle')).toBeNull()
+
+    // Unchanged post translation shows clear status notice
+    await user.click(screen.getByRole('button', { name: 'Translate post' }))
+    expect(await screen.findByText('Already in Russian.')).toBeInTheDocument()
+  })
+
+  it('resets thread scroll position to top when switching to a different post', () => {
+    const postA: RedditPost = { ...POST, id: 'sa', title: 'Scroll post A' }
+    const postB: RedditPost = { ...POST, id: 'sb', title: 'Scroll post B' }
+    const { container, rerender } = render(
+      <ThreadPane {...baseProps} thread={{ post: postA, comments: [], sort: 'confidence' }} />
+    )
+    const scrollEl = container.querySelector('.mrga-thread-scroll') as HTMLDivElement
+    expect(scrollEl).not.toBeNull()
+    scrollEl.scrollTop = 420
+
+    rerender(
+      <ThreadPane {...baseProps} thread={{ post: postB, comments: [], sort: 'confidence' }} />
+    )
+    expect(scrollEl.scrollTop).toBe(0)
   })
 })

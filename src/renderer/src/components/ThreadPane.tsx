@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   computeFittedBox,
   computeMediaAspectRatio,
@@ -20,7 +20,14 @@ import type {
   VideoAutoplayMode
 } from '@core/reddit-types'
 import type { DensityMode } from '@core/settings-store'
-import { collectAncestorIds, findMatchingCommentIds, formatBlockquote } from '@core/thread-search'
+import { validateSavedFolderName } from '@core/saved-organizer'
+import type { TranslateTextResult, TranslationProgressEvent } from '../../../shared/ipc'
+import {
+  collectAncestorIds,
+  findMatchingCommentIds,
+  formatBlockquote,
+  isAutoModeratorComment
+} from '@core/thread-search'
 import {
   IconArrowLeft,
   IconBookmark,
@@ -35,10 +42,12 @@ import {
   IconExternal,
   IconEye,
   IconEyeOff,
+  IconFolder,
   IconLink,
   IconQuote,
   IconReply,
   IconSearch,
+  IconTranslate,
   IconTrash,
   IconVoteDown,
   IconVoteUp
@@ -61,6 +70,7 @@ export interface ThreadPaneProps {
   blurSpoilers?: boolean
   videoAutoplay?: VideoAutoplayMode
   videoMuted?: boolean
+  collapseAutoModerator?: boolean
   findRequestNonce?: number
   isNarrow: boolean
   focusMode: boolean
@@ -90,6 +100,11 @@ export interface ThreadPaneProps {
   onSaveMedia?: (params: SaveMediaParams) => Promise<SaveMediaResult>
   onMarkInboxItemRead?: (item: RedditInboxItem) => void
   onResolveRedgifs?: (slug: string) => Promise<RedgifsResolveResult>
+  savedFolders?: string[]
+  savedItemFolders?: Record<string, string[]>
+  onTogglePostFolder?: (postId: string, folder: string) => void
+  onTranslateText?: (text: string) => Promise<TranslateTextResult>
+  translationProgress?: TranslationProgressEvent | null
 }
 
 const COMMENT_SORTS: Array<{ id: CommentSort; label: string }> = [
@@ -204,12 +219,40 @@ const CommentMediaItem = memo(function CommentMediaItem({
   )
 })
 
+const TranslationProgressContext = createContext<TranslationProgressEvent | null>(null)
+
+function ActiveCommentTranslateButton({
+  onClick
+}: {
+  onClick: () => void
+}) {
+  const progress = useContext(TranslationProgressContext)
+  return (
+    <button
+      type="button"
+      className="mrga-comment-action-btn is-translating"
+      aria-label="Translate comment"
+      aria-pressed={false}
+      disabled
+      data-tooltip={
+        progress?.phase === 'downloading'
+          ? `Downloading model ${progress.percent}%...`
+          : 'Translating...'
+      }
+      onClick={onClick}
+    >
+      <span className="mrga-spinner mrga-spinner-sm" aria-hidden="true" />
+    </button>
+  )
+}
+
 interface CommentNodeProps {
   comment: RedditComment
   isRoot?: boolean
   currentUsername: string | null
   activeMatchId: string | null
   matchIdSet: Set<string>
+  autoCollapseAutoMod?: boolean
   forceExpandedIds: Set<string>
   onVoteComment: (comment: RedditComment, dir: 1 | 0 | -1) => void
   onSubmitComment: (parentFullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
@@ -223,6 +266,8 @@ interface CommentNodeProps {
   onOpenExternal: (url: string) => void
   onOpenInBrowser?: (url: string) => void
   onOpenLightbox: (items: LightboxItem[], index?: number) => void
+  onTranslateText?: (text: string) => Promise<TranslateTextResult>
+  onCommentTranslateStateChange?: (commentId: string, active: boolean) => void
 }
 
 const CommentNode = memo(function CommentNode({
@@ -231,6 +276,7 @@ const CommentNode = memo(function CommentNode({
   currentUsername,
   activeMatchId,
   matchIdSet,
+  autoCollapseAutoMod = false,
   forceExpandedIds,
   onVoteComment,
   onSubmitComment,
@@ -240,9 +286,13 @@ const CommentNode = memo(function CommentNode({
   onSelectUser,
   onOpenExternal,
   onOpenInBrowser,
-  onOpenLightbox
+  onOpenLightbox,
+  onTranslateText,
+  onCommentTranslateStateChange
 }: CommentNodeProps) {
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useState(() =>
+    Boolean(autoCollapseAutoMod && isAutoModeratorComment(comment))
+  )
   const [replyOpen, setReplyOpen] = useState(false)
   const [replyText, setReplyText] = useState('')
   const [replyPreview, setReplyPreview] = useState(false)
@@ -259,16 +309,50 @@ const CommentNode = memo(function CommentNode({
   const [copiedText, setCopiedText] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [moreError, setMoreError] = useState<string | null>(null)
+  const [translatedComment, setTranslatedComment] = useState<{
+    text: string
+    from: string
+    to: string
+  } | null>(null)
+  const [translatingComment, setTranslatingComment] = useState(false)
+  const [translateCommentError, setTranslateCommentError] = useState<string | null>(null)
+  const [translateCommentNotice, setTranslateCommentNotice] = useState<string | null>(null)
+  const translateCommentNoticeTimerRef = useRef<number | null>(null)
+  const commentTranslateReqRef = useRef(0)
 
   useEffect(() => {
-    if (forceExpandedIds.has(comment.id) && collapsed) {
-      setCollapsed(false)
+    return () => {
+      if (translateCommentNoticeTimerRef.current !== null) {
+        window.clearTimeout(translateCommentNoticeTimerRef.current)
+      }
     }
-  }, [forceExpandedIds, comment.id, collapsed])
+  }, [])
+
+  useEffect(() => {
+    if (isAutoModeratorComment(comment)) {
+      setCollapsed(Boolean(autoCollapseAutoMod))
+    }
+  }, [autoCollapseAutoMod, comment.id, comment.author])
+
+  useEffect(() => {
+    if (forceExpandedIds.has(comment.id)) {
+      setCollapsed((prev) => (prev ? false : prev))
+    }
+  }, [forceExpandedIds, comment.id])
 
   useEffect(() => {
     setEditText(comment.body)
-  }, [comment.body])
+    commentTranslateReqRef.current += 1
+    setTranslatedComment(null)
+    setTranslatingComment(false)
+    setTranslateCommentError(null)
+    setTranslateCommentNotice(null)
+    if (translateCommentNoticeTimerRef.current !== null) {
+      window.clearTimeout(translateCommentNoticeTimerRef.current)
+      translateCommentNoticeTimerRef.current = null
+    }
+    onCommentTranslateStateChange?.(comment.id, false)
+  }, [comment.body, comment.id, onCommentTranslateStateChange])
 
   const isOwnComment = Boolean(
     currentUsername && comment.author.toLowerCase() === currentUsername.toLowerCase()
@@ -350,6 +434,56 @@ const CommentNode = memo(function CommentNode({
     if (ok) {
       setCopiedText(true)
       window.setTimeout(() => setCopiedText(false), 1400)
+    }
+  }
+
+  const handleToggleCommentTranslate = async () => {
+    if (!onTranslateText || translatingComment) return
+    if (translatedComment) {
+      commentTranslateReqRef.current += 1
+      setTranslatedComment(null)
+      setTranslateCommentError(null)
+      return
+    }
+    const reqId = ++commentTranslateReqRef.current
+    setTranslatingComment(true)
+    setTranslateCommentError(null)
+    setTranslateCommentNotice(null)
+    if (translateCommentNoticeTimerRef.current !== null) {
+      window.clearTimeout(translateCommentNoticeTimerRef.current)
+      translateCommentNoticeTimerRef.current = null
+    }
+    onCommentTranslateStateChange?.(comment.id, true)
+    try {
+      const res = await onTranslateText(comment.body)
+      if (commentTranslateReqRef.current !== reqId) return
+      if (res.ok && res.unchanged) {
+        const langName = res.to === 'en' ? 'English' : 'Russian'
+        setTranslateCommentNotice(`Already in ${langName}.`)
+        translateCommentNoticeTimerRef.current = window.setTimeout(() => {
+          translateCommentNoticeTimerRef.current = null
+          setTranslateCommentNotice(null)
+        }, 3000)
+        return
+      }
+      if (res.ok && res.translatedText) {
+        setTranslatedComment({
+          text: res.translatedText,
+          from: (res.from || 'en').toUpperCase(),
+          to: (res.to || 'ru').toUpperCase()
+        })
+      } else {
+        setTranslateCommentError(res.error || 'Could not translate comment.')
+      }
+    } catch {
+      if (commentTranslateReqRef.current === reqId) {
+        setTranslateCommentError('Could not translate comment.')
+      }
+    } finally {
+      if (commentTranslateReqRef.current === reqId) {
+        setTranslatingComment(false)
+        onCommentTranslateStateChange?.(comment.id, false)
+      }
     }
   }
 
@@ -493,11 +627,23 @@ const CommentNode = memo(function CommentNode({
                 </div>
               </form>
             ) : (
-              <MarkdownText
-                text={comment.body}
-                onOpenExternal={onOpenExternal}
-                onOpenImage={handleOpenMarkdownImage}
-              />
+              <>
+                <MarkdownText
+                  text={translatedComment ? translatedComment.text : comment.body}
+                  onOpenExternal={onOpenExternal}
+                  onOpenImage={handleOpenMarkdownImage}
+                />
+                {translateCommentError && (
+                  <p className="mrga-form-error" role="alert">
+                    {translateCommentError}
+                  </p>
+                )}
+                {translateCommentNotice && (
+                  <p className="mrga-field-help" role="status">
+                    {translateCommentNotice}
+                  </p>
+                )}
+              </>
             )}
 
             {comment.media && comment.media.length > 0 && (
@@ -572,6 +718,27 @@ const CommentNode = memo(function CommentNode({
               >
                 {copiedText ? <IconCheck width={14} height={14} /> : <IconCopy width={14} height={14} />}
               </button>
+              {onTranslateText &&
+                (translatingComment ? (
+                  <ActiveCommentTranslateButton
+                    onClick={() => void handleToggleCommentTranslate()}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className={`mrga-comment-action-btn${translatedComment ? ' is-translated' : ''}`}
+                    aria-label={translatedComment ? 'Show original comment' : 'Translate comment'}
+                    aria-pressed={Boolean(translatedComment)}
+                    data-tooltip={
+                      translatedComment
+                        ? `Show original (${translatedComment.from} -> ${translatedComment.to})`
+                        : 'Translate'
+                    }
+                    onClick={() => void handleToggleCommentTranslate()}
+                  >
+                    <IconTranslate width={14} height={14} />
+                  </button>
+                ))}
               {isOwnComment && onEditComment && !editing && (
                 <button
                   type="button"
@@ -691,6 +858,7 @@ const CommentNode = memo(function CommentNode({
                     currentUsername={currentUsername}
                     activeMatchId={activeMatchId}
                     matchIdSet={matchIdSet}
+                    autoCollapseAutoMod={autoCollapseAutoMod}
                     forceExpandedIds={forceExpandedIds}
                     onVoteComment={onVoteComment}
                     onSubmitComment={onSubmitComment}
@@ -701,6 +869,8 @@ const CommentNode = memo(function CommentNode({
                     onOpenExternal={onOpenExternal}
                     onOpenInBrowser={onOpenInBrowser}
                     onOpenLightbox={onOpenLightbox}
+                    onTranslateText={onTranslateText}
+                    onCommentTranslateStateChange={onCommentTranslateStateChange}
                   />
                 ))}
               </div>
@@ -714,9 +884,14 @@ const CommentNode = memo(function CommentNode({
                   disabled={loadingMore}
                   onClick={() => void handleLoadMore()}
                 >
-                  {loadingMore
-                    ? 'Loading replies...'
-                    : `Load more replies (${comment.moreChildren.count})`}
+                  {loadingMore ? (
+                    <span className="mrga-loading-inline">
+                      <span className="mrga-spinner mrga-spinner-sm" aria-hidden="true" />
+                      <span>Loading replies...</span>
+                    </span>
+                  ) : (
+                    `Load more replies (${comment.moreChildren.count})`
+                  )}
                 </button>
                 {moreError && (
                   <p className="mrga-form-error" role="alert">
@@ -1186,21 +1361,21 @@ const PostMedia = memo(function PostMedia({
             {onCopyImage && (
               <button
                 type="button"
-                className="mrga-btn mrga-btn-sm"
+                className="mrga-btn"
                 aria-label="Copy current gallery image"
                 onClick={() => void runCopy(fullUrl)}
               >
-                {copyState === 'copied' ? <IconCheck width={12} height={12} /> : <IconCopy width={12} height={12} />}
+                {copyState === 'copied' ? <IconCheck width={14} height={14} /> : <IconCopy width={14} height={14} />}
               </button>
             )}
             {onSaveMedia && (
               <button
                 type="button"
-                className="mrga-btn mrga-btn-sm"
+                className="mrga-btn"
                 aria-label="Save current gallery image"
                 onClick={() => void runSave(fullUrl, `-${slideIdx + 1}`)}
               >
-                {saveState === 'saved' ? <IconCheck width={12} height={12} /> : <IconDownload width={12} height={12} />}
+                {saveState === 'saved' ? <IconCheck width={14} height={14} /> : <IconDownload width={14} height={14} />}
               </button>
             )}
             <button
@@ -1278,7 +1453,7 @@ const PostMedia = memo(function PostMedia({
   return null
 })
 
-export function ThreadPane({
+export const ThreadPane = memo(function ThreadPane({
   thread,
   inboxItem = null,
   status,
@@ -1292,6 +1467,7 @@ export function ThreadPane({
   blurSpoilers = true,
   videoAutoplay = 'autoplay-muted',
   videoMuted = false,
+  collapseAutoModerator = false,
   findRequestNonce = 0,
   isNarrow,
   focusMode,
@@ -1316,7 +1492,12 @@ export function ThreadPane({
   onCopyImage,
   onSaveMedia,
   onMarkInboxItemRead,
-  onResolveRedgifs
+  onResolveRedgifs,
+  savedFolders = [],
+  savedItemFolders,
+  onTogglePostFolder,
+  onTranslateText,
+  translationProgress = null
 }: ThreadPaneProps) {
   const openInBrowser = onOpenInBrowser ?? onOpenExternal
   const defaultResolveRedgifs = useCallback(
@@ -1338,8 +1519,29 @@ export function ThreadPane({
   const [visibleTopCount, setVisibleTopCount] = useState(COMMENTS_BATCH_SIZE)
   const [rootMoreLoading, setRootMoreLoading] = useState(false)
   const [rootMoreError, setRootMoreError] = useState<string | null>(null)
+  const [folderMenuOpen, setFolderMenuOpen] = useState(false)
+  const [newFolderDraft, setNewFolderDraft] = useState('')
+  const [folderPickerError, setFolderPickerError] = useState<string | null>(null)
+  const [postTranslation, setPostTranslation] = useState<{
+    title: string
+    selftext: string | null
+    from: string
+    to: string
+  } | null>(null)
+  const [translatingPost, setTranslatingPost] = useState(false)
+  const [translatePostError, setTranslatePostError] = useState<string | null>(null)
+  const [translatePostNotice, setTranslatePostNotice] = useState<string | null>(null)
+  const translatePostNoticeTimerRef = useRef<number | null>(null)
+  const postTranslateReqRef = useRef(0)
+  const [activeTranslatingCommentId, setActiveTranslatingCommentId] = useState<string | null>(null)
+  const handleCommentTranslateStateChange = useCallback((commentId: string, active: boolean) => {
+    setActiveTranslatingCommentId((prev) => {
+      if (active) return commentId
+      return prev === commentId ? null : prev
+    })
+  }, [])
 
-  // In-thread search & branch navigation
+  // In-thread search
   const [findOpen, setFindOpen] = useState(false)
   const [findQuery, setFindQuery] = useState('')
   const [findIdx, setFindIdx] = useState(0)
@@ -1364,6 +1566,22 @@ export function ThreadPane({
     setFindQuery('')
     setFindIdx(0)
     setRootMoreError(null)
+    setFolderMenuOpen(false)
+    setNewFolderDraft('')
+    setFolderPickerError(null)
+    postTranslateReqRef.current += 1
+    setPostTranslation(null)
+    setTranslatingPost(false)
+    setTranslatePostError(null)
+    setTranslatePostNotice(null)
+    if (translatePostNoticeTimerRef.current !== null) {
+      window.clearTimeout(translatePostNoticeTimerRef.current)
+      translatePostNoticeTimerRef.current = null
+    }
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0
+    }
+    setActiveTranslatingCommentId(null)
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = null
@@ -1393,6 +1611,9 @@ export function ThreadPane({
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      if (translatePostNoticeTimerRef.current !== null) {
+        window.clearTimeout(translatePostNoticeTimerRef.current)
+      }
     }
   }, [])
 
@@ -1400,6 +1621,9 @@ export function ThreadPane({
     setPmReplyText('')
     setPmReplyError(null)
     setPmReplySent(false)
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0
+    }
   }, [inboxItem?.id])
 
   const matchIds = useMemo(() => {
@@ -1410,7 +1634,11 @@ export function ThreadPane({
   const matchIdSet = useMemo(() => new Set(matchIds), [matchIds])
   const forceExpandedIds = useMemo(() => {
     if (!thread || matchIdSet.size === 0) return new Set<string>()
-    return collectAncestorIds(thread.comments, matchIdSet)
+    const ids = collectAncestorIds(thread.comments, matchIdSet)
+    for (const id of matchIdSet) {
+      ids.add(id)
+    }
+    return ids
   }, [thread, matchIdSet])
 
   const activeMatchId = matchIds.length > 0 ? matchIds[findIdx % matchIds.length] : null
@@ -1444,30 +1672,6 @@ export function ThreadPane({
     },
     [matchIds.length]
   )
-
-  const jumpRootBranch = useCallback((direction: 1 | -1) => {
-    const container = scrollRef.current
-    if (!container) return
-    const roots = Array.from(container.querySelectorAll<HTMLElement>('[data-root-comment="true"]'))
-    if (roots.length === 0) return
-    const cRect = container.getBoundingClientRect()
-    const scrollTop = container.scrollTop
-    const tops = roots.map((el) => el.getBoundingClientRect().top - cRect.top + scrollTop)
-    let targetTop: number | null = null
-    if (direction === 1) {
-      targetTop = tops.find((t) => t > scrollTop + 16) ?? null
-    } else {
-      for (let i = tops.length - 1; i >= 0; i -= 1) {
-        if (tops[i] < scrollTop - 16) {
-          targetTop = tops[i]
-          break
-        }
-      }
-    }
-    if (targetTop !== null) {
-      container.scrollTo({ top: Math.max(0, targetTop - 8), behavior: 'smooth' })
-    }
-  }, [])
 
   const openLightbox = useCallback((items: LightboxItem[], index = 0) => {
     setLightboxState({ items, index })
@@ -1540,6 +1744,69 @@ export function ThreadPane({
     }
   }
 
+  const postFolders = post && savedItemFolders ? (savedItemFolders[post.id] ?? []) : []
+
+  const handleTogglePostTranslate = async () => {
+    if (!post || !onTranslateText || translatingPost) return
+    if (postTranslation) {
+      postTranslateReqRef.current += 1
+      setPostTranslation(null)
+      setTranslatePostError(null)
+      return
+    }
+    const reqId = ++postTranslateReqRef.current
+    setTranslatingPost(true)
+    setTranslatePostError(null)
+    setTranslatePostNotice(null)
+    if (translatePostNoticeTimerRef.current !== null) {
+      window.clearTimeout(translatePostNoticeTimerRef.current)
+      translatePostNoticeTimerRef.current = null
+    }
+    try {
+      const titleRes = await onTranslateText(post.title)
+      if (postTranslateReqRef.current !== reqId) return
+      if (!titleRes.ok || !titleRes.translatedText) {
+        setTranslatePostError(titleRes.error || 'Could not translate post.')
+        return
+      }
+      let translatedBody: string | null = null
+      let bodyUnchanged = true
+      if (post.selftext.trim()) {
+        const bodyRes = await onTranslateText(post.selftext)
+        if (postTranslateReqRef.current !== reqId) return
+        if (!bodyRes.ok || !bodyRes.translatedText) {
+          setTranslatePostError(bodyRes.error || 'Could not translate post body.')
+          return
+        }
+        translatedBody = bodyRes.translatedText
+        bodyUnchanged = Boolean(bodyRes.unchanged)
+      }
+      if (titleRes.unchanged && bodyUnchanged) {
+        const langName = titleRes.to === 'en' ? 'English' : 'Russian'
+        setTranslatePostNotice(`Already in ${langName}.`)
+        translatePostNoticeTimerRef.current = window.setTimeout(() => {
+          translatePostNoticeTimerRef.current = null
+          setTranslatePostNotice(null)
+        }, 3000)
+        return
+      }
+      setPostTranslation({
+        title: titleRes.translatedText,
+        selftext: translatedBody,
+        from: (titleRes.from || 'en').toUpperCase(),
+        to: (titleRes.to || 'ru').toUpperCase()
+      })
+    } catch {
+      if (postTranslateReqRef.current === reqId) {
+        setTranslatePostError('Could not translate post.')
+      }
+    } finally {
+      if (postTranslateReqRef.current === reqId) {
+        setTranslatingPost(false)
+      }
+    }
+  }
+
   const showInboxReader = status === 'empty' && Boolean(inboxItem)
   const headerTitle = post
     ? `r/${post.subreddit}`
@@ -1565,12 +1832,13 @@ export function ThreadPane({
             <button
               type="button"
               className="mrga-pane-title mrga-pane-title-btn"
+              title={headerTitle}
               onClick={() => onSelectSubreddit(post.subreddit)}
             >
               {headerTitle}
             </button>
           ) : (
-            <span className="mrga-pane-title">{headerTitle}</span>
+            <span className="mrga-pane-title" title={headerTitle}>{headerTitle}</span>
           )}
         </div>
 
@@ -1700,7 +1968,7 @@ export function ThreadPane({
                 scroll position intact.
               </p>
               <p className="mrga-field-help">
-                Keyboard: J/K to move, Enter/O to open, U/D to vote, H to hide, ? for help.
+                Keyboard: Up/Down to browse, J/K to move, U/D to vote, H to hide, ? for help.
               </p>
             </div>
           </div>
@@ -1800,6 +2068,7 @@ export function ThreadPane({
 
         {status === 'loading' && (
           <div className="mrga-inline-state" role="status">
+            <span className="mrga-spinner" aria-hidden="true" />
             <p>Loading discussion from old.reddit.com...</p>
           </div>
         )}
@@ -1871,9 +2140,29 @@ export function ThreadPane({
                 {post.flairText && <span className="mrga-flair">{post.flairText}</span>}
                 {post.over18 && <span className="mrga-nsfw-tag">NSFW</span>}
                 {post.spoiler && <span className="mrga-spoiler-tag">Spoiler</span>}
+                {post.saved &&
+                  postFolders.map((folder) => (
+                    <span key={folder} className="mrga-saved-folder-badge">
+                      <IconFolder width={10} height={10} />
+                      <span>{folder}</span>
+                    </span>
+                  ))}
               </div>
 
-              <h2 className="mrga-article-title">{post.title}</h2>
+              <h2 className="mrga-article-title">
+                {postTranslation ? postTranslation.title : post.title}
+              </h2>
+
+              {translatePostError && (
+                <p className="mrga-form-error" role="alert">
+                  {translatePostError}
+                </p>
+              )}
+              {translatePostNotice && (
+                <p className="mrga-field-help" role="status">
+                  {translatePostNotice}
+                </p>
+              )}
 
               <div className="mrga-article-actions">
                 <div className="mrga-post-vote-pill" role="group" aria-label="Post votes">
@@ -1924,6 +2213,47 @@ export function ThreadPane({
                     />
                   </button>
 
+                  {post.saved && onTogglePostFolder && (
+                    <button
+                      type="button"
+                      className={`mrga-article-action-btn${folderMenuOpen || postFolders.length > 0 ? ' is-active' : ''}`}
+                      aria-label="Organize saved post in folders"
+                      aria-pressed={folderMenuOpen || postFolders.length > 0}
+                      data-tooltip="Folders / tags"
+                      data-tooltip-align="right"
+                      onClick={() => setFolderMenuOpen((v) => !v)}
+                    >
+                      <IconFolder width={15} height={15} />
+                    </button>
+                  )}
+
+                  {onTranslateText && (
+                    <button
+                      type="button"
+                      className={`mrga-article-action-btn${postTranslation ? ' is-active' : ''}${translatingPost ? ' is-translating' : ''}`}
+                      aria-label={postTranslation ? 'Show original post' : 'Translate post'}
+                      aria-pressed={Boolean(postTranslation)}
+                      disabled={translatingPost}
+                      data-tooltip={
+                        translatingPost
+                          ? translationProgress?.phase === 'downloading'
+                            ? `Downloading model ${translationProgress.percent}%...`
+                            : 'Translating...'
+                          : postTranslation
+                            ? `Show original (${postTranslation.from} -> ${postTranslation.to})`
+                            : 'Translate'
+                      }
+                      data-tooltip-align="right"
+                      onClick={() => void handleTogglePostTranslate()}
+                    >
+                      {translatingPost ? (
+                        <span className="mrga-spinner mrga-spinner-sm" aria-hidden="true" />
+                      ) : (
+                        <IconTranslate width={15} height={15} />
+                      )}
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     className={`mrga-article-action-btn${copiedLink ? ' is-copied' : ''}`}
@@ -1966,6 +2296,77 @@ export function ThreadPane({
                   )}
                 </div>
               </div>
+
+              {post.saved && folderMenuOpen && onTogglePostFolder && (
+                <div className="mrga-folder-picker" role="group" aria-label="Post folders">
+                  {savedFolders.map((folder) => {
+                    const assigned = postFolders.some(
+                      (f) => f.toLowerCase() === folder.toLowerCase()
+                    )
+                    return (
+                      <button
+                        key={folder}
+                        type="button"
+                        className="mrga-folder-chip"
+                        aria-pressed={assigned}
+                        onClick={() => onTogglePostFolder(post.id, folder)}
+                      >
+                        <IconFolder width={11} height={11} />
+                        <span>{folder}</span>
+                      </button>
+                    )
+                  })}
+                  <form
+                    className="mrga-folder-add-form"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      const raw = newFolderDraft.trim()
+                      if (!raw) return
+                      const existing = savedFolders.find(
+                        (f) => f.toLowerCase() === raw.toLowerCase()
+                      )
+                      if (existing) {
+                        onTogglePostFolder(post.id, existing)
+                        setNewFolderDraft('')
+                        setFolderPickerError(null)
+                        return
+                      }
+                      const res = validateSavedFolderName(savedFolders, raw)
+                      if (!res.ok) {
+                        setFolderPickerError(res.error)
+                        return
+                      }
+                      onTogglePostFolder(post.id, res.name)
+                      setNewFolderDraft('')
+                      setFolderPickerError(null)
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="mrga-input mrga-input-sm mrga-folder-input"
+                      aria-label="New folder name"
+                      placeholder="New folder..."
+                      value={newFolderDraft}
+                      onChange={(event) => {
+                        setNewFolderDraft(event.target.value)
+                        if (folderPickerError) setFolderPickerError(null)
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="mrga-btn mrga-btn-sm mrga-btn-accent"
+                      disabled={!newFolderDraft.trim()}
+                    >
+                      Add
+                    </button>
+                    {folderPickerError && (
+                      <span className="mrga-form-error" role="alert">
+                        {folderPickerError}
+                      </span>
+                    )}
+                  </form>
+                </div>
+              )}
             </header>
 
             <PostMedia
@@ -1986,7 +2387,9 @@ export function ThreadPane({
             {post.selftext && (
               <div className="mrga-article-body">
                 <MarkdownText
-                  text={post.selftext}
+                  text={
+                    postTranslation?.selftext != null ? postTranslation.selftext : post.selftext
+                  }
                   onOpenExternal={onOpenExternal}
                   onOpenImage={handleOpenMarkdownImage}
                   embedCaptionLinks
@@ -1996,20 +2399,7 @@ export function ThreadPane({
 
             <section className="mrga-comments-section" aria-label="Comments">
               <div className="mrga-comments-header">
-                <div className="mrga-comments-title-group">
-                  <h3>Comments ({post.numComments})</h3>
-                  {thread.comments.length > 1 && (
-                    <button
-                      type="button"
-                      className="mrga-btn mrga-btn-sm"
-                      title="Jump to next top-level comment (N)"
-                      onClick={() => jumpRootBranch(1)}
-                    >
-                      <IconChevronDown width={12} height={12} />
-                      <span>Next branch</span>
-                    </button>
-                  )}
-                </div>
+                <h3>Comments ({post.numComments})</h3>
                 <div className="mrga-sort-tabs" role="group" aria-label="Comment sort">
                   {COMMENT_SORTS.map((opt) => (
                     <button
@@ -2081,8 +2471,9 @@ export function ThreadPane({
               </form>
 
               {commentsLoading ? (
-                <div className="mrga-comments-status" role="status">
-                  Loading comments...
+                <div className="mrga-comments-status is-loading" role="status">
+                  <span className="mrga-spinner mrga-spinner-sm" aria-hidden="true" />
+                  <span>Loading comments...</span>
                 </div>
               ) : commentsError ? (
                 <div className="mrga-comments-status" role="alert">
@@ -2096,60 +2487,72 @@ export function ThreadPane({
               ) : thread.comments.length === 0 ? (
                 <p className="mrga-field-help">No comments yet.</p>
               ) : (
-                <div className="mrga-comment-tree">
-                  {thread.comments.slice(0, visibleTopCount).map((comment) => (
-                    <CommentNode
-                      key={comment.id}
-                      comment={comment}
-                      isRoot
-                      currentUsername={currentUsername}
-                      activeMatchId={activeMatchId}
-                      matchIdSet={matchIdSet}
-                      forceExpandedIds={forceExpandedIds}
-                      onVoteComment={onVoteComment}
-                      onSubmitComment={onSubmitComment}
-                      onEditComment={onEditComment}
-                      onDeleteComment={onDeleteComment}
-                      onLoadMoreComments={onLoadMoreComments}
-                      onSelectUser={onSelectUser}
-                      onOpenExternal={onOpenExternal}
-                      onOpenInBrowser={openInBrowser}
-                      onOpenLightbox={openLightbox}
-                    />
-                  ))}
-                  {visibleTopCount < thread.comments.length && (
-                    <div className="mrga-state-actions">
-                      <button
-                        type="button"
-                        className="mrga-btn"
-                        onClick={() => setVisibleTopCount((prev) => prev + COMMENTS_BATCH_SIZE)}
-                      >
-                        Show more comments ({thread.comments.length - visibleTopCount} remaining)
-                      </button>
-                    </div>
-                  )}
-                  {visibleTopCount >= thread.comments.length &&
-                    thread.moreComments &&
-                    onLoadMoreComments && (
+                <TranslationProgressContext.Provider
+                  value={activeTranslatingCommentId ? translationProgress : null}
+                >
+                  <div className="mrga-comment-tree">
+                    {thread.comments.slice(0, visibleTopCount).map((comment) => (
+                      <CommentNode
+                        key={comment.id}
+                        comment={comment}
+                        isRoot
+                        currentUsername={currentUsername}
+                        activeMatchId={activeMatchId}
+                        matchIdSet={matchIdSet}
+                        autoCollapseAutoMod={collapseAutoModerator}
+                        forceExpandedIds={forceExpandedIds}
+                        onVoteComment={onVoteComment}
+                        onSubmitComment={onSubmitComment}
+                        onEditComment={onEditComment}
+                        onDeleteComment={onDeleteComment}
+                        onLoadMoreComments={onLoadMoreComments}
+                        onSelectUser={onSelectUser}
+                        onOpenExternal={onOpenExternal}
+                        onOpenInBrowser={openInBrowser}
+                        onOpenLightbox={openLightbox}
+                        onTranslateText={onTranslateText}
+                        onCommentTranslateStateChange={handleCommentTranslateStateChange}
+                      />
+                    ))}
+                    {visibleTopCount < thread.comments.length && (
                       <div className="mrga-state-actions">
-                        {rootMoreError && (
-                          <p className="mrga-form-error" role="alert">
-                            {rootMoreError}
-                          </p>
-                        )}
                         <button
                           type="button"
                           className="mrga-btn"
-                          disabled={rootMoreLoading}
-                          onClick={() => void handleLoadRootMore()}
+                          onClick={() => setVisibleTopCount((prev) => prev + COMMENTS_BATCH_SIZE)}
                         >
-                          {rootMoreLoading
-                            ? 'Loading more comments...'
-                            : `Load more comments (${thread.moreComments.count})`}
+                          Show more comments ({thread.comments.length - visibleTopCount} remaining)
                         </button>
                       </div>
                     )}
-                </div>
+                    {visibleTopCount >= thread.comments.length &&
+                      thread.moreComments &&
+                      onLoadMoreComments && (
+                        <div className="mrga-state-actions">
+                          {rootMoreError && (
+                            <p className="mrga-form-error" role="alert">
+                              {rootMoreError}
+                            </p>
+                          )}
+                          <button
+                            type="button"
+                            className="mrga-btn"
+                            disabled={rootMoreLoading}
+                            onClick={() => void handleLoadRootMore()}
+                          >
+                            {rootMoreLoading ? (
+                              <span className="mrga-loading-inline">
+                                <span className="mrga-spinner mrga-spinner-sm" aria-hidden="true" />
+                                <span>Loading more comments...</span>
+                              </span>
+                            ) : (
+                              `Load more comments (${thread.moreComments.count})`
+                            )}
+                          </button>
+                        </div>
+                      )}
+                  </div>
+                </TranslationProgressContext.Provider>
               )}
             </section>
           </article>
@@ -2177,4 +2580,4 @@ export function ThreadPane({
       />
     </section>
   )
-}
+})
