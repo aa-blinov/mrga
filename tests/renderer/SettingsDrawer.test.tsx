@@ -25,6 +25,15 @@ describe('SettingsDrawer', () => {
     await user.click(screen.getByRole('button', { name: 'Cozy' }))
     expect(onUpdateSettings).toHaveBeenCalledWith({ density: 'cozy' })
 
+    await user.click(screen.getByRole('button', { name: 'Full' }))
+    expect(onUpdateSettings).toHaveBeenCalledWith({ feedPreview: 'full' })
+
+    await user.click(screen.getByRole('switch', { name: 'Hide read posts' }))
+    expect(onUpdateSettings).toHaveBeenCalledWith({ hideReadPosts: true })
+
+    await user.click(screen.getByRole('switch', { name: 'Mark read on scroll' }))
+    expect(onUpdateSettings).toHaveBeenCalledWith({ markReadOnScroll: true })
+
     const slider = screen.getByLabelText(/font scale/i)
     fireEvent.change(slider, { target: { value: '1.15' } })
     expect(onUpdateSettings).toHaveBeenCalledWith({ fontScale: 1.15 })
@@ -47,5 +56,34 @@ describe('SettingsDrawer', () => {
 
     await user.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('groups settings into six semantic blocks with Hide read posts in Reading and feed', () => {
+    render(
+      <SettingsDrawer
+        open={true}
+        settings={DEFAULT_SETTINGS}
+        username="alice"
+        onUpdateSettings={vi.fn()}
+        onSignOut={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent?.trim())
+    expect(headings).toEqual([
+      'Appearance',
+      'Reading and feed',
+      'Media and video',
+      'Content filters',
+      'History and data',
+      'Account'
+    ])
+
+    const readingSection = screen.getByRole('region', { name: 'Reading and feed' })
+    expect(readingSection).toContainElement(screen.getByRole('switch', { name: 'Hide read posts' }))
+    expect(readingSection).toContainElement(
+      screen.getByRole('switch', { name: 'Mark read on scroll' })
+    )
   })
 })

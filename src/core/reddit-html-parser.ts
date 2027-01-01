@@ -1,6 +1,10 @@
+import { deriveRedditVideoAudioUrls } from './reddit-parser'
+import { extractRedgifsSlug, isRedgifsDomain } from './redgifs-parser'
 import type { FeedPageResult, RedditMedia, RedditPost } from './reddit-types'
 
 const IMAGE_EXT_RE = /\.(?:jpe?g|png|gif|webp)(?:$|\?)/i
+const VREDDIT_POST_RE = /^https?:\/\/v\.redd\.it\/([a-z0-9]+)(?:\/|$|\?)/i
+const VREDDIT_MP4_RE = /https?:\/\/v\.redd\.it\/[a-z0-9]+\/(?:CMAF|DASH)_(\d+)\.mp4(?:\?[^"'\s<>]*)?/gi
 
 function decodeEntities(input: string): string {
   return input
@@ -43,8 +47,50 @@ function extractNextAfter(html: string): string | null {
   return null
 }
 
-function resolveHtmlMedia(url: string, domain: string, isSelf: boolean): RedditMedia {
+function resolveHtmlMedia(
+  url: string,
+  domain: string,
+  isSelf: boolean,
+  chunk = '',
+  thumbnailUrl: string | null = null
+): RedditMedia {
   if (isSelf || !url) return { kind: 'none' }
+
+  if (isRedgifsDomain(domain) || isRedgifsDomain(url)) {
+    const slug = extractRedgifsSlug(url)
+    if (slug) {
+      return {
+        kind: 'video',
+        url: '',
+        redgifsSlug: slug,
+        ...(thumbnailUrl ? { posterUrl: thumbnailUrl } : {})
+      }
+    }
+  }
+
+  const vredditMatch = url.match(VREDDIT_POST_RE)
+  if (vredditMatch) {
+    let bestMp4: string | null = null
+    let bestHeight = -1
+    for (const match of chunk.matchAll(VREDDIT_MP4_RE)) {
+      const h = Number.parseInt(match[1], 10) || 0
+      // Skip 96p seek previews so HTML fallback prefers a playable stream
+      if (h >= 240 && h > bestHeight) {
+        bestHeight = h
+        bestMp4 = match[0]
+      }
+    }
+    const videoUrl = bestMp4 ? decodeEntities(bestMp4) : `https://v.redd.it/${vredditMatch[1]}/CMAF_360.mp4`
+    const audioUrls = deriveRedditVideoAudioUrls(videoUrl)
+    return {
+      kind: 'video',
+      url: videoUrl,
+      hasAudio: true,
+      ...(audioUrls.length > 0 ? { audioUrls } : {}),
+      ...(thumbnailUrl ? { posterUrl: thumbnailUrl } : {})
+    }
+  }
+
   if (IMAGE_EXT_RE.test(url) || /^https?:\/\/i\.redd\.it\//i.test(url)) {
     return { kind: 'image', url }
   }
@@ -117,7 +163,7 @@ function parseSiteTablePosts(html: string): RedditPost[] {
       stickied: /\bstickied\b/.test(classAttr),
       over18: /\bover18\b/.test(classAttr),
       spoiler: /\bspoiler\b/.test(classAttr),
-      media: resolveHtmlMedia(rawUrl, domain, isSelf)
+      media: resolveHtmlMedia(rawUrl, domain, isSelf, chunk, thumbnailUrl)
     })
   }
 

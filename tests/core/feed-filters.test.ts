@@ -37,7 +37,25 @@ describe('feed-filters', () => {
     expect(shouldHidePost(post, settings, { activeSection: 'home' })).toBe(true)
     expect(shouldHidePost(post, settings, { activeSection: 'saved' })).toBe(false)
     expect(shouldHidePost(post, settings, { activeSection: 'upvoted' })).toBe(false)
+    expect(shouldHidePost(post, settings, { activeSection: 'hidden' })).toBe(false)
     expect(shouldHidePost(post, settings, { activeSection: 'history' })).toBe(false)
+  })
+
+  it('hides read posts only when hideReadPosts is enabled, keeping session-read and personal sections visible', () => {
+    const post = makePost({ id: 'r1' })
+    const settings = { ...DEFAULT_SETTINGS, hideReadPosts: true, readPostIds: ['r1'] }
+    expect(filterFeedPosts([post], settings, { activeSection: 'home' })).toEqual([])
+    expect(
+      filterFeedPosts([post], settings, {
+        activeSection: 'home',
+        keepVisibleReadIds: new Set(['r1'])
+      })
+    ).toEqual([post])
+    expect(filterFeedPosts([post], settings, { activeSection: 'saved' })).toEqual([post])
+    expect(filterFeedPosts([post], settings, { activeSection: 'history' })).toEqual([post])
+    expect(
+      filterFeedPosts([post], { ...settings, hideReadPosts: false }, { activeSection: 'home' })
+    ).toEqual([post])
   })
 
   it('mutes subreddits except when actively viewing that subreddit', () => {

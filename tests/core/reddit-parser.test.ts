@@ -4,10 +4,10 @@ import {
   computeFittedBox,
   computeMediaAspectRatio,
   deriveRedditVideoAudioUrls,
+  formatBridgeError,
   formatCompactScore,
   formatRelativeTime,
   isExternalDomain,
-  MAX_FEED_POSTS,
   mergeFeedPosts,
   mergeLoadedMoreComments,
   parseCustomFeeds,
@@ -1132,7 +1132,7 @@ describe('reddit-parser', () => {
       })
     })
 
-    it('picks <= 1080px preview for gallery slides and <= 960px poster for videos', () => {
+    it('picks <= 1080px preview for gallery slides and <= 1080px poster for videos', () => {
       const raw = {
         data: {
           after: null,
@@ -1224,7 +1224,7 @@ describe('reddit-parser', () => {
       expect(res.items[1].media).toEqual({
         kind: 'video',
         url: 'https://v.redd.it/vp/DASH_720.mp4',
-        posterUrl: 'https://preview.redd.it/poster-960.jpg',
+        posterUrl: 'https://preview.redd.it/poster-1080.jpg',
         hasAudio: true,
         audioUrls: [
           'https://v.redd.it/vp/DASH_AUDIO_128.mp4',
@@ -1327,10 +1327,16 @@ describe('reddit-parser', () => {
       media: { kind: 'none' as const }
     })
 
-    it('deduplicates appended posts and caps total list size to maxItems', () => {
-      expect(MAX_FEED_POSTS).toBe(250)
+    it('deduplicates appended posts without a default cap and still honors an explicit maxItems', () => {
       const prev = [makePost('1'), makePost('2'), makePost('3')]
       const next = [makePost('2'), makePost('4'), makePost('5')]
+      const uncapped = mergeFeedPosts(prev, next)
+      expect(uncapped.map((p) => p.id)).toEqual(['1', '2', '3', '4', '5'])
+
+      const manyPrev = Array.from({ length: 600 }, (_, i) => makePost(`p${i}`))
+      const manyNext = Array.from({ length: 500 }, (_, i) => makePost(`p${i + 550}`))
+      expect(mergeFeedPosts(manyPrev, manyNext)).toHaveLength(1050)
+
       const merged = mergeFeedPosts(prev, next, 4)
       expect(merged.map((p) => p.id)).toEqual(['2', '3', '4', '5'])
     })
@@ -1697,6 +1703,78 @@ describe('reddit-parser', () => {
       if (profile.items[1].kind === 'comment') {
         expect(profile.items[1].comment.linkPermalink).toBe('/r/rust/comments/p9/')
       }
+    })
+  })
+
+  describe('formatBridgeError', () => {
+    it('strips Electron IPC wrapper prefixes and falls back on empty values', () => {
+      expect(
+        formatBridgeError(
+          new Error("Error invoking remote method 'mrga:fetch-feed': Error: Reddit returned HTTP 429 while loading Home."),
+          'Failed to load feed.'
+        )
+      ).toBe('Reddit returned HTTP 429 while loading Home.')
+      expect(formatBridgeError(new Error('Network error'), 'Failed')).toBe('Network error')
+      expect(formatBridgeError('', 'Fallback message')).toBe('Fallback message')
+      expect(formatBridgeError(null, 'Fallback message')).toBe('Fallback message')
+    })
+  })
+
+  describe('external link posts with OpenGraph previews', () => {
+    it('preserves external GitHub URL as link media with previewUrl instead of swallowing it as image', () => {
+      const raw = {
+        data: {
+          after: null,
+          children: [
+            {
+              kind: 't3',
+              data: {
+                id: 'gh1',
+                name: 't3_gh1',
+                title: 'I just doubled my 3060 tok/s',
+                author: 'dev',
+                subreddit: 'LowEndLocalAI',
+                domain: 'github.com',
+                post_hint: 'link',
+                permalink: '/r/LowEndLocalAI/comments/gh1/muse/',
+                url: 'https://github.com/org/repo',
+                is_self: false,
+                score: 120,
+                num_comments: 18,
+                created_utc: 1700000000,
+                preview: {
+                  images: [
+                    {
+                      source: {
+                        url: 'https://external-preview.redd.it/gh-card.png?auto=webp&amp;s=1',
+                        width: 1200,
+                        height: 600
+                      },
+                      resolutions: [
+                        {
+                          url: 'https://external-preview.redd.it/gh-card-960.png?width=960&amp;s=1',
+                          width: 960,
+                          height: 480
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+
+      const res = parseFeedListing(raw, 'r/LowEndLocalAI')
+      expect(res.items[0].media).toEqual({
+        kind: 'link',
+        url: 'https://github.com/org/repo',
+        domain: 'github.com',
+        previewUrl: 'https://external-preview.redd.it/gh-card-960.png?width=960&s=1',
+        width: 1200,
+        height: 600
+      })
     })
   })
 })

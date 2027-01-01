@@ -4,6 +4,29 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.8] - 2027-01-01
+
+### Added
+
+- Full-width feed preview mode (`Feed preview: Compact | Full`) with single-active inline video playback synced to global Silent mode, inline Markdown excerpts for self-posts, and embedded `preview.redd.it` / `external-preview.redd.it` / `i.redd.it` image rendering in `FeedPane` and `MarkdownText`.
+- `Library -> Hidden` section with `Unhide` actions (`H` shortcut, row and thread buttons) and LIFO `UndoToast` (`Cmd/Ctrl+Z`, up to 10 entries) for single and bulk post hiding.
+- Read-post tracking and exclusion workflow: `Hide read posts` and `Mark read on scroll` settings, bulk `Hide read posts` sweep button (batched `/api/hide` and `/api/unhide`), auto-advancing across all-filtered pages, clear `Read` pill and dimmed row treatment, and marking posts read on inline video play.
+- Clickable full post tiles in `FeedPane` and `UserProfilePane`, and clickable OpenGraph link preview cards plus clickable header domains in `ThreadPane`.
+- Reorganized `SettingsDrawer` into 6 semantic groups (`Appearance`, `Reading and feed`, `Media and video`, `Content filters`, `History and data`, `Account`).
+
+### Changed
+
+- Replaced text action controls on posts and comments with compact icon action bars (keeping vote counts alongside comment votes) and unified ASCII `-` metadata separators across feeds, threads, and inbox reader.
+- Removed artificial client-side post count cap in `mergeFeedPosts` so pagination follows Reddit's `after` cursor cleanly, with keyboard `j` auto-pagination, spinning `Loading more...` indicator, auto-advance on append, and `End of feed` marker.
+- Raised JSON video poster resolution cap to 1080px, ignored 96p `CMAF_96.mp4` seek previews in HTML fallback, and rendered `<video preload="metadata">` frames when only tiny thumbnails are available.
+
+### Fixed
+
+- `Open in browser` button in `ThreadPane` now calls `window.mrga.openExternal` directly instead of being intercepted by MRGA's internal Reddit link router.
+- External link posts with OpenGraph social cards (such as GitHub repositories) now remain `kind: 'link'` with clickable preview cards and URLs instead of being swallowed as plain images.
+- Added `www.reddit.com` JSON fallback before HTML fallback on HTTP 429/403 in `RedditService.fetchFeed`, resilient `loadMoreError` retry, clean `formatBridgeError` messages, and cold-start transient 429 recovery.
+- Guarded `handleLoadMore`, `handleLoadMoreProfile`, and `triggerRefresh` with synchronous in-flight refs, ID deduplication, 150ms refresh dedupe, instant scroll-to-top, atomic session-read reset on refresh success, and narrow-viewport `.is-solo` feed sizing.
+
 ## [1.1.7] - 2027-01-01
 
 ### Fixed

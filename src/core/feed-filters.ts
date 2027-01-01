@@ -5,7 +5,14 @@ import type { NavSection } from './url-router'
 export interface FeedFilterContext {
   activeSection?: NavSection | null
   activeSubreddit?: string | null
+  keepVisibleReadIds?: ReadonlySet<string>
 }
+
+type FeedFilterSettings = Pick<
+  MrgaSettings,
+  'hiddenPostIds' | 'mutedSubreddits' | 'mutedDomains' | 'mutedKeywords' | 'mutedFlairs'
+> &
+  Partial<Pick<MrgaSettings, 'readPostIds' | 'hideReadPosts'>>
 
 function domainMatches(postDomain: string, filterDomain: string): boolean {
   const host = postDomain.trim().replace(/^www\./i, '').toLowerCase()
@@ -16,18 +23,25 @@ function domainMatches(postDomain: string, filterDomain: string): boolean {
 
 export function shouldHidePost(
   post: RedditPost,
-  settings: Pick<
-    MrgaSettings,
-    'hiddenPostIds' | 'mutedSubreddits' | 'mutedDomains' | 'mutedKeywords' | 'mutedFlairs'
-  >,
+  settings: FeedFilterSettings,
   context: FeedFilterContext = {}
 ): boolean {
   const isPersonalSection =
     context.activeSection === 'saved' ||
     context.activeSection === 'upvoted' ||
+    context.activeSection === 'hidden' ||
     context.activeSection === 'history'
 
   if (!isPersonalSection && settings.hiddenPostIds.includes(post.id)) {
+    return true
+  }
+
+  if (
+    !isPersonalSection &&
+    settings.hideReadPosts &&
+    settings.readPostIds?.includes(post.id) &&
+    !context.keepVisibleReadIds?.has(post.id)
+  ) {
     return true
   }
 
@@ -67,13 +81,12 @@ export function shouldHidePost(
 
 export function filterFeedPosts(
   posts: RedditPost[],
-  settings: Pick<
-    MrgaSettings,
-    'hiddenPostIds' | 'mutedSubreddits' | 'mutedDomains' | 'mutedKeywords' | 'mutedFlairs'
-  >,
+  settings: FeedFilterSettings,
   context: FeedFilterContext = {}
 ): RedditPost[] {
+  const checkRead = Boolean(settings.hideReadPosts && (settings.readPostIds?.length ?? 0) > 0)
   if (
+    !checkRead &&
     settings.hiddenPostIds.length === 0 &&
     settings.mutedSubreddits.length === 0 &&
     settings.mutedDomains.length === 0 &&

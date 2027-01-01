@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { formatCompactScore } from '@core/reddit-parser'
+import { formatBridgeError, formatCompactScore } from '@core/reddit-parser'
 import type { SubredditAbout } from '@core/reddit-types'
 import { useAnimatedPresence } from '../hooks/useAnimatedPresence'
 import { IconClose } from './Icons'
@@ -42,7 +42,7 @@ export function SubredditInfoModal({
       })
       .catch((err) => {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Could not load community info.')
+          setError(formatBridgeError(err, 'Could not load community info.'))
           setLoading(false)
         }
       })

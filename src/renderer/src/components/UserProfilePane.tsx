@@ -115,6 +115,8 @@ export function UserProfilePane({
               type="button"
               className="mrga-icon-btn mrga-pane-back-btn"
               aria-label={backLabel ? `Back to ${backLabel}` : 'Back'}
+              data-tooltip={backLabel ? `Back to ${backLabel} (Cmd+[ / Alt+Left)` : 'Back'}
+              data-tooltip-align="left"
               onClick={onGoBack}
             >
               <IconArrowLeft width={15} height={15} />
@@ -157,7 +159,7 @@ export function UserProfilePane({
             <strong>{formatCompactScore(profile.linkKarma)}</strong> post karma
           </span>
           <span className="mrga-meta-sep" aria-hidden="true">
-            ·
+            -
           </span>
           <span>
             <strong>{formatCompactScore(profile.commentKarma)}</strong> comment karma
@@ -165,7 +167,7 @@ export function UserProfilePane({
           {profile.createdUtc > 0 && (
             <>
               <span className="mrga-meta-sep" aria-hidden="true">
-                ·
+                -
               </span>
               <span>joined {formatRelativeTime(profile.createdUtc)}</span>
             </>
@@ -198,6 +200,12 @@ export function UserProfilePane({
                   <li
                     key={`post-${post.id}`}
                     className={`mrga-post-row mrga-profile-row${activePostId === post.id ? ' is-active' : ''}`}
+                    onClick={(event) => {
+                      if (event.defaultPrevented) return
+                      if (window.getSelection?.()?.toString().trim()) return
+                      if ((event.target as HTMLElement | null)?.closest('button, a')) return
+                      onSelectPost(post)
+                    }}
                   >
                     <div className="mrga-post-main">
                       <button
@@ -216,17 +224,17 @@ export function UserProfilePane({
                           r/{post.subreddit}
                         </button>
                         <span className="mrga-meta-sep" aria-hidden="true">
-                          ·
+                          -
                         </span>
                         <span>{formatCompactScore(post.score)} pts</span>
                         <span className="mrga-meta-sep" aria-hidden="true">
-                          ·
+                          -
                         </span>
                         <span>{post.numComments} comments</span>
                         {post.createdUtc > 0 && (
                           <>
                             <span className="mrga-meta-sep" aria-hidden="true">
-                              ·
+                              -
                             </span>
                             <span>{formatRelativeTime(post.createdUtc)}</span>
                           </>
@@ -248,8 +256,18 @@ export function UserProfilePane({
                     >
                       r/{c.subreddit}
                     </button>
+                    <span className="mrga-meta-sep" aria-hidden="true">
+                      -
+                    </span>
                     <span>{formatCompactScore(c.score)} pts</span>
-                    {c.createdUtc > 0 && <span>{formatRelativeTime(c.createdUtc)}</span>}
+                    {c.createdUtc > 0 && (
+                      <>
+                        <span className="mrga-meta-sep" aria-hidden="true">
+                          -
+                        </span>
+                        <span>{formatRelativeTime(c.createdUtc)}</span>
+                      </>
+                    )}
                   </div>
                   <button
                     type="button"

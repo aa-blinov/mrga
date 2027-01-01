@@ -541,19 +541,229 @@ describe('ThreadPane', () => {
       }
     }
 
-    render(
+    const { container } = render(
       <ThreadPane
         {...baseProps}
         thread={{ post: videoPost, comments: [], sort: 'confidence' }}
+        onHidePost={vi.fn()}
       />
     )
 
     expect(screen.queryByRole('button', { name: 'Open link' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open in browser' })).toBeInTheDocument()
 
+    const upvotePostBtn = screen.getByRole('button', { name: 'Upvote post' })
+    const downvotePostBtn = screen.getByRole('button', { name: 'Downvote post' })
+    const saveBtn = screen.getByRole('button', { name: 'Save' })
     const copyBtn = screen.getByRole('button', { name: 'Copy post link' })
+    const hideBtn = screen.getByRole('button', { name: 'Hide post' })
+
+    const rightGroup = container.querySelector('.mrga-article-actions-right')
+    expect(rightGroup).not.toBeNull()
+    expect(rightGroup?.contains(saveBtn)).toBe(true)
+    expect(rightGroup?.contains(copyBtn)).toBe(true)
+    expect(rightGroup?.contains(hideBtn)).toBe(true)
+
+    for (const [btn, tooltip] of [
+      [upvotePostBtn, 'Upvote'],
+      [downvotePostBtn, 'Downvote'],
+      [saveBtn, 'Save'],
+      [copyBtn, 'Copy link'],
+      [hideBtn, 'Hide post (H)']
+    ] as Array<[HTMLElement, string]>) {
+      expect(btn.querySelector('svg')).not.toBeNull()
+      expect(btn.textContent).toBe('')
+      expect(btn).toHaveAttribute('data-tooltip', tooltip)
+    }
+
     await user.click(copyBtn)
     expect(writeText).toHaveBeenCalledWith('https://www.reddit.com/r/ClaudeDuet/comments/p1/duet/')
-    expect(screen.getByRole('button', { name: 'Link copied' })).toHaveTextContent('Copied')
+    const copiedBtn = screen.getByRole('button', { name: 'Link copied' })
+    expect(copiedBtn).toHaveAttribute('data-tooltip', 'Copied')
+    expect(copiedBtn.querySelector('svg')).not.toBeNull()
+    expect(copiedBtn.textContent).toBe('')
+  })
+
+  it('renders comment upvote, downvote, reply, quote, and copy as icon-only buttons with tooltips', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true
+    })
+    const onVoteComment = vi.fn()
+
+    const singleComment = { ...COMMENTS[0], replies: [] }
+    const { container } = render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: POST, comments: [singleComment], sort: 'confidence' }}
+        onVoteComment={onVoteComment}
+      />
+    )
+
+    const upvoteBtn = screen.getByRole('button', { name: 'Upvote comment by bob' })
+    const downvoteBtn = screen.getByRole('button', { name: 'Downvote comment by bob' })
+    const voteGroup = container.querySelector('.mrga-comment-vote-group')
+    expect(voteGroup).not.toBeNull()
+    expect(voteGroup?.contains(upvoteBtn)).toBe(true)
+    expect(voteGroup?.contains(downvoteBtn)).toBe(true)
+    expect(voteGroup?.querySelector('.mrga-comment-vote-score')?.textContent).toBe('40')
+    expect(container.querySelector('.mrga-comment-meta .mrga-comment-score')).toBeNull()
+    const headerSeps = Array.from(container.querySelectorAll('.mrga-article-header .mrga-meta-sep'))
+    const commentSeps = Array.from(container.querySelectorAll('.mrga-comment-meta .mrga-meta-sep'))
+    expect(headerSeps.length).toBeGreaterThan(0)
+    expect(commentSeps.length).toBeGreaterThan(0)
+    for (const sep of [...headerSeps, ...commentSeps]) {
+      expect(sep.textContent).toBe('-')
+      expect(sep.textContent).not.toBe('·')
+    }
+    const replyBtn = screen.getByRole('button', { name: 'Reply to bob' })
+    const quoteBtn = screen.getByRole('button', { name: 'Quote comment by bob' })
+    const copyBtn = screen.getByRole('button', { name: 'Copy comment' })
+
+    const actionEntries: Array<[HTMLElement, string]> = [
+      [upvoteBtn, 'Upvote'],
+      [downvoteBtn, 'Downvote'],
+      [replyBtn, 'Reply'],
+      [quoteBtn, 'Quote'],
+      [copyBtn, 'Copy']
+    ]
+    for (const [btn, tooltip] of actionEntries) {
+      expect(btn.querySelector('svg')).not.toBeNull()
+      expect(btn.textContent).toBe('')
+      expect(btn).toHaveAttribute('data-tooltip', tooltip)
+    }
+
+    await user.click(upvoteBtn)
+    expect(onVoteComment).toHaveBeenCalledWith(singleComment, 1)
+
+    await user.click(downvoteBtn)
+    expect(onVoteComment).toHaveBeenCalledWith(singleComment, -1)
+
+    await user.click(copyBtn)
+    expect(writeText).toHaveBeenCalledWith('Top-level insight')
+    const copiedBtn = await screen.findByRole('button', { name: 'Copied comment' })
+    expect(copiedBtn).toHaveAttribute('data-tooltip', 'Copied')
+
+    await user.click(quoteBtn)
+    const replyBox = screen.getByRole('textbox', { name: 'Reply to bob' }) as HTMLTextAreaElement
+    expect(replyBox.value).toContain('> Top-level insight')
+  })
+
+  it('uses ASCII hyphen separators in inbox reader metadata', () => {
+    const { container } = render(
+      <ThreadPane
+        {...baseProps}
+        thread={null}
+        status="empty"
+        inboxItem={{
+          id: 'm1',
+          fullname: 't4_m1',
+          subject: 'Hello',
+          author: 'alice',
+          body: 'Test message',
+          subreddit: 'rust',
+          contextUrl: null,
+          createdUtc: Math.floor(Date.now() / 1000) - 3600,
+          isNew: true,
+          wasComment: false
+        }}
+      />
+    )
+    const seps = Array.from(container.querySelectorAll('.mrga-article-header .mrga-meta-sep'))
+    expect(seps.length).toBeGreaterThanOrEqual(2)
+    for (const sep of seps) {
+      expect(sep.textContent).toBe('-')
+    }
+  })
+
+  it('renders Unhide post button instead of Hide post when onUnhidePost is provided', async () => {
+    const user = userEvent.setup()
+    const onUnhidePost = vi.fn()
+    const onHidePost = vi.fn()
+    render(
+      <ThreadPane
+        {...baseProps}
+        onHidePost={onHidePost}
+        onUnhidePost={onUnhidePost}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: 'Hide post' })).not.toBeInTheDocument()
+    const unhideBtn = screen.getByRole('button', { name: 'Unhide post' })
+    expect(unhideBtn).toHaveAttribute('data-tooltip', 'Unhide post (H)')
+    await user.click(unhideBtn)
+    expect(onUnhidePost).toHaveBeenCalledTimes(1)
+  })
+
+  it('routes Open in browser to onOpenInBrowser while keeping Markdown links on onOpenExternal', async () => {
+    const user = userEvent.setup()
+    const onOpenExternal = vi.fn()
+    const onOpenInBrowser = vi.fn()
+
+    render(
+      <ThreadPane
+        {...baseProps}
+        thread={{
+          post: {
+            ...POST,
+            selftext: 'Check [internal thread](https://old.reddit.com/r/rust/comments/abc/test/)'
+          },
+          comments: [],
+          sort: 'confidence'
+        }}
+        onOpenExternal={onOpenExternal}
+        onOpenInBrowser={onOpenInBrowser}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Open in browser' }))
+    expect(onOpenInBrowser).toHaveBeenCalledWith(
+      'https://old.reddit.com/r/ClaudeDuet/comments/p1/duet/'
+    )
+    expect(onOpenExternal).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('link', { name: 'internal thread' }))
+    expect(onOpenExternal).toHaveBeenCalledWith(
+      'https://old.reddit.com/r/rust/comments/abc/test/'
+    )
+  })
+
+  it('renders clickable link preview card and domain button for external link posts', async () => {
+    const user = userEvent.setup()
+    const onOpenExternal = vi.fn()
+    const ghPost: RedditPost = {
+      ...POST,
+      id: 'gh1',
+      isSelf: false,
+      domain: 'github.com',
+      url: 'https://github.com/org/repo',
+      media: {
+        kind: 'link',
+        url: 'https://github.com/org/repo',
+        domain: 'github.com',
+        previewUrl: 'https://external-preview.redd.it/gh-card.png',
+        width: 1200,
+        height: 600
+      }
+    }
+
+    render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: ghPost, comments: [], sort: 'confidence' }}
+        onOpenExternal={onOpenExternal}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'github.com' }))
+    await user.click(screen.getByRole('button', { name: 'Open github.com' }))
+    await user.click(screen.getByRole('button', { name: 'Open link' }))
+
+    expect(onOpenExternal).toHaveBeenCalledTimes(3)
+    expect(onOpenExternal).toHaveBeenNthCalledWith(1, 'https://github.com/org/repo')
+    expect(onOpenExternal).toHaveBeenNthCalledWith(2, 'https://github.com/org/repo')
+    expect(onOpenExternal).toHaveBeenNthCalledWith(3, 'https://github.com/org/repo')
   })
 })

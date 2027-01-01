@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  extractFirstMarkdownPreviewImage,
+  extractMarkdownExcerpt,
+  isRedditPreviewImageUrl,
   parseMarkdownBlocks,
   parseTableAlignments,
   splitTableRow
@@ -160,5 +163,52 @@ describe('markdown-parser', () => {
         items: [{ text: 'Item one' }, { text: 'Item two' }]
       }
     ])
+  })
+
+  it('extracts compact inline markdown excerpt across blocks and cleans zero-width spaces', () => {
+    const md = [
+      '## Overview',
+      'I built **Meteocam**, an [open-source](https://example.com) app.&nbsp;\u200b',
+      '',
+      '> Quoted line',
+      '- Bullet item',
+      '```',
+      'docker compose up',
+      '```'
+    ].join('\n')
+
+    expect(extractMarkdownExcerpt(md)).toBe(
+      'Overview I built **Meteocam**, an [open-source](https://example.com) app. Quoted line Bullet item `docker compose up`'
+    )
+    expect(extractMarkdownExcerpt('---')).toBe('')
+  })
+
+  it('recognizes Reddit preview image URLs, extracts first embedded image, and strips them from excerpts', () => {
+    const previewUrl =
+      'https://preview.redd.it/8d42exzi3zai1.png?width=1125&format=png&auto=webp&s=a37a4caf'
+    expect(isRedditPreviewImageUrl(previewUrl)).toBe(true)
+    expect(isRedditPreviewImageUrl('https://external-preview.redd.it/abc.png?auto=webp&amp;s=1')).toBe(true)
+    expect(isRedditPreviewImageUrl('https://i.redd.it/photo.webp')).toBe(true)
+    expect(isRedditPreviewImageUrl('https://preview.redd.it/clip.gif?format=mp4&s=1')).toBe(false)
+    expect(isRedditPreviewImageUrl('https://preview.redd.it/clip.mp4')).toBe(false)
+    expect(isRedditPreviewImageUrl('https://example.com/photo.png')).toBe(false)
+    expect(isRedditPreviewImageUrl('javascript:alert(1)')).toBe(false)
+
+    const selfText = [
+      previewUrl,
+      '',
+      'The SubQ team is absolutely cracked! 418 tok/s is insane.'
+    ].join('\n')
+    expect(extractFirstMarkdownPreviewImage(selfText)).toBe(previewUrl)
+    expect(extractFirstMarkdownPreviewImage(`\`\`\`\n${previewUrl}\n\`\`\``)).toBeNull()
+    expect(extractMarkdownExcerpt(selfText)).toBe(
+      'The SubQ team is absolutely cracked! 418 tok/s is insane.'
+    )
+
+    const captionedText = '[Chart caption](https://preview.redd.it/chart.png?width=960&amp;s=1)\nNotes'
+    expect(extractFirstMarkdownPreviewImage(captionedText)).toBe(
+      'https://preview.redd.it/chart.png?width=960&s=1'
+    )
+    expect(extractMarkdownExcerpt(captionedText)).toBe('Notes')
   })
 })

@@ -394,3 +394,246 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
 
   return blocks
 }
+
+const REDDIT_IMAGE_HOSTS = new Set([
+  'preview.redd.it',
+  'external-preview.redd.it',
+  'i.redd.it'
+])
+const IMAGE_FILE_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i
+const INLINE_PREVIEW_IMAGE_MD_RE = /!\[([^\]]*)\]\((<?(https?:\/\/[^\s)>]+)>?(?:\s+["'][^"']*["'])?)\)/gi
+const INLINE_PREVIEW_AUTOLINK_RE = /<(https?:\/\/[^>\s]+)>/gi
+const INLINE_PREVIEW_BARE_URL_RE = /(?<![a-z0-9/])(https?:\/\/[^\s<>"]+)/gi
+
+function decodeAmpEntities(url: string): string {
+  return url.replace(/&amp;/g, '&')
+}
+
+export function isRedditPreviewImageUrl(rawUrl: string): boolean {
+  const cleaned = decodeAmpEntities(rawUrl.trim())
+  if (!cleaned) return false
+  let parsed: URL
+  try {
+    parsed = new URL(cleaned)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+  const host = parsed.hostname.toLowerCase()
+  if (!REDDIT_IMAGE_HOSTS.has(host)) return false
+  const format = (parsed.searchParams.get('format') || '').toLowerCase()
+  if (format === 'mp4' || /\.mp4$/i.test(parsed.pathname)) return false
+  if (host === 'i.redd.it') {
+    return IMAGE_FILE_EXT_RE.test(parsed.pathname)
+  }
+  return parsed.pathname.length > 1
+}
+
+export function extractStandalonePreviewImage(
+  line: string,
+  includeCaptionLinks = false
+): { url: string; caption?: string } | null {
+  const trimmed = line.trim()
+  if (!trimmed) return null
+
+  const mdImg = /^!\[([^\]]*)\]\(<?(https?:\/\/[^\s)>]+)>?(?:\s+["'][^"']*["'])?\)$/i.exec(trimmed)
+  if (mdImg) {
+    const url = decodeAmpEntities(mdImg[2])
+    if (isRedditPreviewImageUrl(url)) {
+      const alt = mdImg[1].trim()
+      return alt ? { url, caption: alt } : { url }
+    }
+  }
+
+  const auto = /^<(https?:\/\/[^>\s]+)>$/i.exec(trimmed)
+  if (auto) {
+    const url = decodeAmpEntities(auto[1])
+    if (isRedditPreviewImageUrl(url)) return { url }
+  }
+
+  const bare = /^(https?:\/\/[^\s<>"]+)$/i.exec(trimmed)
+  if (bare) {
+    const url = decodeAmpEntities(bare[1])
+    if (isRedditPreviewImageUrl(url)) return { url }
+  }
+
+  if (includeCaptionLinks) {
+    const mdLink = /^\[([^\]]+)\]\(<?(https?:\/\/[^\s)>]+)>?(?:\s+["'][^"']*["'])?\)$/i.exec(
+      trimmed
+    )
+    if (mdLink) {
+      const url = decodeAmpEntities(mdLink[2])
+      if (isRedditPreviewImageUrl(url)) {
+        const caption = mdLink[1].trim()
+        return caption && caption !== url ? { url, caption } : { url }
+      }
+    }
+  }
+
+  return null
+}
+
+function findFirstPreviewImageInText(line: string): string | null {
+  const standalone = extractStandalonePreviewImage(line, true)
+  if (standalone) return standalone.url
+
+  INLINE_PREVIEW_IMAGE_MD_RE.lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = INLINE_PREVIEW_IMAGE_MD_RE.exec(line)) !== null) {
+    const url = decodeAmpEntities(match[2])
+    if (isRedditPreviewImageUrl(url)) return url
+  }
+
+  const linkRe = /\[([^\]]+)\]\(<?(https?:\/\/[^\s)>]+)>?(?:\s+["'][^"']*["'])?\)/gi
+  while ((match = linkRe.exec(line)) !== null) {
+    const url = decodeAmpEntities(match[2])
+    if (isRedditPreviewImageUrl(url)) return url
+  }
+
+  INLINE_PREVIEW_AUTOLINK_RE.lastIndex = 0
+  while ((match = INLINE_PREVIEW_AUTOLINK_RE.exec(line)) !== null) {
+    const url = decodeAmpEntities(match[1])
+    if (isRedditPreviewImageUrl(url)) return url
+  }
+
+  INLINE_PREVIEW_BARE_URL_RE.lastIndex = 0
+  while ((match = INLINE_PREVIEW_BARE_URL_RE.exec(line)) !== null) {
+    const url = decodeAmpEntities(match[1])
+    if (isRedditPreviewImageUrl(url)) return url
+  }
+
+  return null
+}
+
+function findFirstPreviewImageInBlocks(blocks: MarkdownBlock[]): string | null {
+  for (const block of blocks) {
+    switch (block.type) {
+      case 'code':
+      case 'hr':
+        break
+      case 'heading': {
+        const found = findFirstPreviewImageInText(block.text)
+        if (found) return found
+        break
+      }
+      case 'paragraph':
+        for (const line of block.lines) {
+          const found = findFirstPreviewImageInText(line)
+          if (found) return found
+        }
+        break
+      case 'blockquote': {
+        const found = findFirstPreviewImageInBlocks(block.blocks)
+        if (found) return found
+        break
+      }
+      case 'list':
+        for (const item of block.items) {
+          const found = findFirstPreviewImageInText(item.text)
+          if (found) return found
+          if (item.children) {
+            const nested = findFirstPreviewImageInBlocks(item.children)
+            if (nested) return nested
+          }
+        }
+        break
+      case 'table':
+        for (const header of block.headers) {
+          const found = findFirstPreviewImageInText(header)
+          if (found) return found
+        }
+        for (const row of block.rows) {
+          for (const cell of row) {
+            const found = findFirstPreviewImageInText(cell)
+            if (found) return found
+          }
+        }
+        break
+    }
+  }
+  return null
+}
+
+export function extractFirstMarkdownPreviewImage(text: string): string | null {
+  if (!text || !text.trim()) return null
+  const blocks = parseMarkdownBlocks(text.replace(/&nbsp;/gi, ' ').replace(/\u200b/g, ''))
+  return findFirstPreviewImageInBlocks(blocks)
+}
+
+function stripInlinePreviewImages(line: string): string {
+  return line
+    .replace(INLINE_PREVIEW_IMAGE_MD_RE, (full, alt: string, rawUrl: string) => {
+      if (!isRedditPreviewImageUrl(rawUrl)) return full
+      return alt.trim()
+    })
+    .replace(INLINE_PREVIEW_AUTOLINK_RE, (full, rawUrl: string) => {
+      return isRedditPreviewImageUrl(rawUrl) ? '' : full
+    })
+    .replace(INLINE_PREVIEW_BARE_URL_RE, (full, rawUrl: string) => {
+      return isRedditPreviewImageUrl(rawUrl) ? '' : full
+    })
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function collectExcerptParts(blocks: MarkdownBlock[], out: string[]): void {
+  for (const block of blocks) {
+    switch (block.type) {
+      case 'hr':
+        break
+      case 'heading':
+        out.push(block.text)
+        break
+      case 'paragraph': {
+        for (const line of block.lines) {
+          if (extractStandalonePreviewImage(line, true)) continue
+          const cleaned = stripInlinePreviewImages(line)
+          if (cleaned) out.push(cleaned)
+        }
+        break
+      }
+      case 'blockquote':
+        collectExcerptParts(block.blocks, out)
+        break
+      case 'list':
+        for (const item of block.items) {
+          out.push(item.text.replace(/\n+/g, ' '))
+          if (item.children) {
+            collectExcerptParts(item.children, out)
+          }
+        }
+        break
+      case 'table':
+        out.push(block.headers.join(' | '))
+        for (const row of block.rows) {
+          out.push(row.join(' | '))
+        }
+        break
+      case 'code': {
+        const snippet = block.content.replace(/\s+/g, ' ').trim()
+        if (snippet) out.push(`\`${snippet}\``)
+        break
+      }
+    }
+  }
+}
+
+export function extractMarkdownExcerpt(text: string, maxChars = 480): string {
+  if (!text || !text.trim()) return ''
+  const normalized = text.replace(/&nbsp;/gi, ' ').replace(/\u200b/g, '')
+  const blocks = parseMarkdownBlocks(normalized)
+  if (blocks.length === 0) return ''
+  const parts: string[] = []
+  collectExcerptParts(blocks, parts)
+  const joined = parts.join(' ').replace(/\s+/g, ' ').trim()
+  if (joined.length <= maxChars) return joined
+  const slice = joined.slice(0, maxChars)
+  // Avoid cutting inside a [label](url) link token at the cap boundary
+  const lastOpenBracket = slice.lastIndexOf('[')
+  const lastCloseParen = slice.lastIndexOf(')')
+  if (lastOpenBracket > lastCloseParen && lastOpenBracket > 0) {
+    return slice.slice(0, lastOpenBracket).trimEnd()
+  }
+  const lastSpace = slice.lastIndexOf(' ')
+  return lastSpace > maxChars * 0.6 ? slice.slice(0, lastSpace).trimEnd() : slice.trimEnd()
+}

@@ -301,4 +301,144 @@ describe('RedditService resilience', () => {
     expect(res.authRequired).toBe(false)
     expect(res.transientError).toBe(true)
   })
+
+  it('falls back to HTML feed when JSON listing returns HTTP 429', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('.json')) {
+        return new Response('', { status: 429 })
+      }
+      return htmlRes(
+        `<div id="siteTable"><div class="thing link" data-fullname="t3_r1" data-subreddit="rust" data-author="bob" data-domain="self.rust" data-permalink="/r/rust/comments/r1/hi/" data-url="/r/rust/comments/r1/hi/" data-score="10" data-comments-count="2" data-timestamp="1700000000000"><a class="title" href="/r/rust/comments/r1/hi/">Rate limit fallback</a></div></div>`,
+        url
+      )
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const res = await svc.fetchFeed({
+      section: 'home',
+      subreddit: null,
+      query: null,
+      sort: 'best'
+    })
+    expect(res.items).toHaveLength(1)
+    expect(res.items[0].title).toBe('Rate limit fallback')
+  })
+
+  it('formats HTTP 429 with Retry-After seconds when both JSON and HTML are rate limited', async () => {
+    const fetchMock = vi.fn(async () => {
+      return new Response('', {
+        status: 429,
+        headers: { 'Retry-After': '45' }
+      })
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    await expect(
+      svc.fetchFeed({
+        section: 'home',
+        subreddit: null,
+        query: null,
+        sort: 'best'
+      })
+    ).rejects.toThrow('Reddit rate limit reached (HTTP 429) while loading Home. Wait about 45s and click Retry.')
+  })
+
+  it('requests JSON first for subreddit new sort and falls back to HTML on 429', async () => {
+    const requestedUrls: string[] = []
+    const fetchMock = vi.fn(async (url: string) => {
+      requestedUrls.push(url)
+      if (url.includes('/new/.json')) {
+        return new Response('', { status: 429 })
+      }
+      return htmlRes(
+        `<div id="siteTable"><div class="thing link" data-fullname="t3_n1" data-subreddit="Pikabu" data-author="alice" data-domain="v.redd.it" data-permalink="/r/Pikabu/comments/n1/v/" data-url="https://v.redd.it/abc123" data-score="5" data-comments-count="1" data-timestamp="1700000000000"><a class="title" href="https://v.redd.it/abc123">Video</a></div></div>`,
+        url
+      )
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const res = await svc.fetchFeed({
+      section: null,
+      subreddit: 'Pikabu',
+      query: null,
+      sort: 'new'
+    })
+    expect(requestedUrls[0]).toBe('https://old.reddit.com/r/Pikabu/new/.json?limit=25&raw_json=1')
+    expect(requestedUrls[1]).toBe('https://www.reddit.com/r/Pikabu/new/.json?limit=25&raw_json=1')
+    expect(requestedUrls[2]).toBe('https://old.reddit.com/r/Pikabu/new/')
+    expect(res.items[0].media.kind).toBe('video')
+  })
+
+  it('falls back to www.reddit.com JSON before HTML when old.reddit.com returns HTTP 429', async () => {
+    const requestedUrls: string[] = []
+    const fetchMock = vi.fn(async (url: string) => {
+      requestedUrls.push(url)
+      if (url === 'https://old.reddit.com/best/.json?limit=25&raw_json=1') {
+        return new Response('', { status: 429 })
+      }
+      if (url === 'https://www.reddit.com/best/.json?limit=25&raw_json=1') {
+        return jsonRes(
+          {
+            data: {
+              after: 't3_next',
+              children: [
+                {
+                  kind: 't3',
+                  data: {
+                    id: 'hq1',
+                    name: 't3_hq1',
+                    title: 'Crisp video post',
+                    author: 'alice',
+                    subreddit: 'vibecoding',
+                    domain: 'v.redd.it',
+                    permalink: '/r/vibecoding/comments/hq1/crisp/',
+                    url: 'https://v.redd.it/hq1vid',
+                    score: 440,
+                    num_comments: 10,
+                    created_utc: 1700000000,
+                    secure_media: {
+                      reddit_video: {
+                        fallback_url: 'https://v.redd.it/hq1vid/CMAF_720.mp4?source=fallback',
+                        width: 1280,
+                        height: 720
+                      }
+                    },
+                    preview: {
+                      images: [
+                        {
+                          source: { url: 'https://preview.redd.it/poster-1080.jpg', width: 1080, height: 607 },
+                          resolutions: [
+                            { url: 'https://preview.redd.it/poster-1080.jpg', width: 1080, height: 607 }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          url
+        )
+      }
+      throw new Error(`Unexpected fallback URL: ${url}`)
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const res = await svc.fetchFeed({
+      section: 'home',
+      subreddit: null,
+      query: null,
+      sort: 'best'
+    })
+    expect(requestedUrls).toEqual([
+      'https://old.reddit.com/best/.json?limit=25&raw_json=1',
+      'https://www.reddit.com/best/.json?limit=25&raw_json=1'
+    ])
+    expect(res.items[0].media).toMatchObject({
+      kind: 'video',
+      url: 'https://v.redd.it/hq1vid/CMAF_720.mp4?source=fallback',
+      posterUrl: 'https://preview.redd.it/poster-1080.jpg'
+    })
+  })
 })

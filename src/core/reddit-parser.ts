@@ -240,7 +240,7 @@ function resolveMedia(data: Record<string, unknown>, allowCrosspost = true): Red
       ? normalizeExternalUrl(oembed.thumbnail_url)
       : null) ?? undefined
   const posterSized =
-    previewResolutions.length > 0 ? pickSizedResolution(previewResolutions, 480, 960) : null
+    previewResolutions.length > 0 ? pickSizedResolution(previewResolutions, 480, 1080) : null
   const posterUrl =
     posterSized?.url ??
     (previewSource && typeof previewSource.url === 'string'
@@ -352,6 +352,40 @@ function resolveMedia(data: Record<string, unknown>, allowCrosspost = true): Red
       return { kind: 'image', url: sized.url, fullUrl: normalizedImageUrl, width, height }
     }
     return { kind: 'image', url: normalizedImageUrl, width, height }
+  }
+
+  const postHint = typeof data.post_hint === 'string' ? data.post_hint.toLowerCase() : ''
+  if (
+    !isSelf &&
+    rawUrl &&
+    /^https?:\/\//i.test(rawUrl) &&
+    postHint !== 'image' &&
+    isExternalDomain(domain)
+  ) {
+    const sizedPreview =
+      previewResolutions.length > 0 ? pickSizedResolution(previewResolutions, 640, 1080) : null
+    const rawPreviewUrl =
+      sizedPreview?.url ??
+      (previewSource && typeof previewSource.url === 'string'
+        ? normalizeExternalUrl(previewSource.url)
+        : null) ??
+      undefined
+    const width =
+      previewSource && typeof previewSource.width === 'number' && previewSource.width > 0
+        ? previewSource.width
+        : undefined
+    const height =
+      previewSource && typeof previewSource.height === 'number' && previewSource.height > 0
+        ? previewSource.height
+        : undefined
+    return {
+      kind: 'link',
+      url: rawUrl,
+      domain,
+      ...(rawPreviewUrl ? { previewUrl: rawPreviewUrl } : {}),
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {})
+    }
   }
 
   if (!isSelf && previewSource && typeof previewSource.url === 'string') {
@@ -1151,17 +1185,28 @@ export function formatRelativeTime(createdUtc: number, nowSec = Math.floor(Date.
   return `${Math.floor(diff / 31536000)}y ago`
 }
 
-export const MAX_FEED_POSTS = 250
-
 export function mergeFeedPosts(
   prev: RedditPost[],
   next: RedditPost[],
-  maxItems = MAX_FEED_POSTS
+  maxItems?: number
 ): RedditPost[] {
   const seen = new Set(prev.map((p) => p.id))
   const merged = [...prev, ...next.filter((p) => !seen.has(p.id))]
+  if (typeof maxItems !== 'number' || !Number.isFinite(maxItems) || maxItems <= 0) {
+    return merged
+  }
   if (merged.length <= maxItems) return merged
   return merged.slice(merged.length - maxItems)
+}
+
+export function formatBridgeError(err: unknown, fallback: string): string {
+  const raw =
+    err instanceof Error ? err.message : typeof err === 'string' ? err : ''
+  const cleaned = raw
+    .replace(/^Error invoking remote method '[^']+':\s*/i, '')
+    .replace(/^(?:Error:\s*)+/i, '')
+    .trim()
+  return cleaned || fallback
 }
 
 export function formatCompactScore(score: number): string {

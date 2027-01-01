@@ -3,10 +3,12 @@ import type { VideoAutoplayMode } from './reddit-types'
 
 export type ThemeMode = 'dark' | 'light'
 export type DensityMode = 'compact' | 'cozy'
+export type FeedPreviewMode = 'thumbnail' | 'full'
 
 export interface MrgaSettings {
   theme: ThemeMode
   density: DensityMode
+  feedPreview: FeedPreviewMode
   fontScale: number
   splitRatio: number
   sidebarCollapsed: boolean
@@ -23,6 +25,8 @@ export interface MrgaSettings {
   mutedFlairs: string[]
   readPostIds: string[]
   hiddenPostIds: string[]
+  hideReadPosts: boolean
+  markReadOnScroll: boolean
 }
 
 export const MIN_FONT_SCALE = 0.85
@@ -32,6 +36,7 @@ export const MAX_TRACKED_POST_IDS = 500
 export const DEFAULT_SETTINGS: MrgaSettings = {
   theme: 'dark',
   density: 'compact',
+  feedPreview: 'thumbnail',
   fontScale: 1,
   splitRatio: 0.42,
   sidebarCollapsed: false,
@@ -47,7 +52,9 @@ export const DEFAULT_SETTINGS: MrgaSettings = {
   mutedKeywords: [],
   mutedFlairs: [],
   readPostIds: [],
-  hiddenPostIds: []
+  hiddenPostIds: [],
+  hideReadPosts: false,
+  markReadOnScroll: false
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -136,6 +143,8 @@ export function sanitizeSettings(raw: unknown): MrgaSettings {
   const theme: ThemeMode = input.theme === 'light' || input.theme === 'dark' ? input.theme : DEFAULT_SETTINGS.theme
   const density: DensityMode =
     input.density === 'cozy' || input.density === 'compact' ? input.density : DEFAULT_SETTINGS.density
+  const feedPreview: FeedPreviewMode =
+    input.feedPreview === 'full' ? 'full' : DEFAULT_SETTINGS.feedPreview
   const fontScale =
     typeof input.fontScale === 'number' && Number.isFinite(input.fontScale)
       ? clamp(Number(input.fontScale.toFixed(2)), MIN_FONT_SCALE, MAX_FONT_SCALE)
@@ -160,10 +169,17 @@ export function sanitizeSettings(raw: unknown): MrgaSettings {
       : DEFAULT_SETTINGS.videoAutoplay
   const videoMuted =
     typeof input.videoMuted === 'boolean' ? input.videoMuted : DEFAULT_SETTINGS.videoMuted
+  const hideReadPosts =
+    typeof input.hideReadPosts === 'boolean' ? input.hideReadPosts : DEFAULT_SETTINGS.hideReadPosts
+  const markReadOnScroll =
+    typeof input.markReadOnScroll === 'boolean'
+      ? input.markReadOnScroll
+      : DEFAULT_SETTINGS.markReadOnScroll
 
   return {
     theme,
     density,
+    feedPreview,
     fontScale,
     splitRatio,
     sidebarCollapsed,
@@ -179,7 +195,9 @@ export function sanitizeSettings(raw: unknown): MrgaSettings {
     mutedKeywords: sanitizeStringList(input.mutedKeywords, normalizeTextFilter),
     mutedFlairs: sanitizeStringList(input.mutedFlairs, normalizeTextFilter),
     readPostIds: sanitizePostIdList(input.readPostIds),
-    hiddenPostIds: sanitizePostIdList(input.hiddenPostIds)
+    hiddenPostIds: sanitizePostIdList(input.hiddenPostIds),
+    hideReadPosts,
+    markReadOnScroll
   }
 }
 
@@ -233,4 +251,47 @@ export function recordHiddenPostId(
   limit = MAX_TRACKED_POST_IDS
 ): string[] {
   return appendBoundedUnique(list, postId, limit)
+}
+
+export function removeHiddenPostId(list: string[], postId: string): string[] {
+  const clean = postId.trim()
+  if (!clean || !list.includes(clean)) return list
+  return list.filter((item) => item !== clean)
+}
+
+function appendBoundedUniqueBatch(
+  list: string[],
+  ids: string[],
+  limit = MAX_TRACKED_POST_IDS
+): string[] {
+  const cleaned = ids.map((id) => id.trim()).filter(Boolean)
+  if (cleaned.length === 0) return list
+  const removeSet = new Set(cleaned)
+  const uniqueNew = Array.from(removeSet)
+  const next = [...list.filter((item) => !removeSet.has(item)), ...uniqueNew]
+  if (next.length <= limit) return next
+  return next.slice(next.length - limit)
+}
+
+export function recordReadPostIds(
+  list: string[],
+  postIds: string[],
+  limit = MAX_TRACKED_POST_IDS
+): string[] {
+  return appendBoundedUniqueBatch(list, postIds, limit)
+}
+
+export function recordHiddenPostIds(
+  list: string[],
+  postIds: string[],
+  limit = MAX_TRACKED_POST_IDS
+): string[] {
+  return appendBoundedUniqueBatch(list, postIds, limit)
+}
+
+export function removeHiddenPostIds(list: string[], postIds: string[]): string[] {
+  const removeSet = new Set(postIds.map((id) => id.trim()).filter(Boolean))
+  if (removeSet.size === 0) return list
+  const next = list.filter((item) => !removeSet.has(item))
+  return next.length === list.length ? list : next
 }

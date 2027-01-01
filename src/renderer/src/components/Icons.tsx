@@ -334,6 +334,15 @@ export function IconCheck(props: IconProps) {
   )
 }
 
+export function IconCheckCheck(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="1.75 8.5 4.75 11.5 10.25 4.75" />
+      <polyline points="6.75 10.25 8 11.5 14.25 4.75" />
+    </svg>
+  )
+}
+
 export function IconDownload(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -368,6 +377,15 @@ export function IconInfo(props: IconProps) {
       <circle cx="8" cy="8" r="5.5" />
       <line x1="8" y1="7.25" x2="8" y2="11" />
       <circle cx="8" cy="5.1" r="0.6" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function IconEye(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M2 8s2.25-4 6-4 6 4 6 4-2.25 4-6 4-6-4-6-4Z" />
+      <circle cx="8" cy="8" r="1.75" />
     </svg>
   )
 }
@@ -449,6 +467,42 @@ export function IconSquarePen(props: IconProps) {
     <svg {...base(props)}>
       <path d="M7.5 2.75H3.75A1.25 1.25 0 0 0 2.5 4v8.25A1.25 1.25 0 0 0 3.75 13.5H12a1.25 1.25 0 0 0 1.25-1.25V8.5" />
       <path d="M11.6 2.35a1.2 1.2 0 0 1 1.7 1.7L8 9.35 6 9.85l.5-2 5.1-5.5Z" />
+    </svg>
+  )
+}
+
+export function IconVoteUp(props: IconProps & { filled?: boolean }) {
+  const { filled, ...rest } = props
+  return (
+    <svg {...base({ ...rest, fill: filled ? 'currentColor' : 'none' })}>
+      <path d="M8 2.4 13.4 8h-3.15v5.25a.75.75 0 0 1-.75.75h-3a.75.75 0 0 1-.75-.75V8H2.6L8 2.4Z" />
+    </svg>
+  )
+}
+
+export function IconVoteDown(props: IconProps & { filled?: boolean }) {
+  const { filled, ...rest } = props
+  return (
+    <svg {...base({ ...rest, fill: filled ? 'currentColor' : 'none' })}>
+      <path d="M8 13.6 2.6 8h3.15V2.75A.75.75 0 0 1 6.5 2h3a.75.75 0 0 1 .75.75V8h3.15L8 13.6Z" />
+    </svg>
+  )
+}
+
+export function IconReply(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="6.25 4.25 2.75 7.5 6.25 10.75" />
+      <path d="M13.25 12.25v-1.5a3.25 3.25 0 0 0-3.25-3.25H3" />
+    </svg>
+  )
+}
+
+export function IconQuote(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M6.75 7.75H4a1.25 1.25 0 0 1-1.25-1.25V5A1.25 1.25 0 0 1 4 3.75h1.5A1.25 1.25 0 0 1 6.75 5v3.5c0 1.85-.85 3.15-2.5 3.75" />
+      <path d="M13.25 7.75H10.5A1.25 1.25 0 0 1 9.25 6.5V5A1.25 1.25 0 0 1 10.5 3.75H12A1.25 1.25 0 0 1 13.25 5v3.5c0 1.85-.85 3.15-2.5 3.75" />
     </svg>
   )
 }

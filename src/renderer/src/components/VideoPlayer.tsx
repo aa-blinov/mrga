@@ -235,7 +235,16 @@ export const VideoPlayer = memo(function VideoPlayer({
       setMediaReady(true)
     }
     if (autoPlay && !shouldSuspend && video.paused) {
-      video.play()?.catch?.(() => undefined)
+      const playPromise = video.play()
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          if (!video.muted && !effectiveAudioDisabled) {
+            video.muted = true
+            setMuted(true)
+            video.play()?.catch?.(() => undefined)
+          }
+        })
+      }
     }
     return () => {
       video.pause()

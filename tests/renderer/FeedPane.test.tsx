@@ -390,4 +390,650 @@ describe('FeedPane', () => {
     fireEvent.scroll(scrollEl)
     expect(onLoadMore).toHaveBeenCalledTimes(1)
   })
+
+  it('uses ASCII hyphen separators instead of middle dots in post metadata', () => {
+    const { container } = render(<FeedPane {...baseProps} />)
+    const seps = Array.from(container.querySelectorAll('.mrga-meta-sep'))
+    expect(seps.length).toBeGreaterThan(0)
+    for (const sep of seps) {
+      expect(sep.textContent).toBe('-')
+      expect(sep.textContent).not.toBe('·')
+    }
+  })
+
+  it('renders full-width preview cards for images, galleries, and videos when feedPreview is full', () => {
+    const galleryPost: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'g1',
+      title: 'Gallery showcase',
+      media: {
+        kind: 'gallery',
+        items: [
+          { url: 'https://i.redd.it/g1.jpg', width: 1200, height: 800 },
+          { url: 'https://i.redd.it/g2.jpg', width: 1200, height: 800 }
+        ]
+      }
+    }
+    const videoPost: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'v1',
+      title: 'Video clip',
+      media: {
+        kind: 'video',
+        url: 'https://v.redd.it/abc/DASH_720.mp4',
+        posterUrl: 'https://i.redd.it/poster.jpg',
+        width: 1280,
+        height: 720
+      }
+    }
+
+    const { container } = render(
+      <FeedPane
+        {...baseProps}
+        feedPreview="full"
+        items={[SAMPLE_POST, galleryPost, videoPost]}
+      />
+    )
+
+    expect(container.querySelector('.mrga-feed-pane.preview-full')).not.toBeNull()
+    expect(container.querySelectorAll('.mrga-post-preview-img')).toHaveLength(3)
+    expect(container.querySelector('.mrga-post-thumb')).toBeNull()
+    expect(container.querySelector('.mrga-post-preview-badge')?.textContent).toBe('1 / 2')
+    expect(container.querySelector('.mrga-post-preview-play')).not.toBeNull()
+  })
+
+  it('shows Unhide button instead of Hide inside Hidden section', async () => {
+    const user = userEvent.setup()
+    const onUnhidePost = vi.fn()
+    render(
+      <FeedPane
+        {...baseProps}
+        sourceTitle="Hidden"
+        isHiddenSection={true}
+        onUnhidePost={onUnhidePost}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: `Hide ${SAMPLE_POST.title}` })).not.toBeInTheDocument()
+    const unhideBtn = screen.getByRole('button', { name: `Unhide ${SAMPLE_POST.title}` })
+    await user.click(unhideBtn)
+    expect(onUnhidePost).toHaveBeenCalledWith(SAMPLE_POST)
+  })
+
+  it('plays only one inline video at a time in Full preview mode with audio sync and global mute', async () => {
+    const user = userEvent.setup()
+    const videoPost1: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'vid1',
+      title: 'First clip',
+      media: {
+        kind: 'video',
+        url: 'https://v.redd.it/one/DASH_720.mp4',
+        posterUrl: 'https://i.redd.it/one.jpg',
+        hasAudio: true,
+        audioUrls: ['https://v.redd.it/one/DASH_AUDIO_128.mp4']
+      }
+    }
+    const videoPost2: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'vid2',
+      title: 'Second clip',
+      media: {
+        kind: 'video',
+        url: 'https://v.redd.it/two/DASH_720.mp4',
+        posterUrl: 'https://i.redd.it/two.jpg',
+        hasAudio: true
+      }
+    }
+
+    const { container, rerender } = render(
+      <FeedPane
+        {...baseProps}
+        feedPreview="full"
+        videoAutoplay="click-to-play"
+        videoMuted={false}
+        items={[videoPost1, videoPost2]}
+      />
+    )
+
+    expect(container.querySelectorAll('video')).toHaveLength(0)
+
+    await user.click(screen.getByRole('button', { name: 'Play video inline for First clip' }))
+    expect(container.querySelectorAll('video')).toHaveLength(1)
+    expect(container.querySelector('audio')?.getAttribute('src')).toBe(
+      'https://v.redd.it/one/DASH_AUDIO_128.mp4'
+    )
+    expect(container.querySelector('video')?.muted).toBe(false)
+
+    await user.click(screen.getByRole('button', { name: 'Play video inline for Second clip' }))
+    const videos = container.querySelectorAll('video')
+    expect(videos).toHaveLength(1)
+    expect(videos[0].getAttribute('src')).toBe('https://v.redd.it/two/DASH_720.mp4')
+
+    rerender(
+      <FeedPane
+        {...baseProps}
+        feedPreview="full"
+        videoAutoplay="click-to-play"
+        videoMuted={true}
+        items={[videoPost1, videoPost2]}
+      />
+    )
+    expect(container.querySelector('video')?.muted).toBe(true)
+  })
+
+  it('resolves RedGIFs inline in Full preview mode and falls back to GIF when unavailable', async () => {
+    const user = userEvent.setup()
+    const onResolveRedgifs = vi.fn().mockResolvedValue({ ok: false })
+    const redgifsPost: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'rg1',
+      title: 'Redgifs clip',
+      media: {
+        kind: 'video',
+        url: '',
+        posterUrl: 'https://i.redd.it/rg-poster.jpg',
+        redgifsSlug: 'coolcat',
+        fallbackGifUrl: 'https://i.redd.it/rg-fallback.gif'
+      }
+    }
+
+    const { container } = render(
+      <FeedPane
+        {...baseProps}
+        feedPreview="full"
+        videoAutoplay="click-to-play"
+        onResolveRedgifs={onResolveRedgifs}
+        items={[redgifsPost]}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Play video inline for Redgifs clip' }))
+    expect(onResolveRedgifs).toHaveBeenCalledWith('coolcat')
+    const gifImg = await screen.findByRole('img', { name: 'Redgifs clip' })
+    expect(gifImg).toHaveAttribute('src', 'https://i.redd.it/rg-fallback.gif')
+    expect(container.querySelectorAll('video')).toHaveLength(0)
+  })
+
+  it('opens a post when clicking anywhere on the tile while ignoring nested controls', async () => {
+    const user = userEvent.setup()
+    const onSelectPost = vi.fn()
+    const onVote = vi.fn()
+    const onSelectSubreddit = vi.fn()
+    const onHidePost = vi.fn()
+    const { container } = render(
+      <FeedPane
+        {...baseProps}
+        onSelectPost={onSelectPost}
+        onVote={onVote}
+        onSelectSubreddit={onSelectSubreddit}
+        onHidePost={onHidePost}
+      />
+    )
+
+    await user.click(screen.getByText('24 comments'))
+    expect(onSelectPost).toHaveBeenCalledTimes(1)
+    expect(onSelectPost).toHaveBeenLastCalledWith(SAMPLE_POST)
+
+    const row = container.querySelector('.mrga-post-row') as HTMLElement
+    await user.click(row)
+    expect(onSelectPost).toHaveBeenCalledTimes(2)
+
+    await user.click(screen.getByRole('button', { name: `Upvote ${SAMPLE_POST.title}` }))
+    await user.click(screen.getByRole('button', { name: 'r/ClaudeDuet' }))
+    await user.click(screen.getByRole('button', { name: `Hide ${SAMPLE_POST.title}` }))
+    expect(onVote).toHaveBeenCalledTimes(1)
+    expect(onSelectSubreddit).toHaveBeenCalledTimes(1)
+    expect(onHidePost).toHaveBeenCalledTimes(1)
+    expect(onSelectPost).toHaveBeenCalledTimes(2)
+  })
+
+  it('disables Hide read button when no posts are read and sweeps read posts when clicked', async () => {
+    const user = userEvent.setup()
+    const onHideReadPosts = vi.fn()
+    const unreadPost = { ...SAMPLE_POST, id: 'p2', title: 'Unread post' }
+
+    const { rerender } = render(
+      <FeedPane
+        {...baseProps}
+        items={[SAMPLE_POST, unreadPost]}
+        readPostIds={new Set()}
+        onHideReadPosts={onHideReadPosts}
+      />
+    )
+    const sweepBtn = screen.getByRole('button', { name: 'Hide read posts' })
+    expect(sweepBtn).toBeDisabled()
+    expect(sweepBtn).toHaveAttribute('data-tooltip', 'No read posts to hide')
+
+    rerender(
+      <FeedPane
+        {...baseProps}
+        items={[SAMPLE_POST, unreadPost]}
+        readPostIds={new Set([SAMPLE_POST.id])}
+        onHideReadPosts={onHideReadPosts}
+      />
+    )
+    expect(sweepBtn).not.toBeDisabled()
+    expect(sweepBtn).toHaveAttribute('data-tooltip', 'Hide 1 read post')
+    await user.click(sweepBtn)
+    expect(onHideReadPosts).toHaveBeenCalledWith([SAMPLE_POST])
+  })
+
+  it('marks posts read automatically when scrolled past top edge with markReadOnScroll', async () => {
+    const onMarkPostsRead = vi.fn()
+    const origRaf = window.requestAnimationFrame
+    window.requestAnimationFrame = (cb) => {
+      cb(0)
+      return 1
+    }
+    try {
+      const { container } = render(
+        <FeedPane
+          {...baseProps}
+          markReadOnScroll={true}
+          readPostIds={new Set()}
+          onMarkPostsRead={onMarkPostsRead}
+        />
+      )
+      const scrollEl = container.querySelector('.mrga-feed-scroll') as HTMLDivElement
+      const rowEl = container.querySelector('.mrga-post-row') as HTMLElement
+      vi.spyOn(scrollEl, 'getBoundingClientRect').mockReturnValue({
+        top: 100,
+        bottom: 600,
+        left: 0,
+        right: 400,
+        width: 400,
+        height: 500,
+        x: 0,
+        y: 100,
+        toJSON: () => ({})
+      })
+      vi.spyOn(rowEl, 'getBoundingClientRect').mockReturnValue({
+        top: 10,
+        bottom: 90,
+        left: 0,
+        right: 400,
+        width: 400,
+        height: 80,
+        x: 0,
+        y: 10,
+        toJSON: () => ({})
+      })
+
+      fireEvent.scroll(scrollEl)
+      expect(onMarkPostsRead).toHaveBeenCalledWith(['p1'])
+    } finally {
+      window.requestAnimationFrame = origRaf
+    }
+  })
+
+  it('keeps rendered posts visible, pauses auto-scroll, and shows Retry on loadMoreError', async () => {
+    const user = userEvent.setup()
+    const onLoadMore = vi.fn()
+    const { container } = render(
+      <FeedPane
+        {...baseProps}
+        hasMore={true}
+        loadingMore={false}
+        loadMoreError="Reddit returned HTTP 429 while loading r/KafkaFPS."
+        onLoadMore={onLoadMore}
+      />
+    )
+
+    expect(screen.getByText(SAMPLE_POST.title)).toBeInTheDocument()
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('HTTP 429')
+
+    const scrollEl = container.querySelector('.mrga-feed-scroll') as HTMLDivElement
+    Object.defineProperty(scrollEl, 'scrollHeight', { value: 1200, configurable: true })
+    Object.defineProperty(scrollEl, 'clientHeight', { value: 600, configurable: true })
+    Object.defineProperty(scrollEl, 'scrollTop', { value: 550, configurable: true })
+    fireEvent.scroll(scrollEl)
+    expect(onLoadMore).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onLoadMore).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows filtered message and Load more button when all loaded posts are hidden', async () => {
+    const user = userEvent.setup()
+    const onLoadMore = vi.fn()
+    render(
+      <FeedPane
+        {...baseProps}
+        items={[]}
+        hasHiddenPosts={true}
+        hasMore={true}
+        loadingMore={false}
+        onLoadMore={onLoadMore}
+      />
+    )
+
+    expect(screen.getByText('All loaded posts are hidden by your filters.')).toBeInTheDocument()
+    const callsBeforeClick = onLoadMore.mock.calls.length
+    expect(callsBeforeClick).toBe(1)
+    const loadMoreBtn = screen.getByRole('button', { name: 'Load more' })
+    await user.click(loadMoreBtn)
+    expect(onLoadMore).toHaveBeenCalledTimes(callsBeforeClick + 1)
+  })
+
+  it('hides the Hide read posts sweep button inside personal Library sections', () => {
+    render(
+      <FeedPane
+        {...baseProps}
+        sourceTitle="Saved"
+        isPersonalSection={true}
+        readPostIds={new Set([SAMPLE_POST.id])}
+        onHideReadPosts={vi.fn()}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: 'Hide read posts' })).not.toBeInTheDocument()
+  })
+
+  it('renders inline markdown inside full-preview self-post excerpts without nested links', async () => {
+    const user = userEvent.setup()
+    const onSelectPost = vi.fn()
+    const selfPost: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'self_md',
+      title: 'Meteocam',
+      isSelf: true,
+      thumbnailUrl: null,
+      media: { kind: 'none' },
+      selftext: 'I built **Meteocam**, an [open-source](https://example.com) `Docker` app.'
+    }
+
+    const { container } = render(
+      <FeedPane
+        {...baseProps}
+        feedPreview="full"
+        items={[selfPost]}
+        onSelectPost={onSelectPost}
+      />
+    )
+
+    const excerpt = container.querySelector('.mrga-post-excerpt')
+    expect(excerpt).not.toBeNull()
+    expect(excerpt?.querySelector('strong')?.textContent).toBe('Meteocam')
+    expect(excerpt?.querySelector('code')?.textContent).toBe('Docker')
+    expect(excerpt?.querySelector('a')).toBeNull()
+    expect(excerpt?.textContent).toContain('open-source')
+    expect(excerpt?.textContent).not.toContain('**')
+    expect(excerpt?.textContent).not.toContain('https://example.com')
+
+    await user.click(excerpt!)
+    expect(onSelectPost).toHaveBeenCalledWith(selfPost)
+  })
+
+  it('uses video metadata frame instead of stretching tiny thumbnails in full preview mode', () => {
+    const hdPosterVideo: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'vid_hd_poster',
+      title: 'HD poster clip',
+      isSelf: false,
+      domain: 'v.redd.it',
+      url: 'https://v.redd.it/hdclip',
+      media: {
+        kind: 'video',
+        url: 'https://v.redd.it/hdclip/CMAF_720.mp4?source=fallback',
+        posterUrl: 'https://preview.redd.it/poster.jpg?width=1080&auto=webp&s=abc'
+      }
+    }
+    const tinyThumbVideo: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'vid_tiny_thumb',
+      title: 'Tiny thumb clip',
+      isSelf: false,
+      domain: 'v.redd.it',
+      url: 'https://v.redd.it/tinyclip',
+      thumbnailUrl: 'https://b.thumbs.redditmedia.com/tiny.jpg',
+      media: {
+        kind: 'video',
+        url: 'https://v.redd.it/tinyclip/CMAF_360.mp4',
+        posterUrl: 'https://external-preview.redd.it/tiny.png?width=140&height=78&auto=webp&s=xyz'
+      }
+    }
+
+    const { container } = render(
+      <FeedPane
+        {...baseProps}
+        feedPreview="full"
+        items={[hdPosterVideo, tinyThumbVideo]}
+      />
+    )
+
+    const hdCard = container.querySelector('[data-video-card-id="vid_hd_poster"]')
+    expect(hdCard?.querySelector('img')).not.toBeNull()
+    expect(hdCard?.querySelector('video')).toBeNull()
+
+    const tinyCard = container.querySelector('[data-video-card-id="vid_tiny_thumb"]')
+    const videoEl = tinyCard?.querySelector('video')
+    expect(videoEl).not.toBeNull()
+    expect(videoEl?.getAttribute('preload')).toBe('metadata')
+    expect(videoEl?.getAttribute('src')).toBe('https://v.redd.it/tinyclip/CMAF_360.mp4')
+  })
+
+  it('shows embedded preview image and clean text excerpt for self-posts with preview.redd.it links in full mode', () => {
+    const previewUrl =
+      'https://preview.redd.it/8d42exzi3zai1.png?width=1125&format=png&auto=webp&s=a37a4caf'
+    const selfWithPreview: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'self_preview',
+      title: 'SubQ benchmark',
+      isSelf: true,
+      thumbnailUrl: 'https://b.thumbs.redditmedia.com/small.jpg',
+      media: { kind: 'none' },
+      selftext: `${previewUrl}\n\nThe SubQ team is absolutely cracked! 418 tok/s is insane.`
+    }
+
+    const { container } = render(
+      <FeedPane
+        {...baseProps}
+        feedPreview="full"
+        items={[selfWithPreview]}
+      />
+    )
+
+    const previewImg = container.querySelector('.mrga-post-preview-img')
+    expect(previewImg).not.toBeNull()
+    expect(previewImg?.getAttribute('src')).toBe(previewUrl)
+    expect(container.querySelector('.mrga-thumb-btn')).toBeNull()
+
+    const excerpt = container.querySelector('.mrga-post-excerpt')
+    expect(excerpt).not.toBeNull()
+    expect(excerpt?.textContent).toBe('The SubQ team is absolutely cracked! 418 tok/s is insane.')
+    expect(excerpt?.textContent).not.toContain('preview.redd.it')
+  })
+
+  it('shows Read pill and is-read class on read posts except in hidden section', () => {
+    const unreadPost: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'unread_p',
+      title: 'Unread post'
+    }
+    const readPost: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'read_p',
+      title: 'Read post'
+    }
+
+    const { container, rerender } = render(
+      <FeedPane
+        {...baseProps}
+        items={[unreadPost, readPost]}
+        readPostIds={new Set(['read_p'])}
+      />
+    )
+
+    const unreadRow = container.querySelector('.mrga-post-row[data-post-id="unread_p"]')
+    const readRow = container.querySelector('.mrga-post-row[data-post-id="read_p"]')
+    expect(unreadRow).not.toHaveClass('is-read')
+    expect(unreadRow?.querySelector('.mrga-read-pill')).toBeNull()
+    expect(readRow).toHaveClass('is-read')
+    expect(readRow?.querySelector('.mrga-read-pill')).toHaveTextContent('Read')
+
+    rerender(
+      <FeedPane
+        {...baseProps}
+        isHiddenSection
+        items={[readPost]}
+        readPostIds={new Set(['read_p'])}
+      />
+    )
+    expect(container.querySelector('.mrga-read-pill')).toBeNull()
+  })
+
+  it('clears manual inline video playback when feed enters loading state during refresh', async () => {
+    const user = userEvent.setup()
+    const videoPost: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'vid_refresh',
+      title: 'Refresh clip',
+      isSelf: false,
+      domain: 'v.redd.it',
+      url: 'https://v.redd.it/refreshclip',
+      media: {
+        kind: 'video',
+        url: 'https://v.redd.it/refreshclip/CMAF_720.mp4?source=fallback',
+        posterUrl: 'https://preview.redd.it/poster.jpg?width=1080&auto=webp&s=abc'
+      }
+    }
+
+    const { container, rerender } = render(
+      <FeedPane
+        {...baseProps}
+        feedPreview="full"
+        videoAutoplay="click-to-play"
+        items={[videoPost]}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Play video inline for Refresh clip' }))
+    expect(container.querySelector('.mrga-post-video-stage')).not.toBeNull()
+
+    rerender(
+      <FeedPane
+        {...baseProps}
+        feedPreview="full"
+        videoAutoplay="click-to-play"
+        loading
+        items={[videoPost]}
+      />
+    )
+    rerender(
+      <FeedPane
+        {...baseProps}
+        feedPreview="full"
+        videoAutoplay="click-to-play"
+        loading={false}
+        items={[videoPost]}
+      />
+    )
+
+    expect(container.querySelector('.mrga-post-video-stage')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Play video inline for Refresh clip' })).toBeInTheDocument()
+  })
+
+  it('auto-advances when all posts on a page are filtered as read (bounded to 3 pages)', () => {
+    const onLoadMore = vi.fn()
+    const { rerender } = render(
+      <FeedPane
+        {...baseProps}
+        items={[]}
+        hasMore
+        hasHiddenPosts
+        onLoadMore={onLoadMore}
+      />
+    )
+    expect(onLoadMore).toHaveBeenCalledTimes(1)
+
+    for (let i = 0; i < 4; i++) {
+      rerender(
+        <FeedPane
+          {...baseProps}
+          items={[]}
+          hasMore
+          hasHiddenPosts
+          loadingMore
+          onLoadMore={onLoadMore}
+        />
+      )
+      rerender(
+        <FeedPane
+          {...baseProps}
+          items={[]}
+          hasMore
+          hasHiddenPosts
+          loadingMore={false}
+          onLoadMore={onLoadMore}
+        />
+      )
+    }
+    expect(onLoadMore).toHaveBeenCalledTimes(3)
+  })
+
+  it('skips markReadOnScroll inside personal sections', () => {
+    const onMarkPostsRead = vi.fn()
+    const { container } = render(
+      <FeedPane
+        {...baseProps}
+        sourceTitle="Saved"
+        isPersonalSection
+        markReadOnScroll
+        items={[SAMPLE_POST]}
+        onMarkPostsRead={onMarkPostsRead}
+      />
+    )
+    const scroller = container.querySelector('.mrga-feed-scroll') as HTMLElement
+    const row = container.querySelector('.mrga-post-row') as HTMLElement
+    Object.defineProperty(scroller, 'getBoundingClientRect', {
+      value: () => ({ top: 100, bottom: 500, left: 0, right: 600, width: 600, height: 400 })
+    })
+    Object.defineProperty(row, 'getBoundingClientRect', {
+      value: () => ({ top: 0, bottom: 80, left: 0, right: 600, width: 600, height: 80 })
+    })
+    const origRaf = window.requestAnimationFrame
+    window.requestAnimationFrame = (cb) => {
+      cb(0)
+      return 1
+    }
+    try {
+      scroller.dispatchEvent(new Event('scroll'))
+    } finally {
+      window.requestAnimationFrame = origRaf
+    }
+    expect(onMarkPostsRead).not.toHaveBeenCalled()
+  })
+
+  it('marks post read when playing an inline video in full preview mode', async () => {
+    const user = userEvent.setup()
+    const onMarkPostsRead = vi.fn()
+    const videoPost: RedditPost = {
+      ...SAMPLE_POST,
+      id: 'vid_read',
+      title: 'Inline read clip',
+      isSelf: false,
+      domain: 'v.redd.it',
+      url: 'https://v.redd.it/readclip',
+      media: {
+        kind: 'video',
+        url: 'https://v.redd.it/readclip/CMAF_720.mp4?source=fallback',
+        posterUrl: 'https://preview.redd.it/poster.jpg?width=1080&auto=webp&s=abc'
+      }
+    }
+
+    render(
+      <FeedPane
+        {...baseProps}
+        feedPreview="full"
+        videoAutoplay="click-to-play"
+        items={[videoPost]}
+        onMarkPostsRead={onMarkPostsRead}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Play video inline for Inline read clip' }))
+    expect(onMarkPostsRead).toHaveBeenCalledWith(['vid_read'])
+  })
 })

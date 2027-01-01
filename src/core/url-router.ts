@@ -7,6 +7,7 @@ export type NavSection =
   | 'saved'
   | 'history'
   | 'upvoted'
+  | 'hidden'
   | 'inbox'
 
 export type FeedSort = 'best' | 'hot' | 'new' | 'top' | 'rising'
@@ -294,6 +295,8 @@ export function buildSectionUrl(
       return `${base}/user/${encodeURIComponent(userSlug)}/saved/`
     case 'upvoted':
       return `${base}/user/${encodeURIComponent(userSlug)}/upvoted/`
+    case 'hidden':
+      return `${base}/user/${encodeURIComponent(userSlug)}/hidden/`
     case 'history':
       return `${base}/user/${encodeURIComponent(userSlug)}/overview/`
   }

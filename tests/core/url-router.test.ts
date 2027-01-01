@@ -140,12 +140,14 @@ describe('url-router', () => {
     it('builds user-scoped sections using username when available', () => {
       expect(buildSectionUrl('saved', 'alice')).toBe('https://old.reddit.com/user/alice/saved/')
       expect(buildSectionUrl('upvoted', 'alice')).toBe('https://old.reddit.com/user/alice/upvoted/')
+      expect(buildSectionUrl('hidden', 'alice')).toBe('https://old.reddit.com/user/alice/hidden/')
       expect(buildSectionUrl('history', 'alice')).toBe('https://old.reddit.com/user/alice/overview/')
     })
 
     it('falls back to login or /user/me when username is missing', () => {
       expect(buildSectionUrl('saved', null)).toBe('https://old.reddit.com/user/me/saved/')
       expect(buildSectionUrl('upvoted')).toBe('https://old.reddit.com/user/me/upvoted/')
+      expect(buildSectionUrl('hidden')).toBe('https://old.reddit.com/user/me/hidden/')
       expect(buildSectionUrl('history')).toBe('https://old.reddit.com/user/me/overview/')
     })
 

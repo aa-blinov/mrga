@@ -4,8 +4,12 @@ import {
   normalizeDomainFilter,
   normalizeTextFilter,
   recordHiddenPostId,
+  recordHiddenPostIds,
   recordReadPostId,
+  recordReadPostIds,
   recordRecentSubreddit,
+  removeHiddenPostId,
+  removeHiddenPostIds,
   sanitizeSettings,
   toggleFavorite
 } from '@core/settings-store'
@@ -93,5 +97,19 @@ describe('settings-store', () => {
     expect(normalizeTextFilter('  Hello   World  ')).toBe('hello world')
     expect(recordReadPostId(['a', 'b'], 'c', 2)).toEqual(['b', 'c'])
     expect(recordHiddenPostId(['a', 'b'], 'a', 2)).toEqual(['b', 'a'])
+    expect(removeHiddenPostId(['a', 'b', 'c'], 'b')).toEqual(['a', 'c'])
+    expect(removeHiddenPostId(['a', 'b'], 'missing')).toEqual(['a', 'b'])
+    expect(DEFAULT_SETTINGS.feedPreview).toBe('thumbnail')
+    expect(sanitizeSettings({ feedPreview: 'full' }).feedPreview).toBe('full')
+    expect(sanitizeSettings({ feedPreview: 'invalid' }).feedPreview).toBe('thumbnail')
+    expect(DEFAULT_SETTINGS.hideReadPosts).toBe(false)
+    expect(DEFAULT_SETTINGS.markReadOnScroll).toBe(false)
+    expect(sanitizeSettings({ hideReadPosts: true, markReadOnScroll: true })).toMatchObject({
+      hideReadPosts: true,
+      markReadOnScroll: true
+    })
+    expect(recordReadPostIds(['a', 'b'], ['b', 'c', 'd'], 3)).toEqual(['b', 'c', 'd'])
+    expect(recordHiddenPostIds(['x'], ['y', 'z'], 2)).toEqual(['y', 'z'])
+    expect(removeHiddenPostIds(['a', 'b', 'c', 'd'], ['b', 'd'])).toEqual(['a', 'c'])
   })
 })

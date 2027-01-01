@@ -24,7 +24,7 @@ export type RedditMedia =
       hasAudio?: boolean
       audioUrls?: string[]
     }
-  | { kind: 'link'; url: string; domain: string }
+  | { kind: 'link'; url: string; domain: string; previewUrl?: string; width?: number; height?: number }
 
 export interface RedgifsResolveResult {
   ok: boolean

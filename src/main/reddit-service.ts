@@ -78,6 +78,28 @@ export class RedditService {
     }
   }
 
+  private formatHttpError(res: Response, action: string): string {
+    if (res.status === 429) {
+      const rawWait =
+        res.headers?.get('retry-after') || res.headers?.get('x-ratelimit-reset') || ''
+      const parsed = Number.parseFloat(rawWait)
+      if (Number.isFinite(parsed) && parsed > 0) {
+        const secs = Math.min(600, Math.ceil(parsed))
+        return `Reddit rate limit reached (HTTP 429) while ${action}. Wait about ${secs}s and click Retry.`
+      }
+      return `Reddit rate limit reached (HTTP 429) while ${action}. Wait a moment and click Retry.`
+    }
+    return `Reddit returned HTTP ${res.status} while ${action}.`
+  }
+
+  private isFatalRedditHttpError(err: unknown): boolean {
+    if (!(err instanceof Error)) return false
+    return (
+      err.message.startsWith('Reddit returned HTTP') ||
+      err.message.startsWith('Reddit rate limit reached')
+    )
+  }
+
   private async fetchWithTimeout(
     url: string,
     init: RequestInit,
@@ -278,6 +300,47 @@ export class RedditService {
     }
   }
 
+  private async fetchJsonFeedWithFallback(
+    oldJsonUrl: string,
+    sourceTitle: string,
+    externalSignal?: AbortSignal
+  ): Promise<FeedPageResult | null> {
+    const wwwJsonUrl = oldJsonUrl.replace(/^https:\/\/old\.reddit\.com\//i, 'https://www.reddit.com/')
+    const candidates = wwwJsonUrl !== oldJsonUrl ? [oldJsonUrl, wwwJsonUrl] : [oldJsonUrl]
+
+    for (const candidate of candidates) {
+      try {
+        const res = await this.fetchWithTimeout(
+          candidate,
+          { headers: this.jsonHeaders() },
+          10000,
+          externalSignal
+        )
+        if (res.status === 401 || isLoggedOutRedirectUrl(res.url)) {
+          return { items: [], after: null, sourceTitle, authRequired: true }
+        }
+        if (res.ok) {
+          try {
+            return parseFeedListing(await res.json(), sourceTitle)
+          } catch {
+            continue
+          }
+        }
+        if (res.status !== 403 && res.status !== 429) {
+          throw new Error(this.formatHttpError(res, `loading ${sourceTitle}`))
+        }
+      } catch (err) {
+        if (externalSignal?.aborted) throw err
+        if (this.isFatalRedditHttpError(err)) {
+          throw err
+        }
+        // Avoid doubling a 10s timeout across hosts on network failure
+        break
+      }
+    }
+    return null
+  }
+
   private async fetchHtmlFeed(
     url: string,
     sourceTitle: string,
@@ -297,7 +360,7 @@ export class RedditService {
       return { items: [], after: null, sourceTitle, authRequired: true }
     }
     if (!res.ok) {
-      throw new Error(`Reddit returned HTTP ${res.status} while loading ${sourceTitle}.`)
+      throw new Error(this.formatHttpError(res, `loading ${sourceTitle}`))
     }
     const html = await res.text()
     if (html.includes('reason=lor2') && !html.includes('id="siteTable"')) {
@@ -331,29 +394,12 @@ export class RedditService {
         `https://old.reddit.com/search.json?q=${encodeURIComponent(q)}${tParam}&limit=25&raw_json=1`,
         after
       )
-      try {
-        const res = await this.fetchWithTimeout(
-          jsonSearchUrl,
-          { headers: this.jsonHeaders() },
-          10000,
-          externalSignal
-        )
-        if (res.status === 401 || isLoggedOutRedirectUrl(res.url)) {
-          return { items: [], after: null, sourceTitle, authRequired: true }
-        }
-        if (res.ok) {
-          return parseFeedListing(await res.json(), sourceTitle)
-        }
-        if (res.status !== 403) {
-          throw new Error(`Reddit returned HTTP ${res.status} while loading ${sourceTitle}.`)
-        }
-      } catch (err) {
-        if (externalSignal?.aborted) throw err
-        if (err instanceof Error && err.message.startsWith('Reddit returned HTTP')) {
-          throw err
-        }
-        // Fall back to HTML search on timeout or transient JSON error
-      }
+      const jsonResult = await this.fetchJsonFeedWithFallback(
+        jsonSearchUrl,
+        sourceTitle,
+        externalSignal
+      )
+      if (jsonResult) return jsonResult
       const url = appendAfter(
         `https://old.reddit.com/search/?q=${encodeURIComponent(q)}${tParam}`,
         after
@@ -381,7 +427,7 @@ export class RedditService {
         return { items: [], inboxItems: [], after: null, sourceTitle: 'Inbox', authRequired: true }
       }
       if (!res.ok) {
-        throw new Error(`Reddit returned HTTP ${res.status} while loading Inbox.`)
+        throw new Error(this.formatHttpError(res, 'loading Inbox'))
       }
       return parseInboxListing(await res.json())
     }
@@ -419,6 +465,7 @@ export class RedditService {
         jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'new' || sort === 'rising') {
+        jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/${sort}/.json?limit=25&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/${sort}/`
       } else {
         jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/.json?limit=25&raw_json=1`
@@ -431,6 +478,7 @@ export class RedditService {
         jsonUrl = `https://old.reddit.com/r/popular/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/popular/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'new' || sort === 'rising') {
+        jsonUrl = `https://old.reddit.com/r/popular/${sort}/.json?limit=25&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/popular/${sort}/`
       } else {
         jsonUrl = 'https://old.reddit.com/r/popular/.json?limit=25&raw_json=1'
@@ -443,15 +491,28 @@ export class RedditService {
         jsonUrl = `https://old.reddit.com/r/all/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/all/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'new' || sort === 'rising') {
+        jsonUrl = `https://old.reddit.com/r/all/${sort}/.json?limit=25&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/all/${sort}/`
       } else {
         jsonUrl = 'https://old.reddit.com/r/all/.json?limit=25&raw_json=1'
         htmlUrl = 'https://old.reddit.com/r/all/'
       }
-    } else if (section === 'saved' || section === 'upvoted' || section === 'history') {
+    } else if (
+      section === 'saved' ||
+      section === 'upvoted' ||
+      section === 'hidden' ||
+      section === 'history'
+    ) {
       const userSlug = username?.trim() || 'me'
       const pathSeg = section === 'history' ? 'overview' : section
-      sourceTitle = section === 'saved' ? 'Saved' : section === 'upvoted' ? 'Upvoted' : 'History'
+      sourceTitle =
+        section === 'saved'
+          ? 'Saved'
+          : section === 'upvoted'
+            ? 'Upvoted'
+            : section === 'hidden'
+              ? 'Hidden'
+              : 'History'
       jsonUrl = `https://old.reddit.com/user/${encodeURIComponent(userSlug)}/${pathSeg}/.json?limit=25&raw_json=1`
       htmlUrl = `https://old.reddit.com/user/${encodeURIComponent(userSlug)}/${pathSeg}/`
     } else {
@@ -461,6 +522,7 @@ export class RedditService {
         jsonUrl = `https://old.reddit.com/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
         htmlUrl = `https://old.reddit.com/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'hot' || sort === 'new' || sort === 'rising') {
+        jsonUrl = `https://old.reddit.com/${sort}/.json?limit=25&raw_json=1`
         htmlUrl = `https://old.reddit.com/${sort}/`
       } else {
         jsonUrl = 'https://old.reddit.com/best/.json?limit=25&raw_json=1'
@@ -469,30 +531,12 @@ export class RedditService {
     }
 
     if (jsonUrl) {
-      const target = appendAfter(jsonUrl, after)
-      try {
-        const res = await this.fetchWithTimeout(
-          target,
-          { headers: this.jsonHeaders() },
-          10000,
-          externalSignal
-        )
-        if (res.status === 401 || isLoggedOutRedirectUrl(res.url)) {
-          return { items: [], after: null, sourceTitle, authRequired: true }
-        }
-        if (res.ok) {
-          return parseFeedListing(await res.json(), sourceTitle)
-        }
-        if (res.status !== 403) {
-          throw new Error(`Reddit returned HTTP ${res.status} while loading ${sourceTitle}.`)
-        }
-      } catch (err) {
-        if (externalSignal?.aborted) throw err
-        if (err instanceof Error && err.message.startsWith('Reddit returned HTTP')) {
-          throw err
-        }
-        // Fall back to HTML listing on timeout or transient JSON fetch error
-      }
+      const jsonResult = await this.fetchJsonFeedWithFallback(
+        appendAfter(jsonUrl, after),
+        sourceTitle,
+        externalSignal
+      )
+      if (jsonResult) return jsonResult
     }
 
     return this.fetchHtmlFeed(appendAfter(htmlUrl, after), sourceTitle, externalSignal)
@@ -525,7 +569,7 @@ export class RedditService {
       throw new Error('Authentication required to read this thread.')
     }
     if (!res.ok) {
-      throw new Error(`Reddit returned HTTP ${res.status} while loading thread.`)
+      throw new Error(this.formatHttpError(res, 'loading thread'))
     }
     return parseThreadResponse(await res.json(), sort)
   }
@@ -1175,7 +1219,7 @@ export class RedditService {
     ])
 
     if (!listRes.ok) {
-      throw new Error(`Reddit returned HTTP ${listRes.status} loading u/${clean}.`)
+      throw new Error(this.formatHttpError(listRes, `loading u/${clean}`))
     }
     const aboutRaw = aboutRes?.ok ? await aboutRes.json().catch(() => null) : null
     const listingRaw = await listRes.json()

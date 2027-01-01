@@ -4,6 +4,7 @@ import type { RedditCustomFeed } from '@core/reddit-types'
 import type { NavSection } from '@core/url-router'
 import {
   IconBookmark,
+  IconEyeOff,
   IconHistory,
   IconHome,
   IconInbox,
@@ -44,6 +45,7 @@ const PERSONAL_SECTIONS: Array<{ id: NavSection; label: string; icon: () => Reac
   { id: 'saved', label: 'Saved', icon: () => <IconBookmark width={15} height={15} /> },
   { id: 'history', label: 'History', icon: () => <IconHistory width={15} height={15} /> },
   { id: 'upvoted', label: 'Upvoted', icon: () => <IconUpvote width={15} height={15} /> },
+  { id: 'hidden', label: 'Hidden', icon: () => <IconEyeOff width={15} height={15} /> },
   { id: 'inbox', label: 'Inbox', icon: () => <IconInbox width={15} height={15} /> }
 ]
 

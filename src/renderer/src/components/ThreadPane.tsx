@@ -3,7 +3,8 @@ import {
   computeFittedBox,
   computeMediaAspectRatio,
   formatCompactScore,
-  formatRelativeTime
+  formatRelativeTime,
+  isExternalDomain
 } from '@core/reddit-parser'
 import type {
   CommentSort,
@@ -32,10 +33,15 @@ import {
   IconEdit,
   IconExpand,
   IconExternal,
+  IconEye,
   IconEyeOff,
   IconLink,
+  IconQuote,
+  IconReply,
   IconSearch,
-  IconTrash
+  IconTrash,
+  IconVoteDown,
+  IconVoteUp
 } from './Icons'
 import { Lightbox, type LightboxItem } from './Lightbox'
 import { MarkdownText } from './MarkdownText'
@@ -61,6 +67,7 @@ export interface ThreadPaneProps {
   mediaPaused?: boolean
   onToggleFocusMode: () => void
   onOpenExternal: (url: string) => void
+  onOpenInBrowser?: (url: string) => void
   onOpenModern?: (url: string) => void
   onSelectSubreddit?: (subreddit: string) => void
   onSelectUser?: (username: string) => void
@@ -70,6 +77,7 @@ export interface ThreadPaneProps {
   onVotePost: (dir: 1 | 0 | -1) => void
   onSavePost: (saved: boolean) => void
   onHidePost?: () => void
+  onUnhidePost?: () => void
   onVoteComment: (comment: RedditComment, dir: 1 | 0 | -1) => void
   onSubmitComment: (parentFullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
   onEditComment?: (fullname: string, text: string) => Promise<{ ok: boolean; error?: string }>
@@ -207,6 +215,7 @@ interface CommentNodeProps {
   onLoadMoreComments?: (more: RedditMoreComments, isRoot: boolean) => Promise<void>
   onSelectUser?: (username: string) => void
   onOpenExternal: (url: string) => void
+  onOpenInBrowser?: (url: string) => void
   onOpenLightbox: (items: LightboxItem[], index?: number) => void
 }
 
@@ -224,6 +233,7 @@ const CommentNode = memo(function CommentNode({
   onLoadMoreComments,
   onSelectUser,
   onOpenExternal,
+  onOpenInBrowser,
   onOpenLightbox
 }: CommentNodeProps) {
   const [collapsed, setCollapsed] = useState(false)
@@ -325,6 +335,13 @@ const CommentNode = memo(function CommentNode({
     }
   }
 
+  const handleOpenMarkdownImage = useCallback(
+    (url: string, caption?: string) => {
+      onOpenLightbox([{ url, caption }], 0)
+    },
+    [onOpenLightbox]
+  )
+
   const handleLoadMore = async () => {
     if (!comment.moreChildren || !onLoadMoreComments || loadingMore) return
     setLoadingMore(true)
@@ -365,12 +382,27 @@ const CommentNode = memo(function CommentNode({
           )}
           {comment.isSubmitter && <span className="mrga-op-badge">OP</span>}
           {comment.distinguished === 'moderator' && <span className="mrga-mod-badge">MOD</span>}
-          <span className="mrga-comment-score">{formatCompactScore(comment.score)} pts</span>
+          <span className="mrga-meta-sep" aria-hidden="true">
+            -
+          </span>
+          {collapsed && (
+            <>
+              <span className="mrga-comment-score">{formatCompactScore(comment.score)} pts</span>
+              <span className="mrga-meta-sep" aria-hidden="true">
+                -
+              </span>
+            </>
+          )}
           <span>{formatRelativeTime(comment.createdUtc)}</span>
           {collapsed && (
-            <span className="mrga-collapsed-label">
-              collapsed (+{hiddenCount} {hiddenCount === 1 ? 'reply' : 'replies'})
-            </span>
+            <>
+              <span className="mrga-meta-sep" aria-hidden="true">
+                -
+              </span>
+              <span className="mrga-collapsed-label">
+                collapsed (+{hiddenCount} {hiddenCount === 1 ? 'reply' : 'replies'})
+              </span>
+            </>
           )}
         </div>
 
@@ -434,7 +466,11 @@ const CommentNode = memo(function CommentNode({
                 </div>
               </form>
             ) : (
-              <MarkdownText text={comment.body} onOpenExternal={onOpenExternal} />
+              <MarkdownText
+                text={comment.body}
+                onOpenExternal={onOpenExternal}
+                onOpenImage={handleOpenMarkdownImage}
+              />
             )}
 
             {comment.media && comment.media.length > 0 && (
@@ -443,7 +479,7 @@ const CommentNode = memo(function CommentNode({
                   <CommentMediaItem
                     key={item.id}
                     item={item}
-                    onOpenExternal={onOpenExternal}
+                    onOpenExternal={onOpenInBrowser ?? onOpenExternal}
                     onOpenLightbox={onOpenLightbox}
                   />
                 ))}
@@ -451,32 +487,63 @@ const CommentNode = memo(function CommentNode({
             )}
 
             <div className="mrga-comment-actions">
+              <span className="mrga-comment-vote-group">
+                <button
+                  type="button"
+                  className={`mrga-comment-action-btn${comment.likes === true ? ' is-up' : ''}`}
+                  aria-label={`Upvote comment by ${comment.author}`}
+                  aria-pressed={comment.likes === true}
+                  data-tooltip="Upvote"
+                  data-tooltip-align="left"
+                  onClick={() => onVoteComment(comment, comment.likes === true ? 0 : 1)}
+                >
+                  <IconVoteUp width={14} height={14} filled={comment.likes === true} />
+                </button>
+                <span
+                  className={`mrga-comment-vote-score${
+                    comment.likes === true ? ' is-up' : comment.likes === false ? ' is-down' : ''
+                  }`}
+                >
+                  {formatCompactScore(comment.score)}
+                </span>
+                <button
+                  type="button"
+                  className={`mrga-comment-action-btn${comment.likes === false ? ' is-down' : ''}`}
+                  aria-label={`Downvote comment by ${comment.author}`}
+                  aria-pressed={comment.likes === false}
+                  data-tooltip="Downvote"
+                  onClick={() => onVoteComment(comment, comment.likes === false ? 0 : -1)}
+                >
+                  <IconVoteDown width={14} height={14} filled={comment.likes === false} />
+                </button>
+              </span>
               <button
                 type="button"
-                className={`mrga-vote-inline${comment.likes === true ? ' is-up' : ''}`}
-                aria-label={`Upvote comment by ${comment.author}`}
-                aria-pressed={comment.likes === true}
-                onClick={() => onVoteComment(comment, comment.likes === true ? 0 : 1)}
+                className={`mrga-comment-action-btn${replyOpen ? ' is-active' : ''}`}
+                aria-label={`Reply to ${comment.author}`}
+                aria-pressed={replyOpen}
+                data-tooltip="Reply"
+                onClick={handleOpenReply}
               >
-                Upvote
+                <IconReply width={14} height={14} />
               </button>
               <button
                 type="button"
-                className={`mrga-vote-inline${comment.likes === false ? ' is-down' : ''}`}
-                aria-label={`Downvote comment by ${comment.author}`}
-                aria-pressed={comment.likes === false}
-                onClick={() => onVoteComment(comment, comment.likes === false ? 0 : -1)}
+                className="mrga-comment-action-btn"
+                aria-label={`Quote comment by ${comment.author}`}
+                data-tooltip="Quote"
+                onClick={handleQuoteSelection}
               >
-                Downvote
+                <IconQuote width={14} height={14} />
               </button>
-              <button type="button" className="mrga-vote-inline" onClick={handleOpenReply}>
-                Reply
-              </button>
-              <button type="button" className="mrga-vote-inline" onClick={handleQuoteSelection}>
-                Quote
-              </button>
-              <button type="button" className="mrga-vote-inline" onClick={() => void handleCopyComment()}>
-                {copiedText ? 'Copied' : 'Copy'}
+              <button
+                type="button"
+                className={`mrga-comment-action-btn${copiedText ? ' is-copied' : ''}`}
+                aria-label={copiedText ? 'Copied comment' : 'Copy comment'}
+                data-tooltip={copiedText ? 'Copied' : 'Copy'}
+                onClick={() => void handleCopyComment()}
+              >
+                {copiedText ? <IconCheck width={14} height={14} /> : <IconCopy width={14} height={14} />}
               </button>
               {isOwnComment && onEditComment && !editing && (
                 <button
@@ -601,6 +668,7 @@ const CommentNode = memo(function CommentNode({
                     onLoadMoreComments={onLoadMoreComments}
                     onSelectUser={onSelectUser}
                     onOpenExternal={onOpenExternal}
+                    onOpenInBrowser={onOpenInBrowser}
                     onOpenLightbox={onOpenLightbox}
                   />
                 ))}
@@ -884,6 +952,7 @@ const PostMedia = memo(function PostMedia({
   videoMuted = false,
   pausedExternally = false,
   onOpenExternal,
+  onOpenInBrowser,
   onOpenLightbox,
   onCopyImage,
   onSaveMedia,
@@ -896,11 +965,13 @@ const PostMedia = memo(function PostMedia({
   videoMuted?: boolean
   pausedExternally?: boolean
   onOpenExternal: (url: string) => void
+  onOpenInBrowser?: (url: string) => void
   onOpenLightbox: (items: LightboxItem[], index?: number) => void
   onCopyImage?: (url: string) => Promise<{ ok: boolean; error?: string }>
   onSaveMedia?: (params: SaveMediaParams) => Promise<SaveMediaResult>
   onResolveRedgifs: (slug: string) => Promise<RedgifsResolveResult>
 }) {
+  const openInBrowser = onOpenInBrowser ?? onOpenExternal
   const [slideIdx, setSlideIdx] = useState(0)
   const [imgError, setImgError] = useState(false)
   const [revealed, setRevealed] = useState(false)
@@ -922,7 +993,7 @@ const PostMedia = memo(function PostMedia({
   const shouldBlur =
     !revealed &&
     post.media.kind !== 'none' &&
-    post.media.kind !== 'link' &&
+    (post.media.kind !== 'link' || Boolean(post.media.previewUrl)) &&
     ((post.over18 && blurNsfw) || (post.spoiler && blurSpoilers))
 
   if (shouldBlur) {
@@ -967,7 +1038,7 @@ const PostMedia = memo(function PostMedia({
       return (
         <div className="mrga-link-card">
           <span>Could not load image preview.</span>
-          <button type="button" className="mrga-btn" onClick={() => onOpenExternal(fullUrl)}>
+          <button type="button" className="mrga-btn" onClick={() => openInBrowser(fullUrl)}>
             Open image in browser
           </button>
         </div>
@@ -1039,7 +1110,7 @@ const PostMedia = memo(function PostMedia({
         {imgError ? (
           <div className="mrga-link-card">
             <span>Could not load image preview.</span>
-            <button type="button" className="mrga-btn" onClick={() => onOpenExternal(fullUrl)}>
+            <button type="button" className="mrga-btn" onClick={() => openInBrowser(fullUrl)}>
               Open image in browser
             </button>
           </div>
@@ -1117,7 +1188,7 @@ const PostMedia = memo(function PostMedia({
         autoPlay={videoAutoplay === 'autoplay-muted'}
         globalMuted={videoMuted}
         pausedExternally={pausedExternally}
-        onOpenExternal={onOpenExternal}
+        onOpenExternal={openInBrowser}
         onSaveMedia={onSaveMedia}
         onResolveRedgifs={onResolveRedgifs}
       />
@@ -1125,16 +1196,44 @@ const PostMedia = memo(function PostMedia({
   }
 
   if (post.media.kind === 'link') {
-    return (
+    const linkMedia = post.media
+    const linkUrl = linkMedia.url
+    const showPreview = Boolean(linkMedia.previewUrl) && !imgError
+    const footer = (
       <div className="mrga-link-card">
-        <span>{post.media.domain || post.media.url}</span>
+        <div className="mrga-link-card-meta">
+          <span className="mrga-link-card-domain">{linkMedia.domain || linkUrl}</span>
+          {linkMedia.domain && linkUrl !== linkMedia.domain && (
+            <span className="mrga-link-card-url">{linkUrl}</span>
+          )}
+        </div>
+        <button type="button" className="mrga-btn" onClick={() => onOpenExternal(linkUrl)}>
+          Open link
+        </button>
+      </div>
+    )
+    if (!showPreview) {
+      return footer
+    }
+    return (
+      <div className="mrga-link-preview-card">
         <button
           type="button"
-          className="mrga-btn"
-          onClick={() => onOpenExternal(post.media.kind === 'link' ? post.media.url : post.url)}
+          className="mrga-link-preview-btn"
+          aria-label={`Open ${linkMedia.domain || linkUrl}`}
+          onClick={() => onOpenExternal(linkUrl)}
         >
-          Open external link
+          <img
+            src={linkMedia.previewUrl}
+            alt={post.title}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            className="mrga-link-preview-img"
+            onError={() => setImgError(true)}
+          />
         </button>
+        {footer}
       </div>
     )
   }
@@ -1162,6 +1261,7 @@ export function ThreadPane({
   mediaPaused = false,
   onToggleFocusMode,
   onOpenExternal,
+  onOpenInBrowser,
   onSelectSubreddit,
   onSelectUser,
   onCloseThread,
@@ -1170,6 +1270,7 @@ export function ThreadPane({
   onVotePost,
   onSavePost,
   onHidePost,
+  onUnhidePost,
   onVoteComment,
   onSubmitComment,
   onEditComment,
@@ -1180,6 +1281,7 @@ export function ThreadPane({
   onMarkInboxItemRead,
   onResolveRedgifs
 }: ThreadPaneProps) {
+  const openInBrowser = onOpenInBrowser ?? onOpenExternal
   const defaultResolveRedgifs = useCallback(
     (slug: string) => window.mrga?.resolveRedgifs(slug) ?? Promise.resolve({ ok: false }),
     []
@@ -1319,6 +1421,13 @@ export function ThreadPane({
     setLightboxState({ items, index })
   }, [])
 
+  const handleOpenMarkdownImage = useCallback(
+    (url: string, caption?: string) => {
+      openLightbox([{ url, caption }], 0)
+    },
+    [openLightbox]
+  )
+
   const handleCopyLink = useCallback(async () => {
     if (!sharePermalink) return
     const copied = await copyTextSafe(sharePermalink)
@@ -1443,7 +1552,7 @@ export function ThreadPane({
                 aria-label="Open in browser"
                 data-tooltip="Open in browser"
                 data-tooltip-align="right"
-                onClick={() => onOpenExternal(fullPermalink)}
+                onClick={() => openInBrowser(fullPermalink)}
               >
                 <IconExternal />
               </button>
@@ -1552,9 +1661,21 @@ export function ThreadPane({
                   <span>u/{inboxItem.author}</span>
                 )}
                 {inboxItem.subreddit && (
-                  <span className="mrga-post-sub">r/{inboxItem.subreddit}</span>
+                  <>
+                    <span className="mrga-meta-sep" aria-hidden="true">
+                      -
+                    </span>
+                    <span className="mrga-post-sub">r/{inboxItem.subreddit}</span>
+                  </>
                 )}
-                {inboxItem.createdUtc > 0 && <span>{formatRelativeTime(inboxItem.createdUtc)}</span>}
+                {inboxItem.createdUtc > 0 && (
+                  <>
+                    <span className="mrga-meta-sep" aria-hidden="true">
+                      -
+                    </span>
+                    <span>{formatRelativeTime(inboxItem.createdUtc)}</span>
+                  </>
+                )}
               </div>
 
               <h2 className="mrga-article-title">{inboxItem.subject}</h2>
@@ -1573,7 +1694,11 @@ export function ThreadPane({
             </header>
 
             <div className="mrga-article-body">
-              <MarkdownText text={inboxItem.body} onOpenExternal={onOpenExternal} />
+              <MarkdownText
+                text={inboxItem.body}
+                onOpenExternal={onOpenExternal}
+                onOpenImage={handleOpenMarkdownImage}
+              />
             </div>
 
             <section className="mrga-comments-section" aria-label="Message reply">
@@ -1642,6 +1767,9 @@ export function ThreadPane({
                 ) : (
                   <span className="mrga-post-sub">r/{post.subreddit}</span>
                 )}
+                <span className="mrga-meta-sep" aria-hidden="true">
+                  -
+                </span>
                 {onSelectUser && post.author && post.author !== '[deleted]' ? (
                   <button
                     type="button"
@@ -1653,8 +1781,32 @@ export function ThreadPane({
                 ) : (
                   <span>u/{post.author}</span>
                 )}
-                {post.createdUtc > 0 && <span>{formatRelativeTime(post.createdUtc)}</span>}
-                {post.domain && <span>{post.domain}</span>}
+                {post.createdUtc > 0 && (
+                  <>
+                    <span className="mrga-meta-sep" aria-hidden="true">
+                      -
+                    </span>
+                    <span>{formatRelativeTime(post.createdUtc)}</span>
+                  </>
+                )}
+                {post.domain && (
+                  <>
+                    <span className="mrga-meta-sep" aria-hidden="true">
+                      -
+                    </span>
+                    {!post.isSelf && isExternalDomain(post.domain) && /^https?:\/\//i.test(post.url) ? (
+                      <button
+                        type="button"
+                        className="mrga-meta-link-btn"
+                        onClick={() => onOpenExternal(post.url)}
+                      >
+                        {post.domain}
+                      </button>
+                    ) : (
+                      <span>{post.domain}</span>
+                    )}
+                  </>
+                )}
                 {post.flairText && <span className="mrga-flair">{post.flairText}</span>}
                 {post.over18 && <span className="mrga-nsfw-tag">NSFW</span>}
                 {post.spoiler && <span className="mrga-spoiler-tag">Spoiler</span>}
@@ -1663,59 +1815,95 @@ export function ThreadPane({
               <h2 className="mrga-article-title">{post.title}</h2>
 
               <div className="mrga-article-actions">
-                <div className="mrga-segmented" role="group" aria-label="Post votes">
+                <div className="mrga-post-vote-pill" role="group" aria-label="Post votes">
                   <button
                     type="button"
-                    className={`mrga-segmented-btn${post.likes === true ? ' is-up-text' : ''}`}
+                    className={`mrga-post-vote-btn${post.likes === true ? ' is-up' : ''}`}
                     aria-label="Upvote post"
                     aria-pressed={post.likes === true}
+                    data-tooltip="Upvote"
+                    data-tooltip-align="left"
                     onClick={() => onVotePost(post.likes === true ? 0 : 1)}
                   >
-                    {formatCompactScore(post.score)} Upvote
+                    <IconVoteUp width={15} height={15} filled={post.likes === true} />
                   </button>
+                  <span
+                    className={`mrga-post-vote-score${
+                      post.likes === true ? ' is-up' : post.likes === false ? ' is-down' : ''
+                    }`}
+                  >
+                    {formatCompactScore(post.score)}
+                  </span>
                   <button
                     type="button"
-                    className={`mrga-segmented-btn${post.likes === false ? ' is-down-text' : ''}`}
+                    className={`mrga-post-vote-btn${post.likes === false ? ' is-down' : ''}`}
                     aria-label="Downvote post"
                     aria-pressed={post.likes === false}
+                    data-tooltip="Downvote"
                     onClick={() => onVotePost(post.likes === false ? 0 : -1)}
                   >
-                    Downvote
+                    <IconVoteDown width={15} height={15} filled={post.likes === false} />
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  className="mrga-btn"
-                  aria-pressed={post.saved}
-                  onClick={() => onSavePost(!post.saved)}
-                >
-                  <IconBookmark width={14} height={14} />
-                  <span>{post.saved ? 'Saved' : 'Save'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="mrga-btn"
-                  aria-label={copiedLink ? 'Link copied' : 'Copy post link'}
-                  onClick={() => void handleCopyLink()}
-                >
-                  {copiedLink ? <IconCheck width={14} height={14} /> : <IconLink width={14} height={14} />}
-                  <span>{copiedLink ? 'Copied' : 'Copy link'}</span>
-                </button>
-
-                {onHidePost && (
+                <div className="mrga-article-actions-right">
                   <button
                     type="button"
-                    className="mrga-btn"
-                    aria-label="Hide post"
-                    title="Hide post (H)"
-                    onClick={onHidePost}
+                    className={`mrga-article-action-btn${post.saved ? ' is-active' : ''}`}
+                    aria-label={post.saved ? 'Saved' : 'Save'}
+                    aria-pressed={post.saved}
+                    data-tooltip={post.saved ? 'Saved' : 'Save'}
+                    data-tooltip-align="right"
+                    onClick={() => onSavePost(!post.saved)}
                   >
-                    <IconEyeOff width={14} height={14} />
-                    <span>Hide</span>
+                    <IconBookmark
+                      width={15}
+                      height={15}
+                      fill={post.saved ? 'currentColor' : 'none'}
+                    />
                   </button>
-                )}
+
+                  <button
+                    type="button"
+                    className={`mrga-article-action-btn${copiedLink ? ' is-copied' : ''}`}
+                    aria-label={copiedLink ? 'Link copied' : 'Copy post link'}
+                    data-tooltip={copiedLink ? 'Copied' : 'Copy link'}
+                    data-tooltip-align="right"
+                    onClick={() => void handleCopyLink()}
+                  >
+                    {copiedLink ? (
+                      <IconCheck width={15} height={15} />
+                    ) : (
+                      <IconLink width={15} height={15} />
+                    )}
+                  </button>
+
+                  {onUnhidePost ? (
+                    <button
+                      type="button"
+                      className="mrga-article-action-btn"
+                      aria-label="Unhide post"
+                      data-tooltip="Unhide post (H)"
+                      data-tooltip-align="right"
+                      onClick={onUnhidePost}
+                    >
+                      <IconEye width={15} height={15} />
+                    </button>
+                  ) : (
+                    onHidePost && (
+                      <button
+                        type="button"
+                        className="mrga-article-action-btn"
+                        aria-label="Hide post"
+                        data-tooltip="Hide post (H)"
+                        data-tooltip-align="right"
+                        onClick={onHidePost}
+                      >
+                        <IconEyeOff width={15} height={15} />
+                      </button>
+                    )
+                  )}
+                </div>
               </div>
             </header>
 
@@ -1727,6 +1915,7 @@ export function ThreadPane({
               videoMuted={videoMuted}
               pausedExternally={mediaPaused || Boolean(lightboxState)}
               onOpenExternal={onOpenExternal}
+              onOpenInBrowser={openInBrowser}
               onOpenLightbox={openLightbox}
               onCopyImage={onCopyImage}
               onSaveMedia={onSaveMedia}
@@ -1735,7 +1924,12 @@ export function ThreadPane({
 
             {post.selftext && (
               <div className="mrga-article-body">
-                <MarkdownText text={post.selftext} onOpenExternal={onOpenExternal} />
+                <MarkdownText
+                  text={post.selftext}
+                  onOpenExternal={onOpenExternal}
+                  onOpenImage={handleOpenMarkdownImage}
+                  embedCaptionLinks
+                />
               </div>
             )}
 
@@ -1858,6 +2052,7 @@ export function ThreadPane({
                       onLoadMoreComments={onLoadMoreComments}
                       onSelectUser={onSelectUser}
                       onOpenExternal={onOpenExternal}
+                      onOpenInBrowser={openInBrowser}
                       onOpenLightbox={openLightbox}
                     />
                   ))}

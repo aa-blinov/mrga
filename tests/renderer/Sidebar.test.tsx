@@ -150,4 +150,15 @@ describe('Sidebar', () => {
     await user.click(screen.getByRole('button', { name: 'Add subreddit' }))
     expect(onAddSubreddit).toHaveBeenCalledTimes(1)
   })
+
+  it('shows Hidden inside Library and navigates to hidden section', async () => {
+    const user = userEvent.setup()
+    const onSelectSection = vi.fn()
+    render(<Sidebar {...baseProps} onSelectSection={onSelectSection} />)
+
+    const hiddenBtn = screen.getByRole('button', { name: 'Hidden' })
+    expect(hiddenBtn).toBeInTheDocument()
+    await user.click(hiddenBtn)
+    expect(onSelectSection).toHaveBeenCalledWith('hidden')
+  })
 })

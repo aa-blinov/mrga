@@ -17,6 +17,7 @@ const SECTION_LABELS: Record<NavSection, string> = {
   saved: 'Saved',
   history: 'History',
   upvoted: 'Upvoted',
+  hidden: 'Hidden',
   inbox: 'Inbox'
 }
 

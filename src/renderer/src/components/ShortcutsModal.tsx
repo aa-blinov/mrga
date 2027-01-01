@@ -26,6 +26,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { action: 'Open selected post', keys: ['Enter', 'O'], sep: '/' },
       { action: 'Upvote / Downvote selected post', keys: ['U', 'D'], sep: '/' },
       { action: 'Save / Hide selected post', keys: ['S', 'H'], sep: '/' },
+      { action: 'Undo last hide', keys: ['Cmd/Ctrl+Z'] },
       { action: 'Refresh feed', keys: ['Cmd/Ctrl+R'] }
     ]
   },

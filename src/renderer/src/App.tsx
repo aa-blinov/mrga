@@ -13,7 +13,11 @@ import {
   resolveBackTarget,
   type FeedLocation
 } from '@core/feed-history'
-import { MAX_FEED_POSTS, mergeFeedPosts, mergeLoadedMoreComments } from '@core/reddit-parser'
+import {
+  formatBridgeError,
+  mergeFeedPosts,
+  mergeLoadedMoreComments
+} from '@core/reddit-parser'
 import type {
   CommentSort,
   FeedSort,
@@ -33,7 +37,11 @@ import type {
 import {
   DEFAULT_SETTINGS,
   recordHiddenPostId,
+  recordHiddenPostIds,
   recordReadPostId,
+  recordReadPostIds,
+  removeHiddenPostId,
+  removeHiddenPostIds,
   type MrgaSettings
 } from '@core/settings-store'
 import { parseInternalRedditTarget, type NavSection } from '@core/url-router'
@@ -51,6 +59,7 @@ import { SubmitPostModal } from './components/SubmitPostModal'
 import { SubredditInfoModal } from './components/SubredditInfoModal'
 import { ThreadPane } from './components/ThreadPane'
 import { TopBar } from './components/TopBar'
+import { UndoToast } from './components/UndoToast'
 import { UserProfilePane } from './components/UserProfilePane'
 
 const INITIAL_STATE: ShellStateSnapshot = {
@@ -163,6 +172,7 @@ function getExpectedFeedTitle(loc: FeedLocation): string {
     if (loc.section === 'saved') return 'Saved'
     if (loc.section === 'history') return 'History'
     if (loc.section === 'upvoted') return 'Upvoted'
+    if (loc.section === 'hidden') return 'Hidden'
     return 'Inbox'
   }
   if (loc.kind === 'subreddit') return `r/${loc.subreddit}`
@@ -180,6 +190,12 @@ export function App() {
   const [dragging, setDragging] = useState(false)
   const [updateDismissed, setUpdateDismissed] = useState(false)
   const [findRequestNonce, setFindRequestNonce] = useState(0)
+  const [inlineFeedVideoActive, setInlineFeedVideoActive] = useState(false)
+  const [hiddenUndoStack, setHiddenUndoStack] = useState<
+    Array<{ items: Array<{ id: string; fullname: string; title: string }> }>
+  >([])
+  const [sessionReadIds, setSessionReadIds] = useState<Set<string>>(() => new Set())
+  const [toastPaused, setToastPaused] = useState(false)
 
   // Structured Feed state
   const [feedTitle, setFeedTitle] = useState('Home')
@@ -190,6 +206,7 @@ export function App() {
   const [feedLoading, setFeedLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [feedError, setFeedError] = useState<string | null>(null)
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null)
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null)
   const [activePostId, setActivePostId] = useState<string | null>(null)
   const [feedHistory, setFeedHistory] = useState<FeedLocation[]>([])
@@ -233,9 +250,21 @@ export function App() {
   feedHistoryRef.current = feedHistory
   const dragSplitRatioRef = useRef<number | null>(null)
   const feedReqIdRef = useRef(0)
+  const feedLoadingRef = useRef(false)
+  const loadingMoreRef = useRef(false)
+  const emptyAppendPagesRef = useRef(0)
+  const advanceSelectionAfterAppendRef = useRef(false)
+  const lastRefreshAtRef = useRef(0)
+  const clearSessionReadOnLoadRef = useRef(false)
   const profileReqIdRef = useRef(0)
+  const profileLoadingRef = useRef(false)
+  const profileLoadingMoreRef = useRef(false)
+  const userProfileRef = useRef(userProfile)
+  userProfileRef.current = userProfile
   const threadReqIdRef = useRef(0)
   const pendingNavCountRef = useRef(0)
+  const hiddenUndoStackRef = useRef(hiddenUndoStack)
+  hiddenUndoStackRef.current = hiddenUndoStack
 
   const trackNavIpc = useCallback((promise?: Promise<unknown>) => {
     if (!promise) return
@@ -254,24 +283,61 @@ export function App() {
     () =>
       filterFeedPosts(posts, state.settings, {
         activeSection: state.activeSection,
-        activeSubreddit: state.activeSubreddit
+        activeSubreddit: state.activeSubreddit,
+        keepVisibleReadIds: sessionReadIds
       }),
-    [posts, state.settings, state.activeSection, state.activeSubreddit]
+    [posts, state.settings, state.activeSection, state.activeSubreddit, sessionReadIds]
   )
 
   const visiblePostsRef = useRef(visiblePosts)
   visiblePostsRef.current = visiblePosts
 
   const updateSettings = useCallback((partial: Partial<MrgaSettings>) => {
+    if (partial.readPostIds && partial.readPostIds.length === 0) {
+      setSessionReadIds(new Set())
+    }
+    if (partial.hiddenPostIds && partial.hiddenPostIds.length === 0) {
+      setHiddenUndoStack([])
+    }
     setState((prev) => ({ ...prev, settings: { ...prev.settings, ...partial } }))
     window.mrga?.updateSettings(partial)
   }, [])
 
   const markPostRead = useCallback((postId: string) => {
     if (!postId) return
+    setSessionReadIds((prev) => {
+      if (prev.has(postId)) return prev
+      const next = new Set(prev)
+      next.add(postId)
+      return next
+    })
     setState((prev) => {
       if (prev.settings.readPostIds.includes(postId)) return prev
       const readPostIds = recordReadPostId(prev.settings.readPostIds, postId)
+      window.mrga?.updateSettings({ readPostIds })
+      return { ...prev, settings: { ...prev.settings, readPostIds } }
+    })
+  }, [])
+
+  const markPostsRead = useCallback((postIds: string[]) => {
+    const clean = postIds.filter(Boolean)
+    if (clean.length === 0) return
+    setSessionReadIds((prev) => {
+      let changed = false
+      const next = new Set(prev)
+      for (const id of clean) {
+        if (!next.has(id)) {
+          next.add(id)
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+    setState((prev) => {
+      const existing = new Set(prev.settings.readPostIds)
+      const fresh = clean.filter((id) => !existing.has(id))
+      if (fresh.length === 0) return prev
+      const readPostIds = recordReadPostIds(prev.settings.readPostIds, fresh)
       window.mrga?.updateSettings({ readPostIds })
       return { ...prev, settings: { ...prev.settings, readPostIds } }
     })
@@ -283,9 +349,17 @@ export function App() {
       if (!bridge) return
       const reqId = ++feedReqIdRef.current
       const isAppend = Boolean(opts?.after)
-      if (isAppend) setLoadingMore(true)
-      else {
+      setLoadMoreError(null)
+      if (isAppend) {
+        loadingMoreRef.current = true
+        setLoadingMore(true)
+      } else {
+        emptyAppendPagesRef.current = 0
+        advanceSelectionAfterAppendRef.current = false
+        feedLoadingRef.current = true
+        loadingMoreRef.current = false
         setFeedLoading(true)
+        setLoadingMore(false)
         setFeedError(null)
       }
 
@@ -304,36 +378,66 @@ export function App() {
         })
         if (reqId !== feedReqIdRef.current) return
         if (res.authRequired) {
+          feedLoadingRef.current = false
+          loadingMoreRef.current = false
           setFeedLoading(false)
           setLoadingMore(false)
           return
         }
         setFeedTitle(res.sourceTitle)
         if (res.inboxItems) {
-          setInboxItems(isAppend ? (prev) => [...prev, ...res.inboxItems!] : res.inboxItems)
+          setInboxItems((prev) => {
+            if (!isAppend) return res.inboxItems!
+            const seen = new Set(prev.map((m) => m.id))
+            return [...prev, ...res.inboxItems!.filter((m) => !seen.has(m.id))]
+          })
           setPosts([])
           setAfter(res.inboxItems.length > 0 ? res.after : null)
         } else {
           setInboxItems([])
           if (!isAppend) {
+            if (clearSessionReadOnLoadRef.current) {
+              clearSessionReadOnLoadRef.current = false
+              setSessionReadIds(new Set())
+            }
             setPosts(res.items)
-            setAfter(res.items.length < MAX_FEED_POSTS ? res.after : null)
+            setAfter(res.after)
+            if (selectedIdRef.current && !res.items.some((p) => p.id === selectedIdRef.current)) {
+              setSelectedPostId(null)
+            }
+            const scrollEl = document.querySelector('.mrga-feed-scroll')
+            if (scrollEl) {
+              scrollEl.scrollTop = 0
+            }
           } else {
             const prev = postsRef.current
             const next = mergeFeedPosts(prev, res.items)
             const prevIds = new Set(prev.map((p) => p.id))
             const gainedNew = res.items.some((item) => !prevIds.has(item.id))
-            const reachedCap = next.length >= MAX_FEED_POSTS
+            if (gainedNew) emptyAppendPagesRef.current = 0
+            else emptyAppendPagesRef.current += 1
+            const cursorAdvanced = Boolean(res.after) && res.after !== opts?.after
             setPosts(next)
-            setAfter(reachedCap || !gainedNew ? null : res.after)
+            setAfter(
+              !cursorAdvanced || (!gainedNew && emptyAppendPagesRef.current >= 2)
+                ? null
+                : res.after
+            )
           }
         }
         setFeedError(null)
+        setLoadMoreError(null)
       } catch (err) {
         if (reqId !== feedReqIdRef.current) return
-        setFeedError(err instanceof Error ? err.message : 'Failed to load feed.')
+        if (isAppend) {
+          setLoadMoreError(formatBridgeError(err, 'Failed to load more posts.'))
+        } else {
+          setFeedError(formatBridgeError(err, 'Failed to load feed.'))
+        }
       } finally {
         if (reqId === feedReqIdRef.current) {
+          feedLoadingRef.current = false
+          loadingMoreRef.current = false
           setFeedLoading(false)
           setLoadingMore(false)
         }
@@ -342,15 +446,26 @@ export function App() {
     [inboxFilter]
   )
 
+  const handleLoadMore = useCallback(() => {
+    const cursor = afterRef.current
+    if (!cursor || loadingMoreRef.current || feedLoadingRef.current) return
+    void loadFeed({ after: cursor })
+  }, [loadFeed])
+
   const loadUserProfile = useCallback(
     async (username: string, tab: UserProfileTab, opts?: { after?: string | null }) => {
       const bridge = window.mrga
       if (!bridge) return
       const reqId = ++profileReqIdRef.current
       const isAppend = Boolean(opts?.after)
-      if (isAppend) setProfileLoadingMore(true)
-      else {
+      if (isAppend) {
+        profileLoadingMoreRef.current = true
+        setProfileLoadingMore(true)
+      } else {
+        profileLoadingRef.current = true
+        profileLoadingMoreRef.current = false
         setProfileLoading(true)
+        setProfileLoadingMore(false)
         setProfileError(null)
       }
       try {
@@ -360,20 +475,26 @@ export function App() {
           if (!isAppend || !prev || prev.username !== res.username || prev.tab !== res.tab) {
             return res
           }
+          const getKey = (entry: (typeof res.items)[number]) =>
+            entry.kind === 'post' ? entry.post.fullname : entry.comment.fullname
+          const seen = new Set(prev.items.map(getKey))
+          const fresh = res.items.filter((entry) => !seen.has(getKey(entry)))
           return {
             ...res,
             linkKarma: prev.linkKarma || res.linkKarma,
             commentKarma: prev.commentKarma || res.commentKarma,
             createdUtc: prev.createdUtc || res.createdUtc,
-            items: [...prev.items, ...res.items]
+            items: [...prev.items, ...fresh]
           }
         })
         setProfileError(null)
       } catch (err) {
         if (reqId !== profileReqIdRef.current) return
-        setProfileError(err instanceof Error ? err.message : 'Failed to load profile.')
+        setProfileError(formatBridgeError(err, 'Failed to load profile.'))
       } finally {
         if (reqId === profileReqIdRef.current) {
+          profileLoadingRef.current = false
+          profileLoadingMoreRef.current = false
           setProfileLoading(false)
           setProfileLoadingMore(false)
         }
@@ -419,12 +540,12 @@ export function App() {
         }
       } catch (err) {
         if (reqId !== threadReqIdRef.current) return
-        const msg = err instanceof Error ? err.message : 'Failed to load comments.'
+        const msg = formatBridgeError(err, 'Failed to load comments.')
         if (commentsOnly) {
           setCommentsError(msg)
           setCommentsLoading(false)
         } else {
-          setThreadError(err instanceof Error ? err.message : 'Failed to load thread.')
+          setThreadError(formatBridgeError(err, 'Failed to load thread.'))
           setThreadStatus('error')
         }
       }
@@ -434,6 +555,7 @@ export function App() {
 
   const openPost = useCallback(
     (post: RedditPost) => {
+      advanceSelectionAfterAppendRef.current = false
       setActivePostId(post.id)
       setSelectedPostId(post.id)
       setActiveInboxItem(null)
@@ -493,16 +615,24 @@ export function App() {
 
       if (loc.kind !== 'user') {
         if (isSameLocation) {
-          document.querySelector('.mrga-feed-scroll')?.scrollTo({ top: 0, behavior: 'smooth' })
+          const scrollEl = document.querySelector('.mrga-feed-scroll')
+          if (scrollEl) scrollEl.scrollTop = 0
+          clearSessionReadOnLoadRef.current = true
           setFeedNonce((n) => n + 1)
         } else {
+          clearSessionReadOnLoadRef.current = false
+          setSessionReadIds(new Set())
           // Invalidate any stale in-flight feed fetch so previous subreddit data cannot overwrite the new target.
           feedReqIdRef.current += 1
+          advanceSelectionAfterAppendRef.current = false
+          feedLoadingRef.current = true
+          loadingMoreRef.current = false
           setPosts([])
           setInboxItems([])
           setAfter(null)
           setFeedError(null)
           setFeedLoading(true)
+          setLoadingMore(false)
           setFeedTitle(getExpectedFeedTitle(loc))
         }
       }
@@ -680,6 +810,12 @@ export function App() {
         window.mrga?.updateSettings({ hiddenPostIds })
         return { ...prev, settings: { ...prev.settings, hiddenPostIds } }
       })
+      setHiddenUndoStack((prev) =>
+        [
+          ...prev.filter((entry) => !(entry.items.length === 1 && entry.items[0].id === post.id)),
+          { items: [{ id: post.id, fullname: post.fullname, title: post.title }] }
+        ].slice(-10)
+      )
       if (activeThreadRef.current?.post.id === post.id) {
         closeThread()
       }
@@ -687,6 +823,88 @@ export function App() {
     },
     [closeThread]
   )
+
+const HIDE_BATCH_SIZE = 25
+
+async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<void> {
+  const clean = fullnames.filter(Boolean)
+  for (let i = 0; i < clean.length; i += HIDE_BATCH_SIZE) {
+    const chunk = clean.slice(i, i + HIDE_BATCH_SIZE)
+    await window.mrga?.hidePost(chunk.join(','), hide)
+  }
+}
+
+  const handleHideReadPosts = useCallback(
+    async (readPosts: RedditPost[]) => {
+      if (readPosts.length === 0) return
+      const ids = readPosts.map((p) => p.id)
+      const idSet = new Set(ids)
+      setState((prev) => {
+        const hiddenPostIds = recordHiddenPostIds(prev.settings.hiddenPostIds, ids)
+        window.mrga?.updateSettings({ hiddenPostIds })
+        return { ...prev, settings: { ...prev.settings, hiddenPostIds } }
+      })
+      setHiddenUndoStack((prev) =>
+        [
+          ...prev,
+          { items: readPosts.map((p) => ({ id: p.id, fullname: p.fullname, title: p.title })) }
+        ].slice(-10)
+      )
+      if (activeThreadRef.current && idSet.has(activeThreadRef.current.post.id)) {
+        closeThread()
+      }
+      await hidePostsBatched(
+        readPosts.map((p) => p.fullname),
+        true
+      )
+    },
+    [closeThread]
+  )
+
+  const handleUnhidePost = useCallback(async (post: RedditPost) => {
+    setState((prev) => {
+      const hiddenPostIds = removeHiddenPostId(prev.settings.hiddenPostIds, post.id)
+      window.mrga?.updateSettings({ hiddenPostIds })
+      return { ...prev, settings: { ...prev.settings, hiddenPostIds } }
+    })
+    setHiddenUndoStack((prev) =>
+      prev
+        .map((entry) => ({ items: entry.items.filter((i) => i.id !== post.id) }))
+        .filter((entry) => entry.items.length > 0)
+    )
+    if (stateRef.current.activeSection === 'hidden') {
+      setPosts((prev) => prev.filter((p) => p.id !== post.id))
+      if (activeThreadRef.current?.post.id === post.id) {
+        closeThread()
+      }
+    }
+    await window.mrga?.hidePost(post.fullname, false)
+  }, [closeThread])
+
+  const handleUndoHide = useCallback(async () => {
+    const stack = hiddenUndoStackRef.current
+    if (stack.length === 0) return
+    const entry = stack[stack.length - 1]
+    setHiddenUndoStack(stack.slice(0, -1))
+    const ids = entry.items.map((i) => i.id)
+    setState((prev) => {
+      const hiddenPostIds = removeHiddenPostIds(prev.settings.hiddenPostIds, ids)
+      window.mrga?.updateSettings({ hiddenPostIds })
+      return { ...prev, settings: { ...prev.settings, hiddenPostIds } }
+    })
+    await hidePostsBatched(
+      entry.items.map((i) => i.fullname),
+      false
+    )
+  }, [])
+
+  useEffect(() => {
+    if (hiddenUndoStack.length === 0 || toastPaused) return
+    const timer = window.setTimeout(() => {
+      setHiddenUndoStack([])
+    }, 6000)
+    return () => window.clearTimeout(timer)
+  }, [hiddenUndoStack, toastPaused])
 
   const handleVotePost = useCallback(async (post: RedditPost, dir: 1 | 0 | -1) => {
     const prevLikes = post.likes
@@ -842,6 +1060,9 @@ export function App() {
   )
 
   const triggerRefresh = useCallback(() => {
+    const now = Date.now()
+    if (now - lastRefreshAtRef.current < 150) return
+    lastRefreshAtRef.current = now
     const cur = stateRef.current
     if (cur.authRequired || cur.modernOverlayUrl) {
       window.mrga?.refreshFeed()
@@ -849,11 +1070,15 @@ export function App() {
     }
     const scrollEl = document.querySelector('.mrga-feed-scroll')
     if (scrollEl) {
-      scrollEl.scrollTo({ top: 0, behavior: 'smooth' })
+      scrollEl.scrollTop = 0
+    }
+    if (!cur.account.loggedIn) {
+      window.mrga?.refreshFeed()
     }
     if (cur.activeUser) {
       setProfileNonce((n) => n + 1)
     } else {
+      clearSessionReadOnLoadRef.current = true
       setFeedNonce((n) => n + 1)
     }
   }, [])
@@ -952,6 +1177,25 @@ export function App() {
   }, [modal])
 
   useEffect(() => {
+    if (!advanceSelectionAfterAppendRef.current) return
+    const curIdx = visiblePosts.findIndex((p) => p.id === selectedIdRef.current)
+    if (curIdx >= 0 && curIdx + 1 < visiblePosts.length) {
+      advanceSelectionAfterAppendRef.current = false
+      const next = visiblePosts[curIdx + 1]
+      setSelectedPostId(next.id)
+      window.requestAnimationFrame(() => {
+        document
+          .querySelector(`[data-post-id="${next.id}"]`)
+          ?.scrollIntoView?.({ block: 'nearest' })
+      })
+      return
+    }
+    if (!loadingMore && (!after || loadMoreError)) {
+      advanceSelectionAfterAppendRef.current = false
+    }
+  }, [visiblePosts, loadingMore, after, loadMoreError])
+
+  useEffect(() => {
     const onResize = () => {
       const nextNarrow = window.innerWidth < NARROW_BREAKPOINT
       setIsNarrow((prev) => (prev === nextNarrow ? prev : nextNarrow))
@@ -960,10 +1204,13 @@ export function App() {
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
+  const normalizedCustomFeedPath =
+    state.activeCustomFeed?.path?.trim().replace(/^\/+|\/+$/g, '').toLowerCase() ?? ''
+
   // Trigger structured feed fetch
   useEffect(() => {
     if (!window.mrga) return
-    if (state.authRequired || state.accountLoading || !state.account.loggedIn) return
+    if (state.authRequired || state.accountLoading) return
     if (state.modernOverlayUrl || state.activeUser) return
     void loadFeed({ inboxFilter })
   }, [
@@ -973,7 +1220,7 @@ export function App() {
     state.activeSection,
     state.activeSubreddit,
     state.activeFlair,
-    state.activeCustomFeed?.path,
+    normalizedCustomFeedPath,
     state.activeQuery,
     state.activeUser,
     state.feedSort,
@@ -987,7 +1234,7 @@ export function App() {
   // Trigger user profile fetch
   useEffect(() => {
     if (!window.mrga) return
-    if (state.authRequired || state.accountLoading || !state.account.loggedIn) return
+    if (state.authRequired || state.accountLoading) return
     if (state.modernOverlayUrl || !state.activeUser) return
     void loadUserProfile(state.activeUser, state.activeUserTab)
   }, [
@@ -1038,6 +1285,19 @@ export function App() {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && key === 'r') {
         event.preventDefault()
         triggerRefresh()
+        return
+      }
+      if (
+        !editable &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        key === 'z' &&
+        modalRef.current === 'none' &&
+        hiddenUndoStackRef.current.length > 0
+      ) {
+        event.preventDefault()
+        void handleUndoHide()
         return
       }
       if (
@@ -1105,6 +1365,24 @@ export function App() {
         document
           .querySelector(`[data-post-id="${nextPost.id}"]`)
           ?.scrollIntoView?.({ block: 'nearest' })
+        if (key === 'k') {
+          advanceSelectionAfterAppendRef.current = false
+        } else {
+          const wasAtEnd = idx === list.length - 1
+          if (nextIdx >= list.length - 3) {
+            handleLoadMore()
+          }
+          if (nextIdx === list.length - 1) {
+            if (wasAtEnd && (afterRef.current || loadingMoreRef.current)) {
+              advanceSelectionAfterAppendRef.current = true
+            }
+            window.requestAnimationFrame(() => {
+              document
+                .querySelector('.mrga-load-more')
+                ?.scrollIntoView?.({ block: 'nearest' })
+            })
+          }
+        }
         return
       }
 
@@ -1121,7 +1399,11 @@ export function App() {
       } else if (key === 's') {
         void handleSavePost(currentPost, !currentPost.saved)
       } else if (key === 'h') {
-        void handleHidePost(currentPost)
+        if (stateRef.current.activeSection === 'hidden') {
+          void handleUnhidePost(currentPost)
+        } else {
+          void handleHidePost(currentPost)
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -1140,7 +1422,7 @@ export function App() {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('mouseup', onMouseUp)
     }
-  }, [closeThread, handleGoBack, handleHidePost, handleSavePost, handleVotePost, openPost, triggerRefresh, updateSettings])
+  }, [closeThread, handleGoBack, handleHidePost, handleLoadMore, handleSavePost, handleUndoHide, handleUnhidePost, handleVotePost, openPost, triggerRefresh, updateSettings])
 
   useEffect(() => {
     if (!dragging) return
@@ -1181,6 +1463,7 @@ export function App() {
     !state.activeUser &&
     state.activeSection !== 'saved' &&
     state.activeSection !== 'upvoted' &&
+    state.activeSection !== 'hidden' &&
     state.activeSection !== 'history'
 
   const editingCustomFeed = useMemo<RedditCustomFeed | null>(() => {
@@ -1305,6 +1588,8 @@ export function App() {
     setActivePostId(null)
     setThreadStatus('empty')
     setFeedHistory([])
+    setHiddenUndoStack([])
+    setSessionReadIds(new Set())
     void window.mrga?.signOut()
   }, [])
 
@@ -1393,11 +1678,10 @@ export function App() {
     [trackNavIpc]
   )
 
-  const handleLoadMore = useCallback(() => {
-    void loadFeed({ after: afterRef.current })
-  }, [loadFeed])
-
   const handleRetryFeed = useCallback(() => {
+    if (!stateRef.current.account.loggedIn) {
+      window.mrga?.refreshFeed()
+    }
     setFeedNonce((n) => n + 1)
   }, [])
 
@@ -1410,11 +1694,19 @@ export function App() {
   )
 
   const handleLoadMoreProfile = useCallback(() => {
-    if (!stateRef.current.activeUser || !userProfile?.after) return
+    const cursor = userProfileRef.current?.after
+    if (
+      !stateRef.current.activeUser ||
+      !cursor ||
+      profileLoadingMoreRef.current ||
+      profileLoadingRef.current
+    ) {
+      return
+    }
     void loadUserProfile(stateRef.current.activeUser, stateRef.current.activeUserTab, {
-      after: userProfile.after
+      after: cursor
     })
-  }, [loadUserProfile, userProfile?.after])
+  }, [loadUserProfile])
 
   const handleOpenInboxContext = useCallback(
     (item: RedditInboxItem) => {
@@ -1493,6 +1785,10 @@ export function App() {
   const handleHideActivePost = useCallback(() => {
     if (activeThreadRef.current) void handleHidePost(activeThreadRef.current.post)
   }, [handleHidePost])
+
+  const handleUnhideActivePost = useCallback(() => {
+    if (activeThreadRef.current) void handleUnhidePost(activeThreadRef.current.post)
+  }, [handleUnhidePost])
 
   const feedPercent = useMemo(() => {
     const clamped = Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, state.settings.splitRatio))
@@ -1577,7 +1873,7 @@ export function App() {
             <div className="mrga-split-layout">
               {showFeedPane && (
                 <div
-                  className="mrga-split-feed"
+                  className={`mrga-split-feed${showSplitter ? '' : ' is-solo'}`}
                   style={showSplitter ? { flex: `0 0 ${feedPercent}` } : { flex: '1 1 auto' }}
                 >
                   {state.activeUser ? (
@@ -1607,22 +1903,37 @@ export function App() {
                       items={visiblePosts}
                       inboxItems={inboxItems}
                       isInbox={isInbox}
+                      isHiddenSection={state.activeSection === 'hidden'}
+                      isPersonalSection={
+                        state.activeSection === 'saved' ||
+                        state.activeSection === 'upvoted' ||
+                        state.activeSection === 'hidden' ||
+                        state.activeSection === 'history'
+                      }
                       isSearch={Boolean(state.activeQuery)}
                       sort={state.feedSort}
                       timeRange={state.feedTimeRange}
                       activeFlair={state.activeFlair}
                       showSortBar={showSortBar}
                       density={state.settings.density}
+                      feedPreview={state.settings.feedPreview}
                       blurNsfw={state.settings.blurNsfw}
                       blurSpoilers={state.settings.blurSpoilers}
+                      videoAutoplay={state.settings.videoAutoplay}
+                      videoMuted={state.settings.videoMuted}
+                      mediaPaused={mediaPaused}
+                      onResolveRedgifs={handleResolveRedgifs}
+                      onInlinePlayingChange={setInlineFeedVideoActive}
                       readPostIds={readPostIdsSet}
                       loading={feedLoading || (state.accountLoading && posts.length === 0 && inboxItems.length === 0)}
                       loadingMore={loadingMore}
                       error={feedError}
+                      loadMoreError={loadMoreError}
+                      hasHiddenPosts={!isInbox && posts.length > 0 && visiblePosts.length === 0}
                       activePostId={activePostId}
                       activeInboxId={activeInboxItem?.id ?? null}
                       selectedPostId={selectedPostId}
-                      hasMore={Boolean(after) && (isInbox || posts.length < MAX_FEED_POSTS)}
+                      hasMore={Boolean(after)}
                       onChangeSort={handleChangeSort}
                       onChangeTimeRange={handleChangeTimeRange}
                       onSelectFlair={state.activeSubreddit ? handleSelectFlair : undefined}
@@ -1631,6 +1942,10 @@ export function App() {
                       onSelectUser={handleSelectUser}
                       onVote={handleVotePost}
                       onHidePost={handleHidePost}
+                      onUnhidePost={handleUnhidePost}
+                      markReadOnScroll={state.settings.markReadOnScroll}
+                      onHideReadPosts={handleHideReadPosts}
+                      onMarkPostsRead={markPostsRead}
                       onLoadMore={handleLoadMore}
                       onRetry={handleRetryFeed}
                       onOpenInboxContext={handleOpenInboxContext}
@@ -1709,9 +2024,10 @@ export function App() {
                       findRequestNonce={findRequestNonce}
                       isNarrow={isNarrow}
                       focusMode={state.focusMode}
-                      mediaPaused={mediaPaused}
+                      mediaPaused={mediaPaused || inlineFeedVideoActive}
                       onToggleFocusMode={handleToggleFocusMode}
                       onOpenExternal={handleOpenLink}
+                      onOpenInBrowser={handleOpenExternal}
                       onOpenModern={handleOpenModern}
                       onSelectSubreddit={handleSelectSubreddit}
                       onSelectUser={handleSelectUser}
@@ -1720,7 +2036,8 @@ export function App() {
                       onChangeCommentSort={handleChangeCommentSort}
                       onVotePost={handleVoteActivePost}
                       onSavePost={handleSaveActivePost}
-                      onHidePost={handleHideActivePost}
+                      onHidePost={state.activeSection === 'hidden' ? undefined : handleHideActivePost}
+                      onUnhidePost={state.activeSection === 'hidden' ? handleUnhideActivePost : undefined}
                       onVoteComment={handleVoteComment}
                       onSubmitComment={handleSubmitComment}
                       onEditComment={handleEditComment}
@@ -1802,6 +2119,25 @@ export function App() {
         onOpenLink={handleOpenLink}
         onClose={() => setModal('none')}
       />
+
+      {hiddenUndoStack.length > 0 && (() => {
+        const latest = hiddenUndoStack[hiddenUndoStack.length - 1]
+        const message =
+          latest.items.length > 1
+            ? `Hidden ${latest.items.length} read posts`
+            : hiddenUndoStack.length === 1
+              ? `Hidden: "${latest.items[0].title}"`
+              : `Hidden (${hiddenUndoStack.length}): "${latest.items[0].title}"`
+        return (
+          <UndoToast
+            message={message}
+            shortcutHint={state.platform === 'darwin' ? 'Cmd+Z' : 'Ctrl+Z'}
+            onUndo={() => void handleUndoHide()}
+            onDismiss={() => setHiddenUndoStack([])}
+            onPauseTimer={setToastPaused}
+          />
+        )
+      })()}
     </div>
   )
 }

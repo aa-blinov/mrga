@@ -1,9 +1,17 @@
-import { useState, type ReactNode } from 'react'
-import { parseMarkdownBlocks, type MarkdownBlock } from '@core/markdown-parser'
+import { useEffect, useState, type ReactNode } from 'react'
+import {
+  extractMarkdownExcerpt,
+  extractStandalonePreviewImage,
+  isRedditPreviewImageUrl,
+  parseMarkdownBlocks,
+  type MarkdownBlock
+} from '@core/markdown-parser'
 
 export interface MarkdownTextProps {
   text: string
   onOpenExternal: (url: string) => void
+  onOpenImage?: (url: string, caption?: string) => void
+  embedCaptionLinks?: boolean
 }
 
 function decodeHtmlAmp(raw: string): string {
@@ -89,6 +97,60 @@ function renderLink(
   )
 }
 
+function MarkdownPreviewImage({
+  src,
+  caption,
+  block = false,
+  onOpenExternal,
+  onOpenImage
+}: {
+  src: string
+  caption?: string
+  block?: boolean
+  onOpenExternal: (url: string) => void
+  onOpenImage?: (url: string, caption?: string) => void
+}) {
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    setFailed(false)
+  }, [src])
+
+  if (failed || !isSafeHref(src)) {
+    return renderLink('img-fallback', src, caption || src, onOpenExternal)
+  }
+
+  const button = (
+    <button
+      type="button"
+      className="mrga-md-image-btn"
+      aria-label={caption ? `Open image: ${caption}` : 'Open image fullscreen'}
+      onClick={() => (onOpenImage ? onOpenImage(src, caption) : onOpenExternal(src))}
+    >
+      <img
+        src={src}
+        alt={caption || 'Embedded image'}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        className="mrga-md-image"
+        onError={() => setFailed(true)}
+      />
+    </button>
+  )
+
+  if (block) {
+    return (
+      <figure className="mrga-md-image-figure">
+        {button}
+        {caption && <figcaption className="mrga-md-image-caption">{caption}</figcaption>}
+      </figure>
+    )
+  }
+
+  return <span className="mrga-md-inline-image-wrap">{button}</span>
+}
+
 function SpoilerSpan({ children }: { children: ReactNode }) {
   const [revealed, setRevealed] = useState(false)
   const toggle = () => setRevealed((prev) => !prev)
@@ -137,7 +199,9 @@ function renderInline(
   line: string,
   onOpenExternal: (url: string) => void,
   keyPrefix: string,
-  inLink = false
+  inLink = false,
+  plainLinks = false,
+  onOpenImage?: (url: string, caption?: string) => void
 ): ReactNode[] {
   const nodes: ReactNode[] = []
   let buf = ''
@@ -196,11 +260,45 @@ function renderInline(
         const inner = line.slice(i + 2, closeIdx)
         nodes.push(
           <SpoilerSpan key={key}>
-            {renderInline(inner, onOpenExternal, `${key}-sp`, inLink)}
+            {renderInline(inner, onOpenExternal, `${key}-sp`, inLink, plainLinks, onOpenImage)}
           </SpoilerSpan>
         )
         i = closeIdx + 2
         continue
+      }
+    }
+
+    // Markdown image ![alt](url "optional title")
+    if (!inLink && ch === '!' && line[i + 1] === '[') {
+      const closeBracket = findMatchingBracket(line, i + 1)
+      if (closeBracket !== -1 && line[closeBracket + 1] === '(') {
+        const closeParen = findMatchingParen(line, closeBracket + 1)
+        if (closeParen !== -1) {
+          const rawAlt = line.slice(i + 2, closeBracket).trim()
+          const rawDest = line.slice(closeBracket + 2, closeParen).trim()
+          const destMatch = /^<?([^\s">]+)>?(?:\s+["'][^"']*["'])?$/.exec(rawDest)
+          if (destMatch) {
+            const href = resolveMarkdownHref(destMatch[1])
+            if (isRedditPreviewImageUrl(href)) {
+              flush()
+              if (plainLinks) {
+                if (rawAlt) nodes.push(rawAlt)
+              } else {
+                nodes.push(
+                  <MarkdownPreviewImage
+                    key={nextKey()}
+                    src={href}
+                    caption={rawAlt || undefined}
+                    onOpenExternal={onOpenExternal}
+                    onOpenImage={onOpenImage}
+                  />
+                )
+              }
+              i = closeParen + 1
+              continue
+            }
+          }
+        }
       }
     }
 
@@ -210,7 +308,24 @@ function renderInline(
       if (autoMatch) {
         flush()
         const href = resolveMarkdownHref(autoMatch[1])
-        nodes.push(renderLink(nextKey(), href, href, onOpenExternal))
+        nodes.push(
+          plainLinks ? (
+            isRedditPreviewImageUrl(href) ? null : (
+              <span key={nextKey()} className="mrga-md-excerpt-link">
+                {href}
+              </span>
+            )
+          ) : isRedditPreviewImageUrl(href) ? (
+            <MarkdownPreviewImage
+              key={nextKey()}
+              src={href}
+              onOpenExternal={onOpenExternal}
+              onOpenImage={onOpenImage}
+            />
+          ) : (
+            renderLink(nextKey(), href, href, onOpenExternal)
+          )
+        )
         i += autoMatch[0].length
         continue
       }
@@ -229,8 +344,16 @@ function renderInline(
             flush()
             const key = nextKey()
             const href = resolveMarkdownHref(destMatch[1])
-            const labelNodes = renderInline(rawLabel, onOpenExternal, `${key}-lbl`, true)
-            nodes.push(renderLink(key, href, labelNodes, onOpenExternal))
+            const labelNodes = renderInline(rawLabel, onOpenExternal, `${key}-lbl`, true, plainLinks)
+            nodes.push(
+              plainLinks ? (
+                <span key={key} className="mrga-md-excerpt-link">
+                  {labelNodes}
+                </span>
+              ) : (
+                renderLink(key, href, labelNodes, onOpenExternal)
+              )
+            )
             i = closeParen + 1
             continue
           }
@@ -241,6 +364,7 @@ function renderInline(
     // Bare URL (https://... or www....)
     if (
       !inLink &&
+      !plainLinks &&
       (ch === 'h' || ch === 'H' || ch === 'w' || ch === 'W') &&
       !/[a-z0-9/]/i.test(prev)
     ) {
@@ -253,7 +377,18 @@ function renderInline(
           flush()
           const display = decodeHtmlAmp(rawUrl)
           const href = resolveMarkdownHref(rawUrl)
-          nodes.push(renderLink(nextKey(), href, display, onOpenExternal))
+          if (isRedditPreviewImageUrl(href)) {
+            nodes.push(
+              <MarkdownPreviewImage
+                key={nextKey()}
+                src={href}
+                onOpenExternal={onOpenExternal}
+                onOpenImage={onOpenImage}
+              />
+            )
+          } else {
+            nodes.push(renderLink(nextKey(), href, display, onOpenExternal))
+          }
           if (trailing) buf += trailing
           i += urlMatch[0].length
           continue
@@ -262,7 +397,12 @@ function renderInline(
     }
 
     // Subreddit / user mentions (r/name, u/name)
-    if (!inLink && (ch === 'r' || ch === 'R' || ch === 'u' || ch === 'U') && line[i + 1] === '/') {
+    if (
+      !inLink &&
+      !plainLinks &&
+      (ch === 'r' || ch === 'R' || ch === 'u' || ch === 'U') &&
+      line[i + 1] === '/'
+    ) {
       if (!/[a-z0-9_/.]/i.test(prev)) {
         const subMatch = /^r\/([a-z0-9_]{2,21})(?![a-z0-9_])/i.exec(line.slice(i))
         if (subMatch) {
@@ -291,7 +431,7 @@ function renderInline(
         const key = nextKey()
         nodes.push(
           <del key={key} className="mrga-md-del">
-            {renderInline(line.slice(i + 2, closeIdx), onOpenExternal, `${key}-d`, inLink)}
+            {renderInline(line.slice(i + 2, closeIdx), onOpenExternal, `${key}-d`, inLink, plainLinks)}
           </del>
         )
         i = closeIdx + 2
@@ -307,7 +447,15 @@ function renderInline(
         const key = nextKey()
         nodes.push(
           <strong key={key}>
-            <em>{renderInline(line.slice(i + 3, closeIdx), onOpenExternal, `${key}-bi`, inLink)}</em>
+            <em>
+              {renderInline(
+                line.slice(i + 3, closeIdx),
+                onOpenExternal,
+                `${key}-bi`,
+                inLink,
+                plainLinks
+              )}
+            </em>
           </strong>
         )
         i = closeIdx + 3
@@ -323,7 +471,7 @@ function renderInline(
         const key = nextKey()
         nodes.push(
           <strong key={key}>
-            {renderInline(line.slice(i + 2, closeIdx), onOpenExternal, `${key}-b`, inLink)}
+            {renderInline(line.slice(i + 2, closeIdx), onOpenExternal, `${key}-b`, inLink, plainLinks)}
           </strong>
         )
         i = closeIdx + 2
@@ -339,7 +487,7 @@ function renderInline(
         const key = nextKey()
         nodes.push(
           <em key={key}>
-            {renderInline(line.slice(i + 1, closeIdx), onOpenExternal, `${key}-i`, inLink)}
+            {renderInline(line.slice(i + 1, closeIdx), onOpenExternal, `${key}-i`, inLink, plainLinks)}
           </em>
         )
         i = closeIdx + 1
@@ -359,7 +507,7 @@ function renderInline(
         const key = nextKey()
         nodes.push(
           <strong key={key}>
-            {renderInline(line.slice(i + 2, closeIdx), onOpenExternal, `${key}-ub`, inLink)}
+            {renderInline(line.slice(i + 2, closeIdx), onOpenExternal, `${key}-ub`, inLink, plainLinks)}
           </strong>
         )
         i = closeIdx + 2
@@ -379,7 +527,7 @@ function renderInline(
         const key = nextKey()
         nodes.push(
           <em key={key}>
-            {renderInline(line.slice(i + 1, closeIdx), onOpenExternal, `${key}-ui`, inLink)}
+            {renderInline(line.slice(i + 1, closeIdx), onOpenExternal, `${key}-ui`, inLink, plainLinks)}
           </em>
         )
         i = closeIdx + 1
@@ -396,7 +544,13 @@ function renderInline(
           const key = nextKey()
           nodes.push(
             <sup key={key} className="mrga-md-sup">
-              {renderInline(line.slice(i + 2, closeParen), onOpenExternal, `${key}-s`, inLink)}
+              {renderInline(
+                line.slice(i + 2, closeParen),
+                onOpenExternal,
+                `${key}-s`,
+                inLink,
+                plainLinks
+              )}
             </sup>
           )
           i = closeParen + 1
@@ -409,7 +563,7 @@ function renderInline(
           const key = nextKey()
           nodes.push(
             <sup key={key} className="mrga-md-sup">
-              {renderInline(supMatch[1], onOpenExternal, `${key}-s`, inLink)}
+              {renderInline(supMatch[1], onOpenExternal, `${key}-s`, inLink, plainLinks)}
             </sup>
           )
           i += supMatch[0].length
@@ -471,10 +625,11 @@ function findClosingSingleMarker(src: string, startIdx: number, marker: '*' | '_
 function renderHeading(
   block: Extract<MarkdownBlock, { type: 'heading' }>,
   key: string,
-  onOpenExternal: (url: string) => void
+  onOpenExternal: (url: string) => void,
+  onOpenImage?: (url: string, caption?: string) => void
 ): ReactNode {
   const className = `mrga-md-heading mrga-md-h${block.level}`
-  const content = renderInline(block.text, onOpenExternal, key)
+  const content = renderInline(block.text, onOpenExternal, key, false, false, onOpenImage)
   switch (block.level) {
     case 1:
       return (
@@ -518,13 +673,15 @@ function renderHeading(
 function renderBlocks(
   blocks: MarkdownBlock[],
   onOpenExternal: (url: string) => void,
-  keyPrefix: string
+  keyPrefix: string,
+  onOpenImage?: (url: string, caption?: string) => void,
+  embedCaptionLinks = false
 ): ReactNode[] {
   return blocks.map((block, idx) => {
     const key = `${keyPrefix}-${idx}`
     switch (block.type) {
       case 'heading':
-        return renderHeading(block, key, onOpenExternal)
+        return renderHeading(block, key, onOpenExternal, onOpenImage)
       case 'hr':
         return <hr key={key} className="mrga-md-hr" />
       case 'code':
@@ -536,7 +693,7 @@ function renderBlocks(
       case 'blockquote':
         return (
           <blockquote key={key} className="mrga-md-quote">
-            {renderBlocks(block.blocks, onOpenExternal, `${key}-q`)}
+            {renderBlocks(block.blocks, onOpenExternal, `${key}-q`, onOpenImage, embedCaptionLinks)}
           </blockquote>
         )
       case 'list': {
@@ -548,10 +705,11 @@ function renderBlocks(
               {lines.map((line, li) => (
                 <span key={li}>
                   {li > 0 && <br />}
-                  {renderInline(line, onOpenExternal, `${itemKey}-${li}`)}
+                  {renderInline(line, onOpenExternal, `${itemKey}-${li}`, false, false, onOpenImage)}
                 </span>
               ))}
-              {item.children && renderBlocks(item.children, onOpenExternal, `${itemKey}-c`)}
+              {item.children &&
+                renderBlocks(item.children, onOpenExternal, `${itemKey}-c`, onOpenImage, embedCaptionLinks)}
             </li>
           )
         })
@@ -580,7 +738,7 @@ function renderBlocks(
                 <tr>
                   {block.headers.map((header, colIdx) => (
                     <th key={colIdx} style={{ textAlign: block.alignments[colIdx] }}>
-                      {renderInline(header, onOpenExternal, `${key}-h${colIdx}`)}
+                      {renderInline(header, onOpenExternal, `${key}-h${colIdx}`, false, false, onOpenImage)}
                     </th>
                   ))}
                 </tr>
@@ -590,7 +748,14 @@ function renderBlocks(
                   <tr key={rowIdx}>
                     {row.map((cell, colIdx) => (
                       <td key={colIdx} style={{ textAlign: block.alignments[colIdx] }}>
-                        {renderInline(cell, onOpenExternal, `${key}-r${rowIdx}-c${colIdx}`)}
+                        {renderInline(
+                          cell,
+                          onOpenExternal,
+                          `${key}-r${rowIdx}-c${colIdx}`,
+                          false,
+                          false,
+                          onOpenImage
+                        )}
                       </td>
                     ))}
                   </tr>
@@ -599,24 +764,86 @@ function renderBlocks(
             </table>
           </div>
         )
-      case 'paragraph':
-        return (
-          <p key={key} className="mrga-md-p">
-            {block.lines.map((line, lineIdx) => (
-              <span key={lineIdx}>
-                {lineIdx > 0 && <br />}
-                {renderInline(line, onOpenExternal, `${key}-l${lineIdx}`)}
-              </span>
-            ))}
-          </p>
+      case 'paragraph': {
+        const hasStandaloneImg = block.lines.some((line) =>
+          Boolean(extractStandalonePreviewImage(line, embedCaptionLinks))
         )
+        if (!hasStandaloneImg) {
+          return (
+            <p key={key} className="mrga-md-p">
+              {block.lines.map((line, lineIdx) => (
+                <span key={lineIdx}>
+                  {lineIdx > 0 && <br />}
+                  {renderInline(line, onOpenExternal, `${key}-l${lineIdx}`, false, false, onOpenImage)}
+                </span>
+              ))}
+            </p>
+          )
+        }
+        const segments: ReactNode[] = []
+        let textBuf: string[] = []
+        let segIdx = 0
+        const flushText = () => {
+          if (textBuf.length === 0) return
+          const pKey = `${key}-p${segIdx++}`
+          const linesCopy = textBuf
+          textBuf = []
+          segments.push(
+            <p key={pKey} className="mrga-md-p">
+              {linesCopy.map((line, lineIdx) => (
+                <span key={lineIdx}>
+                  {lineIdx > 0 && <br />}
+                  {renderInline(line, onOpenExternal, `${pKey}-l${lineIdx}`, false, false, onOpenImage)}
+                </span>
+              ))}
+            </p>
+          )
+        }
+        for (const line of block.lines) {
+          const img = extractStandalonePreviewImage(line, embedCaptionLinks)
+          if (img) {
+            flushText()
+            segments.push(
+              <MarkdownPreviewImage
+                key={`${key}-img${segIdx++}`}
+                src={img.url}
+                caption={img.caption}
+                block
+                onOpenExternal={onOpenExternal}
+                onOpenImage={onOpenImage}
+              />
+            )
+          } else {
+            textBuf.push(line)
+          }
+        }
+        flushText()
+        return segments
+      }
     }
   })
 }
 
-export function MarkdownText({ text, onOpenExternal }: MarkdownTextProps) {
+export function MarkdownText({
+  text,
+  onOpenExternal,
+  onOpenImage,
+  embedCaptionLinks = false
+}: MarkdownTextProps) {
   if (!text || !text.trim()) return null
   const blocks = parseMarkdownBlocks(text)
   if (blocks.length === 0) return null
-  return <div className="mrga-markdown">{renderBlocks(blocks, onOpenExternal, 'b')}</div>
+  return (
+    <div className="mrga-markdown">
+      {renderBlocks(blocks, onOpenExternal, 'b', onOpenImage, embedCaptionLinks)}
+    </div>
+  )
+}
+
+const noopOpenExternal = () => undefined
+
+export function MarkdownExcerpt({ text, className }: { text: string; className?: string }) {
+  const excerpt = extractMarkdownExcerpt(text)
+  if (!excerpt) return null
+  return <p className={className}>{renderInline(excerpt, noopOpenExternal, 'ex', false, true)}</p>
 }

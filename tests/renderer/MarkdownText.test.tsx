@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { MarkdownText } from '@renderer/components/MarkdownText'
@@ -175,5 +175,55 @@ describe('MarkdownText', () => {
     )
     expect(screen.queryByRole('link', { name: 'bad' })).not.toBeInTheDocument()
     expect(screen.getByText('bad')).toBeInTheDocument()
+  })
+
+  it('renders Reddit preview URLs as clickable images, falls back to links on error, and embeds caption links when enabled', async () => {
+    const user = userEvent.setup()
+    const onOpenExternal = vi.fn()
+    const onOpenImage = vi.fn()
+    const previewUrl =
+      'https://preview.redd.it/8d42exzi3zai1.png?width=1125&format=png&auto=webp&s=a37a4caf'
+    const md = [
+      previewUrl,
+      '![alt text](https://i.redd.it/pic.jpg)',
+      '[Benchmark chart](https://preview.redd.it/chart.png?width=800&amp;s=1)',
+      'Visit https://example.com/page.png for external.'
+    ].join('\n\n')
+
+    const { container } = render(
+      <MarkdownText
+        text={md}
+        onOpenExternal={onOpenExternal}
+        onOpenImage={onOpenImage}
+        embedCaptionLinks
+      />
+    )
+
+    const figures = container.querySelectorAll('figure.mrga-md-image-figure')
+    expect(figures).toHaveLength(3)
+    expect(figures[0].closest('p')).toBeNull()
+    expect(figures[2].querySelector('figcaption')).toHaveTextContent('Benchmark chart')
+
+    const imgs = container.querySelectorAll('img.mrga-md-image')
+    expect(imgs).toHaveLength(3)
+    expect(imgs[0]).toHaveAttribute('src', previewUrl)
+    expect(imgs[1]).toHaveAttribute('src', 'https://i.redd.it/pic.jpg')
+    expect(imgs[2]).toHaveAttribute('src', 'https://preview.redd.it/chart.png?width=800&s=1')
+
+    await user.click(imgs[0].closest('button')!)
+    expect(onOpenImage).toHaveBeenCalledWith(previewUrl, undefined)
+
+    await user.click(imgs[2].closest('button')!)
+    expect(onOpenImage).toHaveBeenCalledWith(
+      'https://preview.redd.it/chart.png?width=800&s=1',
+      'Benchmark chart'
+    )
+
+    // Non-Reddit URL remains a normal link
+    expect(screen.getByRole('link', { name: 'https://example.com/page.png' })).toBeInTheDocument()
+
+    // Broken image falls back to a clickable external link
+    fireEvent.error(imgs[0])
+    expect(await screen.findByRole('link', { name: previewUrl })).toBeInTheDocument()
   })
 })

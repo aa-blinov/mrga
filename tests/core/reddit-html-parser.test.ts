@@ -158,4 +158,91 @@ describe('reddit-html-parser', () => {
     const result = parseOldRedditHtmlFeed(html, 'Home')
     expect(result.after).toBe('t3_next42')
   })
+
+  it('resolves v.redd.it and redgifs video links during HTML fallback parsing', () => {
+    const html = `
+      <div id="siteTable">
+        <div
+          class="thing id-t3_vid1 link"
+          data-fullname="t3_vid1"
+          data-subreddit="Pikabu"
+          data-author="alice"
+          data-domain="v.redd.it"
+          data-permalink="/r/Pikabu/comments/vid1/clip/"
+          data-url="https://v.redd.it/7nd4cynzayai1"
+          data-score="35"
+          data-comments-count="7"
+          data-timestamp="1700000000000"
+        >
+          <a class="thumbnail"><img src="https://external-preview.redd.it/poster.png" /></a>
+          <div data-seek="https://v.redd.it/7nd4cynzayai1/CMAF_96.mp4" data-fallback="https://v.redd.it/7nd4cynzayai1/CMAF_720.mp4?source=fallback"></div>
+          <p class="title"><a class="title" href="https://v.redd.it/7nd4cynzayai1">Clip</a></p>
+        </div>
+        <div
+          class="thing id-t3_rg1 link"
+          data-fullname="t3_rg1"
+          data-subreddit="gifs"
+          data-author="bob"
+          data-domain="redgifs.com"
+          data-permalink="/r/gifs/comments/rg1/loop/"
+          data-url="https://www.redgifs.com/watch/coolcatloop"
+          data-score="12"
+          data-comments-count="1"
+          data-timestamp="1700000000000"
+        >
+          <a class="thumbnail"><img src="https://external-preview.redd.it/rg.jpg" /></a>
+          <p class="title"><a class="title" href="https://www.redgifs.com/watch/coolcatloop">Loop</a></p>
+        </div>
+      </div>
+    `
+
+    const result = parseOldRedditHtmlFeed(html, 'Home')
+    expect(result.items[0].media).toMatchObject({
+      kind: 'video',
+      url: 'https://v.redd.it/7nd4cynzayai1/CMAF_720.mp4?source=fallback',
+      hasAudio: true,
+      posterUrl: 'https://external-preview.redd.it/poster.png'
+    })
+    if (result.items[0].media.kind === 'video') {
+      expect(result.items[0].media.audioUrls).toContain(
+        'https://v.redd.it/7nd4cynzayai1/CMAF_AUDIO_128.mp4'
+      )
+    }
+    expect(result.items[1].media).toMatchObject({
+      kind: 'video',
+      redgifsSlug: 'coolcatloop',
+      posterUrl: 'https://external-preview.redd.it/rg.jpg'
+    })
+  })
+
+  it('ignores 96p seek previews and falls back to CMAF_360.mp4 for v.redd.it HTML posts', () => {
+    const html = `
+      <div id="siteTable">
+        <div
+          class="thing id-t3_vid96 link"
+          data-fullname="t3_vid96"
+          data-subreddit="vibecoding"
+          data-author="alice"
+          data-domain="v.redd.it"
+          data-permalink="/r/vibecoding/comments/vid96/clip/"
+          data-url="https://v.redd.it/abc96xyz"
+          data-score="440"
+          data-comments-count="107"
+          data-timestamp="1700000000000"
+        >
+          <a class="thumbnail"><img src="https://b.thumbs.redditmedia.com/tiny.jpg" /></a>
+          <div data-seek="https://v.redd.it/abc96xyz/CMAF_96.mp4"></div>
+          <p class="title"><a class="title" href="https://v.redd.it/abc96xyz">Low seek only</a></p>
+        </div>
+      </div>
+    `
+
+    const result = parseOldRedditHtmlFeed(html, 'Home')
+    expect(result.items[0].media).toMatchObject({
+      kind: 'video',
+      url: 'https://v.redd.it/abc96xyz/CMAF_360.mp4',
+      hasAudio: true,
+      posterUrl: 'https://b.thumbs.redditmedia.com/tiny.jpg'
+    })
+  })
 })
