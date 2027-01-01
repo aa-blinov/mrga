@@ -4,6 +4,22 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.11] - 2027-01-01
+
+### Changed
+
+- Switched arrow-key browsing (`ArrowDown` / `ArrowUp`) to lazy on-demand comment loading: post body and media render immediately from feed data with 0 comment HTTP requests until scrolling down in Reader, clicking `Load comments`, pressing `Enter` / `o` / `Cmd+F` / `n` / `p`, or changing comment sort, and skipping comment requests entirely for posts with `numComments === 0`.
+- Removed speculative background next-post thread prefetching.
+- Raised feed listing page size to `limit=50` across Home, subreddits, Popular, All, custom feeds, and Library feeds to cut pagination requests in half; skipped startup `/message/unread/.json` when `/api/me.json` reports `inbox_count === 0`.
+- Scoped `Refresh` cache invalidation to the current feed and active thread so unrelated cached feeds and threads stay warm, and expanded `ThreadCache` (50 threads / 5 min) and `FeedCache` (16 feeds / 5 min).
+
+### Fixed
+
+- Stopped HTTP 429 request amplification across `www.reddit.com` and HTML fallbacks when Reddit provides `Retry-After` or `x-ratelimit-reset`.
+- Disabled Chromium HTTP caching (`cache: 'no-store'`) on Reddit requests so `Retry` always receives fresh server responses instead of cached 429s.
+- Added a live 1-second rate-limit countdown across Feed, Thread, and Profile error banners that resets cleanly from fresh server headers on `Retry` and displays `Cooldown finished. Click Retry.` when the wait ends.
+- Paused auto-pagination and Reader scroll comment triggers during active rate-limit cooldown, and updated `afterRef` synchronously when feed cursors change to prevent duplicate page requests.
+
 ## [1.1.10] - 2027-01-01
 
 ### Added

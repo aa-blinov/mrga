@@ -195,6 +195,41 @@ function getExpectedFeedTitle(loc: FeedLocation): string {
 
 const HIDE_BATCH_SIZE = 25
 
+function parseRateLimitWaitMs(message: string): number {
+  const match = message.match(/wait about (\d+)s/i)
+  if (match) {
+    const secs = Number.parseInt(match[1], 10)
+    if (Number.isFinite(secs) && secs > 0) {
+      return Math.min(600_000, Math.max(1_000, secs * 1000))
+    }
+  }
+  return 60_000
+}
+
+function getRateLimitRemainingSeconds(untilMs: number): number {
+  return Math.max(1, Math.ceil((untilMs - Date.now()) / 1000))
+}
+
+function applyLiveRateLimitCountdown(
+  message: string | null,
+  remainingSec: number
+): string | null {
+  if (!message || !/rate limit/i.test(message)) return message
+  if (remainingSec > 0) {
+    if (/wait about \d+s/i.test(message)) {
+      return message.replace(/wait about \d+s/i, `Wait about ${remainingSec}s`)
+    }
+    if (/wait a moment/i.test(message)) {
+      return message.replace(/wait a moment/i, `Wait about ${remainingSec}s`)
+    }
+    return message
+  }
+  return message.replace(
+    /wait (?:about \d+s|a moment) and click retry( to load comments)?\.?/i,
+    'Cooldown finished. Click Retry$1.'
+  )
+}
+
 async function hidePostsBatched(fullnames: string[], hide: boolean): Promise<void> {
   const clean = fullnames.filter(Boolean)
   for (let i = 0; i < clean.length; i += HIDE_BATCH_SIZE) {
@@ -235,6 +270,8 @@ export function App() {
   const [inboxItems, setInboxItems] = useState<RedditInboxItem[]>([])
   const [after, setAfter] = useState<string | null>(null)
   const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all')
+  const inboxFilterRef = useRef<InboxFilter>('all')
+  inboxFilterRef.current = inboxFilter
   const [feedLoading, setFeedLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [feedError, setFeedError] = useState<string | null>(null)
@@ -260,6 +297,7 @@ export function App() {
   const [threadError, setThreadError] = useState<string | null>(null)
   const [commentsLoading, setCommentsLoading] = useState(false)
   const [commentsError, setCommentsError] = useState<string | null>(null)
+  const [commentsDeferred, setCommentsDeferred] = useState(false)
   const [commentSort, setCommentSort] = useState<CommentSort>('confidence')
 
   const mainRef = useRef<HTMLElement>(null)
@@ -291,14 +329,23 @@ export function App() {
   const feedReqIdRef = useRef(0)
   const feedCacheRef = useRef(new FeedCache())
   const forceFeedRefreshRef = useRef(false)
+  const [rateLimitedUntil, setRateLimitedUntil] = useState(0)
+  const [rateLimitNow, setRateLimitNow] = useState(() => Date.now())
   const rateLimitedUntilRef = useRef(0)
+  const setRateLimitDeadline = useCallback((untilMs: number) => {
+    rateLimitedUntilRef.current = untilMs
+    setRateLimitedUntil(untilMs)
+    setRateLimitNow(Date.now())
+  }, [])
+  const loadMoreErrorRef = useRef<string | null>(null)
+  loadMoreErrorRef.current = loadMoreError
   const feedLoadingRef = useRef(false)
   const loadingMoreRef = useRef(false)
   const emptyAppendPagesRef = useRef(0)
   const advanceSelectionAfterAppendRef = useRef(false)
   const advanceOpenAfterAppendRef = useRef(false)
-  const arrowOpenTimerRef = useRef<number | null>(null)
-  const lastArrowNavAtRef = useRef(0)
+  const commentsDeferredRef = useRef(false)
+  commentsDeferredRef.current = commentsDeferred
   const lastRefreshAtRef = useRef(0)
   const clearSessionReadOnLoadRef = useRef(false)
   const profileReqIdRef = useRef(0)
@@ -522,6 +569,7 @@ export function App() {
           const nextAfter = res.inboxItems.length > 0 ? res.after : null
           setInboxItems(nextInbox)
           setPosts([])
+          afterRef.current = nextAfter
           setAfter(nextAfter)
           const scrollEl = document.querySelector('.mrga-feed-scroll')
           feedCacheRef.current.set(feedKey, {
@@ -539,6 +587,7 @@ export function App() {
               setSessionReadIds(new Set())
             }
             setPosts(res.items)
+            afterRef.current = res.after
             setAfter(res.after)
             feedCacheRef.current.set(feedKey, {
               items: res.items,
@@ -567,6 +616,7 @@ export function App() {
                 ? null
                 : res.after
             setPosts(next)
+            afterRef.current = nextAfter
             setAfter(nextAfter)
             const scrollEl = document.querySelector('.mrga-feed-scroll')
             feedCacheRef.current.set(feedKey, {
@@ -578,13 +628,14 @@ export function App() {
             })
           }
         }
+        setRateLimitDeadline(0)
         setFeedError(null)
         setLoadMoreError(null)
       } catch (err) {
         if (reqId !== feedReqIdRef.current) return
         const msg = formatBridgeError(err, isAppend ? 'Failed to load more posts.' : 'Failed to load feed.')
         if (msg.includes('429')) {
-          rateLimitedUntilRef.current = Date.now() + 60_000
+          setRateLimitDeadline(Date.now() + parseRateLimitWaitMs(msg))
         }
         if (isAppend) {
           setLoadMoreError(msg)
@@ -600,14 +651,25 @@ export function App() {
         }
       }
     },
-    [inboxFilter]
+    [inboxFilter, setRateLimitDeadline]
   )
 
-  const handleLoadMore = useCallback(() => {
-    const cursor = afterRef.current
-    if (!cursor || loadingMoreRef.current || feedLoadingRef.current) return
-    void loadFeed({ after: cursor })
-  }, [loadFeed])
+  const handleLoadMore = useCallback(
+    (manual = false) => {
+      const cursor = afterRef.current
+      if (!cursor || loadingMoreRef.current || feedLoadingRef.current) return
+      if (!manual) {
+        if (loadMoreErrorRef.current) return
+        if (Date.now() < rateLimitedUntilRef.current) {
+          const secs = getRateLimitRemainingSeconds(rateLimitedUntilRef.current)
+          setLoadMoreError(`Reddit rate limit active. Wait about ${secs}s and click Retry.`)
+          return
+        }
+      }
+      void loadFeed({ after: cursor })
+    },
+    [loadFeed]
+  )
 
   const loadUserProfile = useCallback(
     async (username: string, tab: UserProfileTab, opts?: { after?: string | null }) => {
@@ -649,11 +711,15 @@ export function App() {
           const scrollEl = document.querySelector('.mrga-feed-scroll')
           if (scrollEl) scrollEl.scrollTop = 0
         }
+        setRateLimitDeadline(0)
         setProfileError(null)
         setProfileLoadMoreError(null)
       } catch (err) {
         if (reqId !== profileReqIdRef.current) return
         const msg = formatBridgeError(err, 'Failed to load profile.')
+        if (msg.includes('429')) {
+          setRateLimitDeadline(Date.now() + parseRateLimitWaitMs(msg))
+        }
         if (isAppend) {
           setProfileLoadMoreError(msg)
         } else {
@@ -668,25 +734,33 @@ export function App() {
         }
       }
     },
-    []
+    [setRateLimitDeadline]
   )
 
   const loadThread = useCallback(
     async (
       permalink: string,
       sort: CommentSort,
-      opts?: { commentsOnly?: boolean; forceRefresh?: boolean; seedPost?: RedditPost }
+      opts?: {
+        commentsOnly?: boolean
+        forceRefresh?: boolean
+        seedPost?: RedditPost
+        lazyComments?: boolean
+      }
     ) => {
       const bridge = window.mrga
       if (!bridge) return
       const reqId = ++threadReqIdRef.current
       const commentsOnly = Boolean(opts?.commentsOnly)
       const seedPost = opts?.seedPost
+      const lazyComments = Boolean(opts?.lazyComments)
       setActivePermalink(permalink)
 
       if (!opts?.forceRefresh) {
         const cached = threadCacheRef.current.get(permalink, sort)
         if (cached) {
+          commentsDeferredRef.current = false
+          setCommentsDeferred(false)
           setActivePostId(cached.post.id)
           markPostRead(cached.post.id)
           setActiveThread(cached)
@@ -697,6 +771,22 @@ export function App() {
           return
         }
       }
+
+      if (lazyComments && seedPost) {
+        // Preview post body and media with 0 comment requests until the user scrolls or opts in.
+        const shouldDefer = seedPost.numComments > 0
+        commentsDeferredRef.current = shouldDefer
+        setCommentsDeferred(shouldDefer)
+        setActiveThread({ post: seedPost, comments: [], sort })
+        setThreadStatus('ready')
+        setThreadError(null)
+        setCommentsLoading(false)
+        setCommentsError(null)
+        return
+      }
+
+      commentsDeferredRef.current = false
+      setCommentsDeferred(false)
 
       if (commentsOnly) {
         setCommentsLoading(true)
@@ -718,6 +808,10 @@ export function App() {
 
       try {
         const res = await bridge.fetchThread(permalink, sort)
+        setRateLimitDeadline(0)
+        if (!commentsOnly) {
+          threadCacheRef.current.set(permalink, res.sort, res)
+        }
         if (reqId !== threadReqIdRef.current) return
         if (commentsOnly) {
           const merged = activeThreadRef.current
@@ -736,7 +830,6 @@ export function App() {
           )
           setCommentsLoading(false)
         } else {
-          threadCacheRef.current.set(permalink, res.sort, res)
           setActivePostId(res.post.id)
           markPostRead(res.post.id)
           setActiveThread(res)
@@ -748,7 +841,7 @@ export function App() {
         if (reqId !== threadReqIdRef.current) return
         const msg = formatBridgeError(err, 'Failed to load comments.')
         if (msg.includes('429')) {
-          rateLimitedUntilRef.current = Date.now() + 60_000
+          setRateLimitDeadline(Date.now() + parseRateLimitWaitMs(msg))
         }
         if (commentsOnly || seedPost) {
           setCommentsError(msg)
@@ -759,21 +852,26 @@ export function App() {
         }
       }
     },
-    [markPostRead]
+    [markPostRead, setRateLimitDeadline]
   )
 
-  const cancelPendingArrowOpen = useCallback(() => {
-    if (arrowOpenTimerRef.current !== null) {
-      window.clearTimeout(arrowOpenTimerRef.current)
-      arrowOpenTimerRef.current = null
-    }
-  }, [])
-
-  useEffect(() => cancelPendingArrowOpen, [cancelPendingArrowOpen])
+  const handleLoadDeferredComments = useCallback(
+    (manual = false) => {
+      if (!commentsDeferredRef.current || !activePermalinkRef.current) return
+      commentsDeferredRef.current = false
+      setCommentsDeferred(false)
+      if (!manual && Date.now() < rateLimitedUntilRef.current) {
+        const secs = getRateLimitRemainingSeconds(rateLimitedUntilRef.current)
+        setCommentsError(`Reddit rate limit active. Wait about ${secs}s and click Retry to load comments.`)
+        return
+      }
+      void loadThread(activePermalinkRef.current, commentSort, { commentsOnly: true })
+    },
+    [commentSort, loadThread]
+  )
 
   const openPost = useCallback(
-    (post: RedditPost) => {
-      cancelPendingArrowOpen()
+    (post: RedditPost, opts?: { lazyComments?: boolean }) => {
       advanceSelectionAfterAppendRef.current = false
       advanceOpenAfterAppendRef.current = false
       setActivePostId(post.id)
@@ -781,9 +879,12 @@ export function App() {
       setActiveInboxItem(null)
       markPostRead(post.id)
       window.mrga?.openThread(post.permalink, post.title)
-      void loadThread(post.permalink, commentSort, { seedPost: post })
+      void loadThread(post.permalink, commentSort, {
+        seedPost: post,
+        lazyComments: opts?.lazyComments
+      })
     },
-    [cancelPendingArrowOpen, commentSort, loadThread, markPostRead]
+    [commentSort, loadThread, markPostRead]
   )
 
   const openThreadByPermalink = useCallback(
@@ -797,10 +898,11 @@ export function App() {
   )
 
   const closeThread = useCallback(() => {
-    cancelPendingArrowOpen()
     advanceSelectionAfterAppendRef.current = false
     advanceOpenAfterAppendRef.current = false
     lastInteractionInThreadRef.current = false
+    commentsDeferredRef.current = false
+    setCommentsDeferred(false)
     threadReqIdRef.current += 1
     setActivePostId(null)
     setActivePermalink(null)
@@ -811,7 +913,7 @@ export function App() {
     setCommentsLoading(false)
     setCommentsError(null)
     window.mrga?.closeThread()
-  }, [cancelPendingArrowOpen])
+  }, [])
 
   const recordHistoryBeforeNavigate = useCallback((next: FeedLocation) => {
     const current = getCurrentFeedLocation(stateRef.current)
@@ -820,7 +922,6 @@ export function App() {
 
   const applyFeedLocation = useCallback(
     (loc: FeedLocation) => {
-      cancelPendingArrowOpen()
       advanceOpenAfterAppendRef.current = false
       lastInteractionInThreadRef.current = false
       const cur = stateRef.current
@@ -989,7 +1090,7 @@ export function App() {
         trackNavIpc(window.mrga?.navigateQuery(loc.query, scopedSub))
       }
     },
-    [cancelPendingArrowOpen, trackNavIpc]
+    [trackNavIpc]
   )
 
   const handleGoBack = useCallback(() => {
@@ -1102,7 +1203,6 @@ export function App() {
 
   const handleHidePost = useCallback(
     async (post: RedditPost) => {
-      cancelPendingArrowOpen()
       const list = visiblePostsRef.current
       const idx = list.findIndex((p) => p.id === post.id)
       const neighbor =
@@ -1130,13 +1230,12 @@ export function App() {
       }
       await window.mrga?.hidePost(post.fullname, true)
     },
-    [cancelPendingArrowOpen, closeThread]
+    [closeThread]
   )
 
   const handleHideReadPosts = useCallback(
     async (readPosts: RedditPost[]) => {
       if (readPosts.length === 0) return
-      cancelPendingArrowOpen()
       const ids = readPosts.map((p) => p.id)
       const idSet = new Set(ids)
       const curSelected = selectedIdRef.current
@@ -1182,11 +1281,10 @@ export function App() {
         true
       )
     },
-    [cancelPendingArrowOpen, closeThread]
+    [closeThread]
   )
 
   const handleUnhidePost = useCallback(async (post: RedditPost) => {
-    cancelPendingArrowOpen()
     setState((prev) => {
       const hiddenPostIds = removeHiddenPostId(prev.settings.hiddenPostIds, post.id)
       window.mrga?.updateSettings({ hiddenPostIds })
@@ -1205,7 +1303,7 @@ export function App() {
       }
     }
     await window.mrga?.hidePost(post.fullname, false)
-  }, [cancelPendingArrowOpen, closeThread])
+  }, [closeThread])
 
   const handleUndoHide = useCallback(async () => {
     const stack = hiddenUndoStackRef.current
@@ -1514,10 +1612,24 @@ export function App() {
     const now = Date.now()
     if (now - lastRefreshAtRef.current < 150) return
     lastRefreshAtRef.current = now
-    threadCacheRef.current.clear()
-    feedCacheRef.current.clear()
     forceFeedRefreshRef.current = true
     const cur = stateRef.current
+    if (!cur.activeUser) {
+      const currentKey = buildFeedCacheKey({
+        section: cur.activeSection,
+        subreddit: cur.activeSubreddit,
+        flair: cur.activeFlair,
+        customFeedPath: cur.activeCustomFeed?.path,
+        query: cur.activeQuery,
+        sort: cur.feedSort,
+        timeRange: cur.feedTimeRange,
+        inboxFilter: inboxFilterRef.current
+      })
+      feedCacheRef.current.delete(currentKey)
+    }
+    if (activePermalinkRef.current) {
+      threadCacheRef.current.invalidatePermalink(activePermalinkRef.current)
+    }
     if (cur.authRequired || cur.modernOverlayUrl) {
       window.mrga?.refreshFeed()
       return
@@ -1702,7 +1814,7 @@ export function App() {
       advanceOpenAfterAppendRef.current = false
       const next = visiblePosts[curIdx + 1]
       if (shouldOpen) {
-        openPost(next)
+        openPost(next, { lazyComments: true })
       } else {
         setSelectedPostId(next.id)
       }
@@ -1764,49 +1876,6 @@ export function App() {
     loadFeed
   ])
 
-  // Politely prefetch the next post's comments after the active thread finishes loading
-  useEffect(() => {
-    if (!window.mrga) return
-    if (!activePostId || threadStatus !== 'ready' || commentsLoading) return
-    if (state.activeUser || state.activeSection === 'inbox') return
-    if (Date.now() < rateLimitedUntilRef.current) return
-    const idx = visiblePosts.findIndex((p) => p.id === activePostId)
-    const nextPost = idx >= 0 ? visiblePosts[idx + 1] : null
-    if (!nextPost || threadCacheRef.current.get(nextPost.permalink, commentSort)) return
-
-    const targetPermalink = nextPost.permalink
-    const targetSort = commentSort
-    let canceled = false
-    const timer = window.setTimeout(() => {
-      if (canceled || Date.now() < rateLimitedUntilRef.current) return
-      window.mrga
-        ?.fetchThread(targetPermalink, targetSort, true)
-        .then((res) => {
-          if (!canceled && res) {
-            threadCacheRef.current.set(targetPermalink, res.sort, res)
-          }
-        })
-        .catch((err) => {
-          const msg = err instanceof Error ? err.message : String(err ?? '')
-          if (msg.includes('429')) {
-            rateLimitedUntilRef.current = Date.now() + 60_000
-          }
-        })
-    }, 450)
-    return () => {
-      canceled = true
-      window.clearTimeout(timer)
-    }
-  }, [
-    activePostId,
-    threadStatus,
-    commentsLoading,
-    commentSort,
-    visiblePosts,
-    state.activeUser,
-    state.activeSection
-  ])
-
   // Trigger user profile fetch
   useEffect(() => {
     if (!window.mrga) return
@@ -1844,6 +1913,9 @@ export function App() {
       if ((event.metaKey || event.ctrlKey) && key === 'f') {
         if (activePermalinkRef.current && !stateRef.current.modernOverlayUrl) {
           event.preventDefault()
+          if (commentsDeferredRef.current) {
+            handleLoadDeferredComments(true)
+          }
           setFindRequestNonce((n) => n + 1)
         }
         return
@@ -1918,11 +1990,19 @@ export function App() {
 
       if (key === 'n' && activePermalinkRef.current) {
         event.preventDefault()
+        if (commentsDeferredRef.current) {
+          handleLoadDeferredComments(true)
+          return
+        }
         jumpThreadRootBranch(1)
         return
       }
       if (key === 'p' && activePermalinkRef.current) {
         event.preventDefault()
+        if (commentsDeferredRef.current) {
+          handleLoadDeferredComments(true)
+          return
+        }
         jumpThreadRootBranch(-1)
         return
       }
@@ -1985,27 +2065,14 @@ export function App() {
         }
 
         if (nextPost.id === activePostIdRef.current) {
-          cancelPendingArrowOpen()
           return
         }
-        const now = Date.now()
-        const isRapid = event.repeat || now - lastArrowNavAtRef.current < 180
-        lastArrowNavAtRef.current = now
-        cancelPendingArrowOpen()
-        if (!isRapid) {
-          openPost(nextPost)
-        } else {
-          arrowOpenTimerRef.current = window.setTimeout(() => {
-            arrowOpenTimerRef.current = null
-            openPost(nextPost)
-          }, 160)
-        }
+        openPost(nextPost, { lazyComments: true })
         return
       }
 
       if (key === 'j' || key === 'k') {
         event.preventDefault()
-        cancelPendingArrowOpen()
         advanceOpenAfterAppendRef.current = false
         const idx = list.findIndex((p) => p.id === selectedIdRef.current)
         const nextIdx =
@@ -2051,7 +2118,6 @@ export function App() {
       } else if (key === 's') {
         void handleSavePost(currentPost, !currentPost.saved)
       } else if (key === 'h') {
-        cancelPendingArrowOpen()
         if (stateRef.current.activeSection === 'hidden') {
           void handleUnhidePost(currentPost)
         } else {
@@ -2087,7 +2153,7 @@ export function App() {
       window.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('mouseup', onMouseUp)
     }
-  }, [cancelPendingArrowOpen, closeThread, handleGoBack, handleHidePost, handleLoadMore, handleSavePost, handleUndoHide, handleUnhidePost, handleVotePost, openPost, triggerRefresh, updateSettings])
+  }, [closeThread, handleGoBack, handleHidePost, handleLoadDeferredComments, handleLoadMore, handleSavePost, handleUndoHide, handleUnhidePost, handleVotePost, openPost, triggerRefresh, updateSettings])
 
   useEffect(() => {
     if (!dragging) return
@@ -2374,7 +2440,25 @@ export function App() {
     [trackNavIpc]
   )
 
+  useEffect(() => {
+    if (rateLimitedUntil <= Date.now()) return
+    const id = window.setInterval(() => {
+      const now = Date.now()
+      setRateLimitNow(now)
+      if (now >= rateLimitedUntil) {
+        window.clearInterval(id)
+      }
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [rateLimitedUntil])
+
+  const rateLimitRemainingSec =
+    rateLimitedUntil > rateLimitNow
+      ? Math.ceil((rateLimitedUntil - rateLimitNow) / 1000)
+      : 0
+
   const handleRetryFeed = useCallback(() => {
+    forceFeedRefreshRef.current = true
     if (!stateRef.current.account.loggedIn) {
       window.mrga?.refreshFeed()
     }
@@ -2714,8 +2798,8 @@ export function App() {
                       fontScale={state.settings.fontScale}
                       loading={profileLoading}
                       loadingMore={profileLoadingMore}
-                      error={profileError}
-                      loadMoreError={profileLoadMoreError}
+                      error={applyLiveRateLimitCountdown(profileError, rateLimitRemainingSec)}
+                      loadMoreError={applyLiveRateLimitCountdown(profileLoadMoreError, rateLimitRemainingSec)}
                       activePostId={activePostId}
                       backLabel={backTarget?.label ?? null}
                       onGoBack={backTarget ? handleGoBack : undefined}
@@ -2777,8 +2861,8 @@ export function App() {
                           inboxItems.length === 0)
                       }
                       loadingMore={loadingMore}
-                      error={feedError}
-                      loadMoreError={loadMoreError}
+                      error={applyLiveRateLimitCountdown(feedError, rateLimitRemainingSec)}
+                      loadMoreError={applyLiveRateLimitCountdown(loadMoreError, rateLimitRemainingSec)}
                       hasHiddenPosts={!isInbox && posts.length > 0 && visiblePosts.length === 0}
                       activePostId={activePostId}
                       activeInboxId={activeInboxItem?.id ?? null}
@@ -2885,9 +2969,11 @@ export function App() {
                       thread={activeThread}
                       inboxItem={activeInboxItem}
                       status={threadStatus}
-                      error={threadError}
+                      error={applyLiveRateLimitCountdown(threadError, rateLimitRemainingSec)}
                       commentsLoading={commentsLoading}
-                      commentsError={commentsError}
+                      commentsError={applyLiveRateLimitCountdown(commentsError, rateLimitRemainingSec)}
+                      commentsDeferred={commentsDeferred}
+                      onLoadDeferredComments={handleLoadDeferredComments}
                       onRetryComments={handleRetryComments}
                       density={state.settings.density}
                       currentUsername={state.account.username}

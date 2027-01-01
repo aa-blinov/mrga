@@ -1158,4 +1158,32 @@ describe('ThreadPane', () => {
     )
     expect(scrollEl.scrollTop).toBe(0)
   })
+
+  it('defers comments behind Load comments button and triggers on downward wheel or click', async () => {
+    const user = userEvent.setup()
+    const onLoadDeferredComments = vi.fn()
+    const { container } = render(
+      <ThreadPane
+        {...baseProps}
+        commentsDeferred={true}
+        onLoadDeferredComments={onLoadDeferredComments}
+        thread={{ post: { ...POST, numComments: 12 }, comments: [], sort: 'confidence' }}
+      />
+    )
+
+    const btn = screen.getByRole('button', { name: 'Load comments (12)' })
+    expect(btn).toBeInTheDocument()
+
+    const scrollEl = container.querySelector('.mrga-thread-scroll') as HTMLDivElement
+    fireEvent.wheel(scrollEl, { deltaY: -40 })
+    expect(onLoadDeferredComments).not.toHaveBeenCalled()
+
+    fireEvent.wheel(scrollEl, { deltaY: 60 })
+    expect(onLoadDeferredComments).toHaveBeenCalledTimes(1)
+    expect(onLoadDeferredComments).toHaveBeenLastCalledWith(false)
+
+    await user.click(btn)
+    expect(onLoadDeferredComments).toHaveBeenCalledTimes(2)
+    expect(onLoadDeferredComments).toHaveBeenLastCalledWith(true)
+  })
 })

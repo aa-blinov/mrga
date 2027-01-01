@@ -7,8 +7,8 @@ interface ThreadCacheEntry {
   storedAt: number
 }
 
-export const DEFAULT_THREAD_CACHE_MAX = 24
-export const DEFAULT_THREAD_CACHE_TTL_MS = 90_000
+export const DEFAULT_THREAD_CACHE_MAX = 50
+export const DEFAULT_THREAD_CACHE_TTL_MS = 300_000
 
 function cacheKey(permalink: string, sort: CommentSort): string {
   return `${permalink}::${sort}`

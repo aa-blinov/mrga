@@ -89,7 +89,7 @@ export interface FeedPaneProps {
   markReadOnScroll?: boolean
   onHideReadPosts?: (posts: RedditPost[]) => void
   onMarkPostsRead?: (postIds: string[]) => void
-  onLoadMore: () => void
+  onLoadMore: (manual?: boolean) => void
   onRetry: () => void
   onOpenInboxContext: (item: RedditInboxItem) => void
   onOpenNotifications?: () => void
@@ -1642,7 +1642,7 @@ export const FeedPane = memo(function FeedPane({
                     className="mrga-btn mrga-btn-accent"
                     disabled={loadingMore}
                     aria-busy={loadingMore}
-                    onClick={onLoadMore}
+                    onClick={() => onLoadMore(true)}
                   >
                     {loadingMore && <IconRefresh width={13} height={13} className="is-spinning" />}
                     <span>{loadingMore ? 'Searching older saved posts...' : 'Search older saved posts'}</span>
@@ -1767,7 +1767,7 @@ export const FeedPane = memo(function FeedPane({
                   type="button"
                   className="mrga-btn"
                   disabled={loadingMore}
-                  onClick={onLoadMore}
+                  onClick={() => onLoadMore(true)}
                 >
                   Retry
                 </button>
@@ -1778,7 +1778,7 @@ export const FeedPane = memo(function FeedPane({
                 className="mrga-btn mrga-load-more-btn"
                 disabled={loadingMore}
                 aria-busy={loadingMore}
-                onClick={onLoadMore}
+                onClick={() => onLoadMore(true)}
               >
                 {loadingMore && <IconRefresh width={13} height={13} className="is-spinning" />}
                 <span>

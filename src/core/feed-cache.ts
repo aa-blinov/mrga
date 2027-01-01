@@ -21,8 +21,8 @@ export interface FeedCacheKeyParams {
   inboxFilter?: InboxFilter
 }
 
-export const DEFAULT_FEED_CACHE_MAX = 10
-export const DEFAULT_FEED_CACHE_TTL_MS = 120_000
+export const DEFAULT_FEED_CACHE_MAX = 16
+export const DEFAULT_FEED_CACHE_TTL_MS = 300_000
 
 export function buildFeedCacheKey(params: FeedCacheKeyParams): string {
   const section = params.section ?? ''

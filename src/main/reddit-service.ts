@@ -84,13 +84,20 @@ export class RedditService {
     }
   }
 
+  private parseRateLimitResetSeconds(res: Response): number | null {
+    const rawWait =
+      res.headers?.get('retry-after') || res.headers?.get('x-ratelimit-reset') || ''
+    const parsed = Number.parseFloat(rawWait)
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.min(600, Math.ceil(parsed))
+    }
+    return null
+  }
+
   private formatHttpError(res: Response, action: string): string {
     if (res.status === 429) {
-      const rawWait =
-        res.headers?.get('retry-after') || res.headers?.get('x-ratelimit-reset') || ''
-      const parsed = Number.parseFloat(rawWait)
-      if (Number.isFinite(parsed) && parsed > 0) {
-        const secs = Math.min(600, Math.ceil(parsed))
+      const secs = this.parseRateLimitResetSeconds(res)
+      if (secs !== null) {
         return `Reddit rate limit reached (HTTP 429) while ${action}. Wait about ${secs}s and click Retry.`
       }
       return `Reddit rate limit reached (HTTP 429) while ${action}. Wait a moment and click Retry.`
@@ -128,7 +135,7 @@ export class RedditService {
     }
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const res = await this.ses.fetch(url, { ...init, signal: controller.signal })
+      const res = await this.ses.fetch(url, { cache: 'no-store', ...init, signal: controller.signal })
       if (debug) {
         console.error(`[mrga-fetch] ${res.status} ${Date.now() - started}ms ${url} -> ${res.url}`)
       }
@@ -169,6 +176,10 @@ export class RedditService {
         if (res.status !== 403 && res.status !== 429) {
           return res
         }
+        // Do not amplify an explicit rate-limit window across hosts.
+        if (res.status === 429 && this.parseRateLimitResetSeconds(res) !== null) {
+          return res
+        }
         lastRes = res
       } catch (err) {
         if (externalSignal?.aborted) throw err
@@ -190,6 +201,7 @@ export class RedditService {
     const empty: AccountSnapshot = { loggedIn: false, username: null, unreadCount: 0, subreddits: [] }
     let username: string | null = null
     let inboxCountFallback = 0
+    let skipUnreadFetch = false
 
     const meCandidates = [
       'https://old.reddit.com/api/me.json?raw_json=1',
@@ -200,6 +212,9 @@ export class RedditService {
         const meRes = await this.fetchWithTimeout(url, { headers: this.jsonHeaders() }, 8000)
         if (meRes.status === 401 || isLoggedOutRedirectUrl(meRes.url)) {
           return { account: empty, modhash: null, authRequired: true }
+        }
+        if (meRes.status === 429 && this.parseRateLimitResetSeconds(meRes) !== null) {
+          return { account: empty, modhash: null, authRequired: false, transientError: true }
         }
         if (!meRes.ok) {
           continue
@@ -222,6 +237,9 @@ export class RedditService {
             typeof meData?.data?.inbox_count === 'number' && meData.data.inbox_count > 0
               ? meData.data.inbox_count
               : 0
+          if (typeof meData?.data?.inbox_count === 'number' && meData.data.inbox_count === 0) {
+            skipUnreadFetch = true
+          }
           break
         }
         return { account: empty, modhash: null, authRequired: true }
@@ -286,10 +304,12 @@ export class RedditService {
           'https://old.reddit.com/api/multi/mine.json?expand_srs=false',
           5000
         ).catch(() => null),
-        this.fetchJsonResponseWithFallback(
-          'https://old.reddit.com/message/unread/.json?limit=100&raw_json=1',
-          5000
-        ).catch(() => null)
+        skipUnreadFetch
+          ? Promise.resolve(null)
+          : this.fetchJsonResponseWithFallback(
+              'https://old.reddit.com/message/unread/.json?limit=100&raw_json=1',
+              5000
+            ).catch(() => null)
       ])
       if (subsRes?.ok) {
         const subsData = (await subsRes.json()) as {
@@ -361,6 +381,9 @@ export class RedditService {
           } catch {
             continue
           }
+        }
+        if (res.status === 429 && this.parseRateLimitResetSeconds(res) !== null) {
+          throw new Error(this.formatHttpError(res, `loading ${sourceTitle}`))
         }
         if (res.status !== 403 && res.status !== 429) {
           throw new Error(this.formatHttpError(res, `loading ${sourceTitle}`))
@@ -501,13 +524,13 @@ export class RedditService {
       sourceTitle = customFeed.displayName || customFeed.name
       const tVal = timeRange || 'week'
       if (sort === 'top') {
-        jsonUrl = `https://old.reddit.com${cleanPath}/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
+        jsonUrl = `https://old.reddit.com${cleanPath}/top/.json?t=${encodeURIComponent(tVal)}&limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com${cleanPath}/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'new' || sort === 'rising') {
-        jsonUrl = `https://old.reddit.com${cleanPath}/${sort}/.json?limit=25&raw_json=1`
+        jsonUrl = `https://old.reddit.com${cleanPath}/${sort}/.json?limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com${cleanPath}/${sort}/`
       } else {
-        jsonUrl = `https://old.reddit.com${cleanPath}/.json?limit=25&raw_json=1`
+        jsonUrl = `https://old.reddit.com${cleanPath}/.json?limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com${cleanPath}/`
       }
     } else if (subreddit) {
@@ -518,43 +541,43 @@ export class RedditService {
         const q = `flair:"${cleanFlair}"`
         const searchSort = sort === 'best' ? 'relevance' : sort
         const tVal = sort === 'top' ? timeRange || 'all' : timeRange || 'all'
-        jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/search.json?q=${encodeURIComponent(q)}&restrict_sr=1&sort=${encodeURIComponent(searchSort)}&t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
+        jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/search.json?q=${encodeURIComponent(q)}&restrict_sr=1&sort=${encodeURIComponent(searchSort)}&t=${encodeURIComponent(tVal)}&limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/search/?q=${encodeURIComponent(q)}&restrict_sr=1&sort=${encodeURIComponent(searchSort)}&t=${encodeURIComponent(tVal)}`
       } else if (sort === 'top') {
         const tVal = timeRange || 'week'
-        jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
+        jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/top/.json?t=${encodeURIComponent(tVal)}&limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'new' || sort === 'rising') {
-        jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/${sort}/.json?limit=25&raw_json=1`
+        jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/${sort}/.json?limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/${sort}/`
       } else {
-        jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/.json?limit=25&raw_json=1`
+        jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/.json?limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/`
       }
     } else if (section === 'popular') {
       sourceTitle = 'Popular'
       if (sort === 'top') {
         const tVal = timeRange || 'day'
-        jsonUrl = `https://old.reddit.com/r/popular/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
+        jsonUrl = `https://old.reddit.com/r/popular/top/.json?t=${encodeURIComponent(tVal)}&limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/popular/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'new' || sort === 'rising') {
-        jsonUrl = `https://old.reddit.com/r/popular/${sort}/.json?limit=25&raw_json=1`
+        jsonUrl = `https://old.reddit.com/r/popular/${sort}/.json?limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/popular/${sort}/`
       } else {
-        jsonUrl = 'https://old.reddit.com/r/popular/.json?limit=25&raw_json=1'
+        jsonUrl = 'https://old.reddit.com/r/popular/.json?limit=50&raw_json=1'
         htmlUrl = 'https://old.reddit.com/r/popular/'
       }
     } else if (section === 'all') {
       sourceTitle = 'All'
       if (sort === 'top') {
         const tVal = timeRange || 'day'
-        jsonUrl = `https://old.reddit.com/r/all/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
+        jsonUrl = `https://old.reddit.com/r/all/top/.json?t=${encodeURIComponent(tVal)}&limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/all/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'new' || sort === 'rising') {
-        jsonUrl = `https://old.reddit.com/r/all/${sort}/.json?limit=25&raw_json=1`
+        jsonUrl = `https://old.reddit.com/r/all/${sort}/.json?limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/all/${sort}/`
       } else {
-        jsonUrl = 'https://old.reddit.com/r/all/.json?limit=25&raw_json=1'
+        jsonUrl = 'https://old.reddit.com/r/all/.json?limit=50&raw_json=1'
         htmlUrl = 'https://old.reddit.com/r/all/'
       }
     } else if (
@@ -573,20 +596,19 @@ export class RedditService {
             : section === 'hidden'
               ? 'Hidden'
               : 'History'
-      const pageLimit = section === 'saved' ? 50 : 25
-      jsonUrl = `https://old.reddit.com/user/${encodeURIComponent(userSlug)}/${pathSeg}/.json?limit=${pageLimit}&raw_json=1`
+      jsonUrl = `https://old.reddit.com/user/${encodeURIComponent(userSlug)}/${pathSeg}/.json?limit=50&raw_json=1`
       htmlUrl = `https://old.reddit.com/user/${encodeURIComponent(userSlug)}/${pathSeg}/`
     } else {
       sourceTitle = 'Home'
       if (sort === 'top') {
         const tVal = timeRange || 'day'
-        jsonUrl = `https://old.reddit.com/top/.json?t=${encodeURIComponent(tVal)}&limit=25&raw_json=1`
+        jsonUrl = `https://old.reddit.com/top/.json?t=${encodeURIComponent(tVal)}&limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com/top/?t=${encodeURIComponent(tVal)}`
       } else if (sort === 'hot' || sort === 'new' || sort === 'rising') {
-        jsonUrl = `https://old.reddit.com/${sort}/.json?limit=25&raw_json=1`
+        jsonUrl = `https://old.reddit.com/${sort}/.json?limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com/${sort}/`
       } else {
-        jsonUrl = 'https://old.reddit.com/best/.json?limit=25&raw_json=1'
+        jsonUrl = 'https://old.reddit.com/best/.json?limit=50&raw_json=1'
         htmlUrl = 'https://old.reddit.com/best/'
       }
     }

@@ -1142,17 +1142,17 @@ describe('App cold-start transient error recovery', () => {
     expect(updateSettings).toHaveBeenLastCalledWith({ splitRatio: 0.3 })
   })
 
-  it('opens posts on ArrowDown/ArrowUp like Mail with debounce on rapid taps, pagination auto-open, and Shift+Arrow guard', async () => {
+  it('opens posts lazily on ArrowDown/ArrowUp with zero comment requests until scroll, click, or Enter', async () => {
     vi.useFakeTimers()
     try {
-      const makePost = (id: string, title: string) => ({
+      const makePost = (id: string, title: string, numComments = 4) => ({
         id,
         fullname: `t3_${id}`,
         title,
         author: 'alice',
         subreddit: 'rust',
         score: 10,
-        numComments: 0,
+        numComments,
         createdUtc: Math.floor(Date.now() / 1000) - 300,
         permalink: `/r/rust/comments/${id}/t/`,
         url: `https://old.reddit.com/r/rust/comments/${id}/t/`,
@@ -1168,10 +1168,10 @@ describe('App cold-start transient error recovery', () => {
         flairText: null,
         media: { kind: 'none' as const }
       })
-      const p1 = makePost('a1', 'Arrow post 1')
-      const p2 = makePost('a2', 'Arrow post 2')
-      const p3 = makePost('a3', 'Arrow post 3')
-      const p4 = makePost('a4', 'Arrow post 4')
+      const p1 = makePost('a1', 'Arrow post 1', 0)
+      const p2 = makePost('a2', 'Arrow post 2', 7)
+      const p3 = makePost('a3', 'Arrow post 3', 12)
+      const p4 = makePost('a4', 'Arrow post 4', 3)
       const allPosts = new Map([
         [p1.permalink, p1],
         [p2.permalink, p2],
@@ -1218,73 +1218,71 @@ describe('App cold-start transient error recovery', () => {
       fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true })
       expect(fetchThread).not.toHaveBeenCalled()
 
-      // First ArrowDown opens post 1 immediately
+      // ArrowDown onto a 0-comment post shows "No comments yet." with 0 requests even after time passes
       fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
-      expect(fetchThread).toHaveBeenCalledTimes(1)
-      expect(fetchThread).toHaveBeenLastCalledWith('/r/rust/comments/a1/t/', 'confidence')
+      expect(screen.getByRole('heading', { name: 'Arrow post 1' })).toBeInTheDocument()
+      expect(screen.getByText('No comments yet.')).toBeInTheDocument()
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(fetchThread).toHaveBeenCalledTimes(0)
 
-      // ArrowUp at top does NOT re-fetch post 1
+      // ArrowDown across posts 2 and 3 previews immediately with Load comments button and 0 requests
+      fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+      expect(screen.getByRole('heading', { name: 'Arrow post 2' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Load comments (7)' })).toBeInTheDocument()
+      fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+      expect(screen.getByRole('heading', { name: 'Arrow post 3' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Load comments (12)' })).toBeInTheDocument()
       act(() => {
-        vi.advanceTimersByTime(300)
+        vi.advanceTimersByTime(1000)
       })
-      fireEvent.keyDown(window, { key: 'ArrowUp', code: 'ArrowUp' })
-      expect(fetchThread).toHaveBeenCalledTimes(1)
+      expect(fetchThread).toHaveBeenCalledTimes(0)
 
-      // Rapid ArrowDown x2 debounces so only post 3 is fetched after 160ms
-      fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
-      act(() => {
-        vi.advanceTimersByTime(40)
+      // Scrolling down in Reader triggers on-demand comment load for post 3
+      const scrollEl = document.querySelector('.mrga-thread-scroll') as HTMLDivElement
+      fireEvent.wheel(scrollEl, { deltaY: 80 })
+      await vi.waitFor(() => {
+        expect(fetchThread).toHaveBeenCalledTimes(1)
+        expect(fetchThread).toHaveBeenLastCalledWith('/r/rust/comments/a3/t/', 'confidence')
       })
-      fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
-      // Wait: first tap opened p2 immediately, second rapid tap debounces p3
-      expect(fetchThread).toHaveBeenCalledTimes(2)
-      expect(fetchThread).toHaveBeenLastCalledWith('/r/rust/comments/a2/t/', 'confidence')
-      act(() => {
-        vi.advanceTimersByTime(170)
-      })
-      expect(fetchThread).toHaveBeenCalledTimes(3)
-      expect(fetchThread).toHaveBeenLastCalledWith('/r/rust/comments/a3/t/', 'confidence')
 
-      // Press ArrowDown at the end to trigger pagination and auto-open appended post 4
-      act(() => {
-        vi.advanceTimersByTime(250)
-      })
-      fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+      // Pagination already fetched page 2 when nearing bottom (exactly 2 total calls, no duplicate cursor fetch)
       await vi.waitFor(() => {
         expect(fetchFeed).toHaveBeenCalledTimes(2)
+        expect(screen.getByRole('button', { name: 'Arrow post 4' })).toBeInTheDocument()
       })
+
+      // ArrowDown onto appended post 4 opens it lazily with 0 extra comment requests
+      fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
       await vi.waitFor(() => {
-        expect(fetchThread).toHaveBeenLastCalledWith('/r/rust/comments/a4/t/', 'confidence')
+        expect(screen.getByRole('heading', { name: 'Arrow post 4' })).toBeInTheDocument()
       })
+      expect(screen.getByRole('button', { name: 'Load comments (3)' })).toBeInTheDocument()
+      expect(fetchThread).toHaveBeenCalledTimes(1)
 
       // ArrowDown after interacting with thread pane must NOT hijack selection or open posts
-      const callsBeforeThreadArrow = fetchThread.mock.calls.length
       const threadPane = document.querySelector('.mrga-thread-pane') as HTMLElement
-      expect(threadPane).not.toBeNull()
       fireEvent.pointerDown(threadPane)
       fireEvent.keyDown(window, { key: 'ArrowUp', code: 'ArrowUp' })
-      expect(fetchThread).toHaveBeenCalledTimes(callsBeforeThreadArrow)
-      // Clicking back in feed pane re-enables arrow navigation;
-      // returning to recently opened post a3 serves it instantly from ThreadCache
-      const feedPane = document.querySelector('.mrga-feed-pane') as HTMLElement
-      if (feedPane) {
-        fireEvent.pointerDown(feedPane)
-        act(() => {
-          vi.advanceTimersByTime(250)
-        })
-        fireEvent.keyDown(window, { key: 'ArrowUp', code: 'ArrowUp' })
-        expect(fetchThread).toHaveBeenCalledTimes(callsBeforeThreadArrow)
-        expect(screen.getByRole('heading', { name: 'Arrow post 3' })).toBeInTheDocument()
-      }
+      expect(screen.getByRole('heading', { name: 'Arrow post 4' })).toBeInTheDocument()
 
-      // Pressing J cancels a pending debounced arrow-open
-      const callsBeforeJ = fetchThread.mock.calls.length
+      // Clicking back in feed pane re-enables arrow navigation; returning to cached post 3 makes 0 requests
+      const feedPane = document.querySelector('.mrga-feed-pane') as HTMLElement
+      fireEvent.pointerDown(feedPane)
       fireEvent.keyDown(window, { key: 'ArrowUp', code: 'ArrowUp' })
-      fireEvent.keyDown(window, { key: 'j', code: 'KeyJ' })
-      act(() => {
-        vi.advanceTimersByTime(200)
+      expect(screen.getByRole('heading', { name: 'Arrow post 3' })).toBeInTheDocument()
+      expect(fetchThread).toHaveBeenCalledTimes(1)
+
+      // Going up to post 2 and pressing Enter loads its comments on demand
+      fireEvent.keyDown(window, { key: 'ArrowUp', code: 'ArrowUp' })
+      expect(screen.getByRole('button', { name: 'Load comments (7)' })).toBeInTheDocument()
+      expect(fetchThread).toHaveBeenCalledTimes(1)
+      fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' })
+      await vi.waitFor(() => {
+        expect(fetchThread).toHaveBeenCalledTimes(2)
+        expect(fetchThread).toHaveBeenLastCalledWith('/r/rust/comments/a2/t/', 'confidence')
       })
-      expect(fetchThread).toHaveBeenCalledTimes(callsBeforeJ)
 
       // Hiding the selected post selects its neighbor instead of jumping to index 0
       fireEvent.keyDown(window, { key: 'h', code: 'KeyH' })
@@ -1292,6 +1290,150 @@ describe('App cold-start transient error recovery', () => {
         const selected = document.querySelector('.mrga-post-row.is-selected')
         expect(selected?.getAttribute('data-post-id')).not.toBe('a1')
       })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('pauses Reader scroll comment loading and auto-pagination during HTTP 429 cooldown', async () => {
+    vi.useFakeTimers()
+    try {
+      const makePost = (id: string, title: string) => ({
+        id,
+        fullname: `t3_${id}`,
+        title,
+        author: 'alice',
+        subreddit: 'rust',
+        score: 10,
+        numComments: 5,
+        createdUtc: Math.floor(Date.now() / 1000) - 300,
+        permalink: `/r/rust/comments/${id}/t/`,
+        url: `https://old.reddit.com/r/rust/comments/${id}/t/`,
+        domain: 'self.rust',
+        isSelf: true,
+        selftext: 'Body preview',
+        over18: false,
+        spoiler: false,
+        stickied: false,
+        saved: false,
+        likes: null,
+        thumbnailUrl: null,
+        flairText: null,
+        media: { kind: 'none' as const }
+      })
+      const p1 = makePost('r1', 'Rate limit post 1')
+      const p2 = makePost('r2', 'Rate limit post 2')
+      const p3 = makePost('r3', 'Rate limit post 3')
+
+      const fetchFeed = vi.fn(async () => ({ items: [p1, p2, p3], after: 'page2', sourceTitle: 'Home' }))
+      const fetchThread = vi.fn(async () => {
+        throw new Error(
+          'Reddit rate limit reached (HTTP 429) while loading thread. Wait about 120s and click Retry.'
+        )
+      })
+
+      ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+        getState: vi.fn().mockResolvedValue({
+          ...createTransientSnapshot(),
+          account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: [] }
+        }),
+        onStateUpdated: vi.fn(() => () => undefined),
+        onShellCommand: vi.fn(() => () => undefined),
+        fetchFeed,
+        fetchThread,
+        openThread: vi.fn(),
+        closeThread: vi.fn(),
+        refreshFeed: vi.fn(),
+        updateSettings: vi.fn(),
+        setOverlayOpen: vi.fn(),
+        setFocusMode: vi.fn()
+      } as unknown as MrgaBridge
+
+      render(<App />)
+      await vi.waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Rate limit post 1' })).toBeInTheDocument()
+      })
+
+      // Open post 1 explicitly to trigger a 429 with 120s reset window
+      fireEvent.click(screen.getByRole('button', { name: 'Rate limit post 1' }))
+      await vi.waitFor(() => {
+        expect(fetchThread).toHaveBeenCalledTimes(1)
+        expect(screen.getByText(/Wait about 120s/i)).toBeInTheDocument()
+      })
+
+      // ArrowDown previews post 2 immediately with 0 extra fetchThread calls
+      fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+      expect(screen.getByRole('heading', { name: 'Rate limit post 2' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Load comments (5)' })).toBeInTheDocument()
+      expect(fetchThread).toHaveBeenCalledTimes(1)
+
+      // Scrolling down in Reader during cooldown shows rate limit notice instead of fetching
+      const scrollEl = document.querySelector('.mrga-thread-scroll') as HTMLDivElement
+      fireEvent.wheel(scrollEl, { deltaY: 80 })
+      expect(screen.getByText(/Reddit rate limit active.*to load comments/i)).toBeInTheDocument()
+      expect(fetchThread).toHaveBeenCalledTimes(1)
+
+      // ArrowDown near bottom does NOT auto-trigger fetchFeed during cooldown
+      const feedCallsBefore = fetchFeed.mock.calls.length
+      fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+      expect(fetchThread).toHaveBeenCalledTimes(1)
+      expect(fetchFeed).toHaveBeenCalledTimes(feedCallsBefore)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ticks the HTTP 429 countdown live and replaces it with the server reset on Retry', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchFeed = vi
+        .fn()
+        .mockRejectedValueOnce(
+          new Error('Reddit rate limit reached (HTTP 429) while loading Home. Wait about 76s and click Retry.')
+        )
+        .mockRejectedValueOnce(
+          new Error('Reddit rate limit reached (HTTP 429) while loading Home. Wait about 10s and click Retry.')
+        )
+
+      ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+        getState: vi.fn().mockResolvedValue({
+          ...createTransientSnapshot(),
+          account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: [] }
+        }),
+        onStateUpdated: vi.fn(() => () => undefined),
+        onShellCommand: vi.fn(() => () => undefined),
+        fetchFeed,
+        refreshFeed: vi.fn(),
+        updateSettings: vi.fn(),
+        setOverlayOpen: vi.fn(),
+        setFocusMode: vi.fn()
+      } as unknown as MrgaBridge
+
+      render(<App />)
+      await vi.waitFor(() => {
+        expect(screen.getByText(/Wait about 76s and click Retry/i)).toBeInTheDocument()
+      })
+
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(screen.getByText(/Wait about 74s and click Retry/i)).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      await vi.waitFor(() => {
+        expect(fetchFeed).toHaveBeenCalledTimes(2)
+        expect(screen.getByText(/Wait about 10s and click Retry/i)).toBeInTheDocument()
+      })
+
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(screen.getByText(/Wait about 8s and click Retry/i)).toBeInTheDocument()
+
+      act(() => {
+        vi.advanceTimersByTime(8000)
+      })
+      expect(screen.getByText(/Cooldown finished\. Click Retry\./i)).toBeInTheDocument()
     } finally {
       vi.useRealTimers()
     }
@@ -1554,5 +1696,14 @@ describe('App cold-start transient error recovery', () => {
     await user.click(screen.getByRole('button', { name: /Back to Home/i }))
     expect(await screen.findByRole('button', { name: 'Instant open home post' })).toBeInTheDocument()
     expect(fetchFeed).toHaveBeenCalledTimes(2)
+
+    // Refreshing Home invalidates only Home, keeping r/rust cached
+    await user.click(screen.getByRole('button', { name: 'Refresh feed' }))
+    await vi.waitFor(() => {
+      expect(fetchFeed).toHaveBeenCalledTimes(3)
+    })
+    await user.click(screen.getAllByRole('button', { name: 'r/rust' })[0])
+    expect(await screen.findByRole('button', { name: 'Rust sub post' })).toBeInTheDocument()
+    expect(fetchFeed).toHaveBeenCalledTimes(3)
   })
 })

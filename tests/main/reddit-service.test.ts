@@ -46,6 +46,30 @@ describe('RedditService resilience', () => {
     expect(res.account.unreadCount).toBe(7)
   })
 
+  it('skips /message/unread/.json on startup when /api/me.json reports inbox_count === 0', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/api/me.json')) {
+        return jsonRes({ data: { name: 'alice', modhash: 'uh1', inbox_count: 0 } }, url)
+      }
+      if (url.includes('/subreddits/mine/subscriber.json')) {
+        return jsonRes({ data: { children: [{ data: { display_name: 'rust' } }] } }, url)
+      }
+      if (url.includes('/api/multi/mine.json')) {
+        return jsonRes([], url)
+      }
+      if (url.includes('/message/unread/.json')) {
+        throw new Error('Should not fetch unread endpoint when inbox_count is 0')
+      }
+      return jsonRes({}, url, 404)
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const res = await svc.fetchAccount()
+    expect(res.account.loggedIn).toBe(true)
+    expect(res.account.unreadCount).toBe(0)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
   it('throws readable timeout error when both JSON and HTML feed fetches abort', async () => {
     const fetchMock = vi.fn(async () => {
       const err = new Error('The operation was aborted.')
@@ -363,8 +387,9 @@ describe('RedditService resilience', () => {
     expect(res.items[0].title).toBe('Rate limit fallback')
   })
 
-  it('formats HTTP 429 with Retry-After seconds when both JSON and HTML are rate limited', async () => {
-    const fetchMock = vi.fn(async () => {
+  it('stops immediately without fallback amplification on HTTP 429 with Retry-After', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(init?.cache).toBe('no-store')
       return new Response('', {
         status: 429,
         headers: { 'Retry-After': '45' }
@@ -380,6 +405,7 @@ describe('RedditService resilience', () => {
         sort: 'best'
       })
     ).rejects.toThrow('Reddit rate limit reached (HTTP 429) while loading Home. Wait about 45s and click Retry.')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('requests JSON first for subreddit new sort and falls back to HTML on 429', async () => {
@@ -402,8 +428,8 @@ describe('RedditService resilience', () => {
       query: null,
       sort: 'new'
     })
-    expect(requestedUrls[0]).toBe('https://old.reddit.com/r/Pikabu/new/.json?limit=25&raw_json=1')
-    expect(requestedUrls[1]).toBe('https://www.reddit.com/r/Pikabu/new/.json?limit=25&raw_json=1')
+    expect(requestedUrls[0]).toBe('https://old.reddit.com/r/Pikabu/new/.json?limit=50&raw_json=1')
+    expect(requestedUrls[1]).toBe('https://www.reddit.com/r/Pikabu/new/.json?limit=50&raw_json=1')
     expect(requestedUrls[2]).toBe('https://old.reddit.com/r/Pikabu/new/')
     expect(res.items[0].media.kind).toBe('video')
   })
@@ -412,10 +438,10 @@ describe('RedditService resilience', () => {
     const requestedUrls: string[] = []
     const fetchMock = vi.fn(async (url: string) => {
       requestedUrls.push(url)
-      if (url === 'https://old.reddit.com/best/.json?limit=25&raw_json=1') {
+      if (url === 'https://old.reddit.com/best/.json?limit=50&raw_json=1') {
         return new Response('', { status: 429 })
       }
-      if (url === 'https://www.reddit.com/best/.json?limit=25&raw_json=1') {
+      if (url === 'https://www.reddit.com/best/.json?limit=50&raw_json=1') {
         return jsonRes(
           {
             data: {
@@ -471,8 +497,8 @@ describe('RedditService resilience', () => {
       sort: 'best'
     })
     expect(requestedUrls).toEqual([
-      'https://old.reddit.com/best/.json?limit=25&raw_json=1',
-      'https://www.reddit.com/best/.json?limit=25&raw_json=1'
+      'https://old.reddit.com/best/.json?limit=50&raw_json=1',
+      'https://www.reddit.com/best/.json?limit=50&raw_json=1'
     ])
     expect(res.items[0].media).toMatchObject({
       kind: 'video',
@@ -622,5 +648,39 @@ describe('RedditService resilience', () => {
     expect(requestedUrls[0]).toBe(
       'https://old.reddit.com/user/alice/saved/.json?limit=50&raw_json=1'
     )
+  })
+
+  it('stops fetchThread on HTTP 429 with x-ratelimit-reset after 1 call', async () => {
+    const fetchMock = vi.fn(async () => {
+      return new Response('', {
+        status: 429,
+        headers: { 'x-ratelimit-reset': '120' }
+      })
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    await expect(svc.fetchThread('/r/rust/comments/abc123/test/', 'confidence')).rejects.toThrow(
+      'Reddit rate limit reached (HTTP 429) while loading thread. Wait about 120s and click Retry.'
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops fetchAccount on HTTP 429 with Retry-After after 1 call', async () => {
+    const fetchMock = vi.fn(async () => {
+      return new Response('', {
+        status: 429,
+        headers: { 'Retry-After': '60' }
+      })
+    })
+
+    const svc = new RedditService({ fetch: fetchMock } as unknown as Session, 'Mozilla/5.0')
+    const res = await svc.fetchAccount()
+    expect(res).toEqual({
+      account: { loggedIn: false, username: null, unreadCount: 0, subreddits: [] },
+      modhash: null,
+      authRequired: false,
+      transientError: true
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })

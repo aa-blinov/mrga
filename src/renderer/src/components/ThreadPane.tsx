@@ -63,6 +63,8 @@ export interface ThreadPaneProps {
   error: string | null
   commentsLoading?: boolean
   commentsError?: string | null
+  commentsDeferred?: boolean
+  onLoadDeferredComments?: (manual?: boolean) => void
   onRetryComments?: () => void
   density?: DensityMode
   currentUsername?: string | null
@@ -1460,6 +1462,8 @@ export const ThreadPane = memo(function ThreadPane({
   error,
   commentsLoading = false,
   commentsError = null,
+  commentsDeferred = false,
+  onLoadDeferredComments,
   onRetryComments,
   density = 'compact',
   currentUsername = null,
@@ -1551,6 +1555,28 @@ export const ThreadPane = memo(function ThreadPane({
   const post = thread?.post ?? null
   const fullPermalink = post ? `https://old.reddit.com${post.permalink}` : null
   const sharePermalink = post ? `https://www.reddit.com${post.permalink}` : null
+
+  useEffect(() => {
+    if (!commentsDeferred || !onLoadDeferredComments) return
+    const el = scrollRef.current
+    if (!el) return
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY > 0) {
+        onLoadDeferredComments(false)
+      }
+    }
+    const onScroll = () => {
+      if (el.scrollTop > 24) {
+        onLoadDeferredComments(false)
+      }
+    }
+    el.addEventListener('wheel', onWheel, { passive: true })
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('scroll', onScroll)
+    }
+  }, [commentsDeferred, onLoadDeferredComments])
 
   useEffect(() => {
     setVisibleTopCount(COMMENTS_BATCH_SIZE)
@@ -2474,6 +2500,17 @@ export const ThreadPane = memo(function ThreadPane({
                 <div className="mrga-comments-status is-loading" role="status">
                   <span className="mrga-spinner mrga-spinner-sm" aria-hidden="true" />
                   <span>Loading comments...</span>
+                </div>
+              ) : commentsDeferred ? (
+                <div className="mrga-comments-status">
+                  <button
+                    type="button"
+                    className="mrga-btn"
+                    onClick={() => onLoadDeferredComments?.(true)}
+                  >
+                    Load comments ({post.numComments})
+                  </button>
+                  <p className="mrga-field-help">Scroll down or press Enter to load comments.</p>
                 </div>
               ) : commentsError ? (
                 <div className="mrga-comments-status" role="alert">
