@@ -4,6 +4,13 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.15] - 2027-01-02
+
+### Fixed
+
+- Rendered post body (`selftext`) for text crossposts by falling back to `crosspost_parent_list[0].selftext` in `parsePostData`.
+- Waited for the write stream `close` event before deleting `.part` files when a translation model download fails.
+
 ## [1.1.14] - 2027-01-02
 
 ### Fixed
