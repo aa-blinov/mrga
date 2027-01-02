@@ -44,6 +44,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: 'Navigation & Layout',
     rows: [
       { action: 'Quick switcher / URL jump', keys: ['Cmd/Ctrl+K', '/'], sep: 'or' },
+      { action: 'Switch focus between feed and reader', keys: ['Left', 'Right'], sep: '/' },
       { action: 'Back to previous feed', keys: ['Cmd+[', 'Alt+Left'], sep: '/' },
       { action: 'Toggle sidebar', keys: ['Cmd/Ctrl+B'] },
       { action: 'Expand reading pane', keys: ['Cmd/Ctrl+\\'] }

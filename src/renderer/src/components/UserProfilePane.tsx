@@ -225,7 +225,7 @@ export const UserProfilePane = memo(function UserProfilePane({
         </div>
       )}
 
-      <div className="mrga-feed-scroll" ref={scrollRef}>
+      <div className="mrga-feed-scroll" ref={scrollRef} tabIndex={-1}>
         {loading ? (
           <div className="mrga-inline-state" role="status">
             <span className="mrga-spinner" aria-hidden="true" />

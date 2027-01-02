@@ -1984,7 +1984,7 @@ export const ThreadPane = memo(function ThreadPane({
         </div>
       )}
 
-      <div className="mrga-thread-scroll" ref={scrollRef}>
+      <div className="mrga-thread-scroll" ref={scrollRef} tabIndex={-1}>
         {status === 'empty' && !inboxItem && (
           <div className="mrga-thread-empty">
             <div className="mrga-state-card">

@@ -1282,6 +1282,15 @@ body:has(.mrga-modal-backdrop:not([data-state='closing']), .mrga-drawer-backdrop
   contain: layout style;
 }
 
+.mrga-feed-scroll:focus,
+.mrga-thread-scroll:focus {
+  outline: none;
+}
+
+.mrga-split-thread.is-pane-focused .mrga-pane-header {
+  border-bottom-color: var(--accent);
+}
+
 .mrga-inline-state,
 .mrga-thread-empty {
   display: flex;

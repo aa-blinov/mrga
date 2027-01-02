@@ -1706,4 +1706,124 @@ describe('App cold-start transient error recovery', () => {
     expect(await screen.findByRole('button', { name: 'Rust sub post' })).toBeInTheDocument()
     expect(fetchFeed).toHaveBeenCalledTimes(3)
   })
+
+  it('switches focus between feed and reader with ArrowLeft/ArrowRight respecting paneOrder', async () => {
+    const makePost = (id: string, title: string, numComments = 4) => ({
+      id,
+      fullname: `t3_${id}`,
+      title,
+      author: 'alice',
+      subreddit: 'rust',
+      score: 10,
+      numComments,
+      createdUtc: Math.floor(Date.now() / 1000) - 300,
+      permalink: `/r/rust/comments/${id}/t/`,
+      url: `https://old.reddit.com/r/rust/comments/${id}/t/`,
+      domain: 'self.rust',
+      isSelf: true,
+      selftext: 'Post body',
+      over18: false,
+      spoiler: false,
+      stickied: false,
+      saved: false,
+      likes: null,
+      thumbnailUrl: null,
+      flairText: null,
+      media: { kind: 'none' as const }
+    })
+    const p1 = makePost('lr1', 'Focus post 1', 6)
+    const p2 = makePost('lr2', 'Focus post 2', 2)
+    const allPosts = new Map([
+      [p1.permalink, p1],
+      [p2.permalink, p2]
+    ])
+    const fetchThread = vi.fn(async (permalink: string) => ({
+      post: allPosts.get(permalink) ?? p1,
+      comments: [],
+      sort: 'confidence' as const
+    }))
+
+    let currentSnap: ShellStateSnapshot = {
+      ...createTransientSnapshot(),
+      account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: [] },
+      settings: { ...createTransientSnapshot().settings, paneOrder: 'feed-left' }
+    }
+    let stateListener: ((s: ShellStateSnapshot) => void) | null = null
+
+    ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+      getState: vi.fn(async () => currentSnap),
+      onStateUpdated: vi.fn((cb: (s: ShellStateSnapshot) => void) => {
+        stateListener = cb
+        return () => undefined
+      }),
+      onShellCommand: vi.fn(() => () => undefined),
+      fetchFeed: vi.fn(async () => ({ items: [p1, p2], after: null, sourceTitle: 'Home' })),
+      fetchThread,
+      openThread: vi.fn(),
+      closeThread: vi.fn(),
+      refreshFeed: vi.fn(),
+      updateSettings: vi.fn((partial) => {
+        currentSnap = { ...currentSnap, settings: { ...currentSnap.settings, ...partial } }
+        stateListener?.(currentSnap)
+      }),
+      setOverlayOpen: vi.fn(),
+      setFocusMode: vi.fn()
+    } as unknown as MrgaBridge
+
+    render(<App />)
+    await screen.findByRole('button', { name: 'Focus post 1' })
+
+    // Default feed-left: ArrowDown opens post 1 while focus stays in feed
+    fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+    expect(screen.getByRole('heading', { name: 'Focus post 1' })).toBeInTheDocument()
+    expect(document.querySelector('.mrga-split-thread')).not.toHaveClass('is-pane-focused')
+
+    // ArrowRight moves focus into Reader (.mrga-thread-scroll)
+    fireEvent.keyDown(window, { key: 'ArrowRight', code: 'ArrowRight' })
+    const threadScroll = document.querySelector('.mrga-thread-scroll') as HTMLElement
+    expect(document.querySelector('.mrga-split-thread')).toHaveClass('is-pane-focused')
+    expect(document.activeElement).toBe(threadScroll)
+
+    // ArrowDown while in Reader keeps post 1 open and loads deferred comments
+    fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+    expect(screen.getByRole('heading', { name: 'Focus post 1' })).toBeInTheDocument()
+    await vi.waitFor(() => {
+      expect(fetchThread).toHaveBeenCalledTimes(1)
+      expect(fetchThread).toHaveBeenLastCalledWith('/r/rust/comments/lr1/t/', 'confidence')
+    })
+
+    // ArrowLeft returns focus to feed (.mrga-feed-scroll), and ArrowDown advances to post 2
+    fireEvent.keyDown(window, { key: 'ArrowLeft', code: 'ArrowLeft' })
+    const feedScroll = document.querySelector('.mrga-feed-scroll') as HTMLElement
+    expect(document.querySelector('.mrga-split-thread')).not.toHaveClass('is-pane-focused')
+    expect(document.activeElement).toBe(feedScroll)
+    fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+    expect(screen.getByRole('heading', { name: 'Focus post 2' })).toBeInTheDocument()
+
+    // Splitter ArrowLeft/ArrowRight must NOT switch pane focus
+    const splitter = screen.getByRole('separator')
+    fireEvent.keyDown(splitter, { key: 'ArrowRight', code: 'ArrowRight' })
+    expect(document.querySelector('.mrga-split-thread')).not.toHaveClass('is-pane-focused')
+
+    // Swapped feed-right: ArrowLeft enters Reader, ArrowRight returns to feed
+    act(() => {
+      currentSnap = {
+        ...currentSnap,
+        settings: { ...currentSnap.settings, paneOrder: 'feed-right' }
+      }
+      stateListener?.(currentSnap)
+    })
+    fireEvent.keyDown(window, { key: 'ArrowLeft', code: 'ArrowLeft' })
+    expect(document.querySelector('.mrga-split-thread')).toHaveClass('is-pane-focused')
+    expect(document.activeElement).toBe(threadScroll)
+
+    fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+    expect(screen.getByRole('heading', { name: 'Focus post 2' })).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'ArrowRight', code: 'ArrowRight' })
+    expect(document.querySelector('.mrga-split-thread')).not.toHaveClass('is-pane-focused')
+    expect(document.activeElement).toBe(feedScroll)
+    fireEvent.keyDown(window, { key: 'ArrowUp', code: 'ArrowUp' })
+    expect(screen.getByRole('heading', { name: 'Focus post 1' })).toBeInTheDocument()
+  })
 })

@@ -278,6 +278,7 @@ export function App() {
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null)
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null)
   const [activePostId, setActivePostId] = useState<string | null>(null)
+  const [activeFocusPane, setActiveFocusPane] = useState<'feed' | 'thread'>('feed')
   const [feedHistory, setFeedHistory] = useState<FeedLocation[]>([])
   const [feedNonce, setFeedNonce] = useState(0)
 
@@ -901,6 +902,7 @@ export function App() {
     advanceSelectionAfterAppendRef.current = false
     advanceOpenAfterAppendRef.current = false
     lastInteractionInThreadRef.current = false
+    setActiveFocusPane('feed')
     commentsDeferredRef.current = false
     setCommentsDeferred(false)
     threadReqIdRef.current += 1
@@ -924,6 +926,7 @@ export function App() {
     (loc: FeedLocation) => {
       advanceOpenAfterAppendRef.current = false
       lastInteractionInThreadRef.current = false
+      setActiveFocusPane('feed')
       const cur = stateRef.current
       const isSameLocation =
         (loc.kind === 'section' &&
@@ -2007,6 +2010,82 @@ export function App() {
         return
       }
 
+      const detailOpen = Boolean(activePermalinkRef.current || activeInboxItemRef.current)
+      const activeEl = document.activeElement as HTMLElement | null
+      const inThread = Boolean(
+        target?.closest?.('.mrga-thread-pane') ||
+          activeEl?.closest?.('.mrga-thread-pane') ||
+          lastInteractionInThreadRef.current
+      )
+      const role = target?.getAttribute?.('role')
+
+      if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        if (
+          event.defaultPrevented ||
+          event.shiftKey ||
+          document.fullscreenElement ||
+          isNarrowRef.current ||
+          stateRef.current.focusMode ||
+          role === 'separator' ||
+          role === 'slider' ||
+          target?.closest?.('.mrga-video-player') ||
+          activeEl?.closest?.('.mrga-video-player')
+        ) {
+          return
+        }
+        const isSwapped = stateRef.current.settings.paneOrder === 'feed-right'
+        const focusThreadKey = isSwapped ? 'ArrowLeft' : 'ArrowRight'
+        const focusFeedKey = isSwapped ? 'ArrowRight' : 'ArrowLeft'
+        if (key === focusThreadKey) {
+          if (!detailOpen) return
+          event.preventDefault()
+          lastInteractionInThreadRef.current = true
+          setActiveFocusPane('thread')
+          document.querySelector<HTMLElement>('.mrga-thread-scroll')?.focus({ preventScroll: true })
+          return
+        }
+        if (key === focusFeedKey) {
+          if (!inThread) return
+          event.preventDefault()
+          lastInteractionInThreadRef.current = false
+          setActiveFocusPane('feed')
+          const feedScroll = document.querySelector<HTMLElement>('.mrga-feed-scroll')
+          if (feedScroll) {
+            feedScroll.focus({ preventScroll: true })
+          } else if (activeEl && activeEl.closest?.('.mrga-thread-pane')) {
+            activeEl.blur()
+          }
+          const focusPostId = selectedIdRef.current ?? activePostIdRef.current
+          if (focusPostId) {
+            document
+              .querySelector(`[data-post-id="${focusPostId}"]`)
+              ?.scrollIntoView?.({ block: 'nearest' })
+          }
+          return
+        }
+      }
+
+      if ((key === 'ArrowDown' || key === 'ArrowUp') && inThread && detailOpen) {
+        if (
+          event.shiftKey ||
+          document.fullscreenElement ||
+          role === 'separator' ||
+          role === 'slider'
+        ) {
+          return
+        }
+        if (key === 'ArrowDown' && commentsDeferredRef.current) {
+          handleLoadDeferredComments(false)
+        }
+        const scrollEl = document.querySelector<HTMLElement>('.mrga-thread-scroll')
+        if (scrollEl && activeEl !== scrollEl && !scrollEl.contains(activeEl)) {
+          scrollEl.focus({ preventScroll: true })
+          event.preventDefault()
+          scrollEl.scrollBy?.({ top: key === 'ArrowDown' ? 72 : -72 })
+        }
+        return
+      }
+
       if (stateRef.current.activeUser || stateRef.current.activeSection === 'inbox') return
 
       const list = visiblePostsRef.current
@@ -2014,16 +2093,9 @@ export function App() {
 
       if (key === 'ArrowDown' || key === 'ArrowUp') {
         if (event.shiftKey || document.fullscreenElement) return
-        const role = target?.getAttribute?.('role')
         if (role === 'separator' || role === 'slider') return
-        const detailOpen = Boolean(activePermalinkRef.current || activeInboxItemRef.current)
         if (detailOpen && (stateRef.current.focusMode || isNarrowRef.current)) return
-        const activeEl = document.activeElement as HTMLElement | null
-        if (
-          target?.closest?.('.mrga-thread-pane') ||
-          activeEl?.closest?.('.mrga-thread-pane') ||
-          lastInteractionInThreadRef.current
-        ) {
+        if (inThread) {
           return
         }
         event.preventDefault()
@@ -2141,9 +2213,15 @@ export function App() {
       if (el?.closest?.('.mrga-thread-pane')) {
         if (activePermalinkRef.current || activeInboxItemRef.current) {
           lastInteractionInThreadRef.current = true
+          setActiveFocusPane('thread')
         }
       } else if (el?.closest?.('.mrga-feed-pane')) {
         lastInteractionInThreadRef.current = false
+        setActiveFocusPane('feed')
+        const activeEl = document.activeElement as HTMLElement | null
+        if (activeEl?.closest?.('.mrga-thread-pane')) {
+          activeEl.blur()
+        }
       }
     }
     window.addEventListener('pointerdown', onPointerDown, true)
@@ -2960,7 +3038,15 @@ export function App() {
               )}
 
               {showThreadPane && (
-                <div className="mrga-split-thread">
+                <div
+                  className={`mrga-split-thread${
+                    activeFocusPane === 'thread' &&
+                    showFeedPane &&
+                    Boolean(activePermalink || activeInboxItem)
+                      ? ' is-pane-focused'
+                      : ''
+                  }`}
+                >
                   <ErrorBoundary
                     scope="pane"
                     resetKey={activePermalink ?? activeInboxItem?.id ?? 'empty'}

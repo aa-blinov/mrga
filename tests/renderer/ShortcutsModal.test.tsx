@@ -18,6 +18,7 @@ describe('ShortcutsModal', () => {
     expect(screen.getByText('Next / Previous post')).toBeInTheDocument()
     expect(screen.getByText(/find in comments/i)).toBeInTheDocument()
     expect(screen.getByText(/quick switcher/i)).toBeInTheDocument()
+    expect(screen.getByText(/switch focus between feed and reader/i)).toBeInTheDocument()
     expect(screen.getByText(/refresh feed/i)).toBeInTheDocument()
     expect(screen.queryByText(/toggle media preview/i)).not.toBeInTheDocument()
     expect(document.querySelectorAll('.mrga-shortcut-keys kbd.mrga-kbd').length).toBeGreaterThan(0)

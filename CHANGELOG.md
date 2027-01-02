@@ -4,6 +4,14 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.12] - 2027-01-02
+
+### Added
+
+- Directional `ArrowLeft` / `ArrowRight` focus switching between the feed and the open Reader pane, automatically mirroring with `paneOrder` (`feed-left`: Right enters Reader, Left returns to feed; `feed-right`: Left enters Reader, Right returns to feed).
+- While focused in Reader, `ArrowDown` / `ArrowUp` scroll the post and comments (with `ArrowDown` loading deferred comments automatically), accompanied by a subtle accent bottom border on the active Reader header. Clicking back into the feed releases Reader focus cleanly.
+- Documented `Switch focus between feed and reader` (`Left / Right`) in `ShortcutsModal`.
+
 ## [1.1.11] - 2027-01-01
 
 ### Changed
