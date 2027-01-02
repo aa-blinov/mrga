@@ -4,6 +4,14 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.14] - 2027-01-02
+
+### Fixed
+
+- Hardened core parsers and routing: guarded `resolveMedia` crosspost recursion, normalized `reddit_video.fallback_url` to preserve HTTPS and audio tracks, fixed HTML entity decoding order and numeric/Unicode handling, fixed `getAttr` matching `data-*` attributes, restricted `isRedgifsDomain` to exact `redgifs.com` domains, prevented `parseMoreChildrenResponse` depth drift and multi-node cycles, fixed `markdown-parser` heading/table/excerpt/preview-image edge cases, blocked `__proto__` pollution in `saved-organizer`, preserved RedGIFs saved videos with empty URLs, added `/user/.../comments/...` routing, escaped `buildFeedCacheKey` delimiters, handled prerelease semver tags, and guarded `ThreadCache` against `NaN` limits.
+- Hardened main process security and concurrency: restricted `isSafeAppNavigation` `file://` URLs to the bundled renderer HTML, enforced main-window sender checks across IPC handlers, added `authGeneration` guards across `ViewManager` and `RedditService` to prevent sign-out races, cleared `aboutInFlight` and stale `modhash`, added `try/catch` guards around Reddit JSON/mutation requests and `customFeed.path` validation, eliminated search/flair `t=week` silent truncation when `sort !== 'top'`, serialized `TranslationService` cache clears and worker `postMessage` errors, streamed translation model downloads to disk without floating error promises, used unique `.async.tmp` files for persistence, deduplicated update checks, and enforced protocol/timeout/size guards in `media-actions`.
+- Fixed renderer UI races and stuck states: invalidated all in-flight fetches and loading states on sign-out, added sequence guards to post/comment voting and saving, fixed stale closures in `handleMarkInboxItemRead`/`handleMarkAllInboxRead` and `onShellCommand('find-in-thread')`, invalidated the Inbox feed cache after marking read, guarded `ThreadPane` find bar focus and post-switch updates, fixed `VideoPlayer` `globalMuted` visibility and `<audio onError>` empty-`src` handling, forwarded `onOpenImage` inside inline Markdown styles, and wrapped modal/drawer async actions in `try/catch/finally`.
+
 ## [1.1.13] - 2027-01-02
 
 ### Added
