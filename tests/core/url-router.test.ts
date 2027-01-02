@@ -293,5 +293,13 @@ describe('url-router', () => {
       expect(parseInternalRedditTarget('https://www.reddit.com/media?url=https://i.redd.it/a.png')).toBeNull()
       expect(parseInternalRedditTarget('just a search phrase')).toBeNull()
     })
+
+    it('classifies and parses /user/.../comments/... thread URLs', () => {
+      expect(classifyUrl('https://old.reddit.com/user/spez/comments/1abcde/title/')).toBe('thread')
+      expect(parseInternalRedditTarget('https://old.reddit.com/user/spez/comments/1abcde/title/')).toEqual({
+        kind: 'thread',
+        permalink: '/user/spez/comments/1abcde/title/'
+      })
+    })
   })
 })

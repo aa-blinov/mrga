@@ -129,6 +129,12 @@ export async function saveMediaToDisk(
         ? [{ name: 'GIF', extensions: ['gif', 'mp4'] }]
         : [{ name: 'Image', extensions: ['jpg', 'png', 'webp', 'gif'] }]
 
+  if (!isHttpUrl(params.url)) {
+    return { ok: false, error: 'Unsupported media URL protocol.' }
+  }
+  if (win.isDestroyed()) {
+    return { ok: false, canceled: true }
+  }
   const pick = await dialog.showSaveDialog(win, {
     defaultPath,
     filters
@@ -137,9 +143,6 @@ export async function saveMediaToDisk(
     return { ok: false, canceled: true }
   }
 
-  if (!isHttpUrl(params.url)) {
-    return { ok: false, error: 'Unsupported media URL protocol.' }
-  }
   const dest = pick.filePath
   let tmpDir: string | null = null
   try {
@@ -169,6 +172,8 @@ export async function saveMediaToDisk(
             signal: AbortSignal.timeout(MEDIA_FETCH_TIMEOUT_MS)
           })
           if (aRes.ok) {
+            const aLen = Number.parseInt(aRes.headers.get('content-length') || '', 10)
+            if (Number.isFinite(aLen) && aLen > MAX_SAVE_MEDIA_BYTES) continue
             const buf = Buffer.from(await aRes.arrayBuffer())
             if (buf.length > 0 && buf.byteLength <= MAX_SAVE_MEDIA_BYTES) {
               audioBuffer = buf

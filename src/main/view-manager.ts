@@ -140,10 +140,14 @@ export class ViewManager {
   private savedIndexSaveTimer: ReturnType<typeof setTimeout> | null = null
   private savedIndexDirty = false
   private activeFeedAbort: AbortController | null = null
+  private authGeneration = 0
   private activeThreadAbort: AbortController | null = null
   private prefetchThreadAbort: AbortController | null = null
   private prefetchThreadKey: string | null = null
-  private readonly inFlightThreads = new Map<string, Promise<ThreadResult>>()
+  private readonly inFlightThreads = new Map<
+    string,
+    { promise: Promise<ThreadResult>; controller: AbortController }
+  >()
   private cookieListener:
     | ((event: Electron.Event, cookie: Electron.Cookie, cause: string, removed: boolean) => void)
     | null = null
@@ -363,6 +367,7 @@ export class ViewManager {
 
   private async syncAccount(): Promise<void> {
     if (this.isDestroyed || this.win.isDestroyed()) return
+    const gen = this.authGeneration
     if (!this.account.loggedIn) {
       this.accountLoading = true
       this.emitState()
@@ -370,7 +375,7 @@ export class ViewManager {
 
     try {
       const result = await this.redditService.fetchAccount()
-      if (this.isDestroyed || this.win.isDestroyed()) return
+      if (this.isDestroyed || this.win.isDestroyed() || gen !== this.authGeneration) return
 
       if (result.transientError) {
         // Keep existing session state on transient 429/network errors instead of bouncing to sign-in.
@@ -380,6 +385,7 @@ export class ViewManager {
           const sessionCookies = await this.partitionSession.cookies
             .get({ domain: 'reddit.com', name: 'reddit_session' })
             .catch(() => [])
+          if (gen !== this.authGeneration) return
           this.authRequired = sessionCookies.length === 0
         }
       } else {
@@ -391,7 +397,7 @@ export class ViewManager {
         console.error('[mrga-syncAccount] error:', err)
       }
     } finally {
-      if (!this.isDestroyed && !this.win.isDestroyed()) {
+      if (!this.isDestroyed && !this.win.isDestroyed() && gen === this.authGeneration) {
         this.accountLoading = false
         this.updateBounds()
         this.emitState()
@@ -533,6 +539,7 @@ export class ViewManager {
   }
 
   public async fetchFeed(params?: FetchFeedRequest): Promise<FeedPageResult> {
+    const gen = this.authGeneration
     let controller: AbortController | null = null
     if (!params?.after) {
       this.activeFeedAbort?.abort()
@@ -579,7 +586,7 @@ export class ViewManager {
         this.activeFeedAbort = null
       }
     }
-    if (result.authRequired) {
+    if (result.authRequired && gen === this.authGeneration) {
       this.authRequired = true
       this.updateBounds()
       this.emitState()
@@ -793,7 +800,7 @@ export class ViewManager {
   ): Promise<ThreadResult> {
     const key = `${permalink}::${sort}`
     const existing = this.inFlightThreads.get(key)
-    if (existing) {
+    if (existing && !existing.controller.signal.aborted) {
       if (!background && this.prefetchThreadKey === key) {
         // Promote the in-flight prefetch to foreground without aborting it.
         this.activeThreadAbort?.abort()
@@ -801,7 +808,7 @@ export class ViewManager {
         this.prefetchThreadAbort = null
         this.prefetchThreadKey = null
       }
-      return existing
+      return existing.promise
     }
 
     const controller = new AbortController()
@@ -820,7 +827,7 @@ export class ViewManager {
     const promise = this.redditService
       .fetchThread(permalink, sort, controller.signal)
       .finally(() => {
-        if (this.inFlightThreads.get(key) === promise) {
+        if (this.inFlightThreads.get(key)?.promise === promise) {
           this.inFlightThreads.delete(key)
         }
         if (this.activeThreadAbort === controller) {
@@ -832,7 +839,7 @@ export class ViewManager {
         }
       })
 
-    this.inFlightThreads.set(key, promise)
+    this.inFlightThreads.set(key, { promise, controller })
     return promise
   }
 
@@ -901,6 +908,7 @@ export class ViewManager {
   }
 
   public async signOut(): Promise<void> {
+    this.authGeneration += 1
     this.signInStage = 'idle'
     this.modernOverlayUrl = null
     this.destroyModernView()
@@ -1054,6 +1062,11 @@ export class ViewManager {
   }
 
   public navigateSubreddit(subreddit: string): void {
+    const clean = subreddit.trim().replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '').toLowerCase()
+    if (!clean) {
+      this.navigateSection('home')
+      return
+    }
     this.signInStage = 'idle'
     this.modernOverlayUrl = null
     this.destroyModernView()
@@ -1062,8 +1075,7 @@ export class ViewManager {
     this.activeQuery = null
     this.activeUser = null
     this.activeFlair = null
-    const clean = subreddit.trim().replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '').toLowerCase()
-    this.activeSubreddit = clean || null
+    this.activeSubreddit = clean
     this.settings = recordRecentSubreddit(this.settings, clean)
     this.persistCurrentFeedSession()
     this.scheduleSettingsSave()
@@ -1242,6 +1254,7 @@ export class ViewManager {
 
   private async checkSignInCompleted(): Promise<void> {
     if (this.signInStage !== 'login' || this.isDestroyed || this.win.isDestroyed()) return
+    const gen = this.authGeneration
     const view = this.modernView
     if (!view || view.webContents.isDestroyed()) return
 
@@ -1252,7 +1265,14 @@ export class ViewManager {
       const username = await view.webContents.executeJavaScript(
         `fetch('/api/me.json', { credentials: 'include' }).then(r => r.ok ? r.json() : null).then(d => (d && d.data && typeof d.data.name === 'string' && d.data.name) ? d.data.name : null).catch(() => null)`
       )
-      if (this.signInStage !== 'login' || this.isDestroyed || this.win.isDestroyed()) return
+      if (
+        this.signInStage !== 'login' ||
+        this.isDestroyed ||
+        this.win.isDestroyed() ||
+        gen !== this.authGeneration
+      ) {
+        return
+      }
       if (typeof username === 'string' && username.length > 0) {
         this.signInStage = 'idle'
         this.modernOverlayUrl = null
@@ -1307,6 +1327,7 @@ export class ViewManager {
       this.signInStage = 'idle'
       this.account = existing.account
       this.authRequired = false
+      this.destroyModernView()
       this.updateBounds()
       this.emitState()
       return

@@ -342,6 +342,7 @@ export function App() {
   const savedIndexPostsRef = useRef<RedditPost[]>([])
   const voteSeqRef = useRef(new Map<string, number>())
   const saveSeqRef = useRef(new Map<string, number>())
+  const commentVoteSeqRef = useRef(new Map<string, number>())
   const markingInboxInFlightRef = useRef(new Set<string>())
   const [rateLimitedUntil, setRateLimitedUntil] = useState(0)
   const [rateLimitNow, setRateLimitNow] = useState(() => Date.now())
@@ -541,7 +542,10 @@ export function App() {
         savedIndexLoadedRef.current = true
         try {
           const loaded = await bridge.getSavedIndex()
-          if (reqId !== feedReqIdRef.current) return
+          if (reqId !== feedReqIdRef.current) {
+            savedIndexLoadedRef.current = false
+            return
+          }
           if (loaded && Array.isArray(loaded.posts)) {
             savedIndexPostsRef.current = loaded.posts
           }
@@ -893,11 +897,11 @@ export function App() {
 
       try {
         const res = await bridge.fetchThread(permalink, sort)
+        if (reqId !== threadReqIdRef.current) return
         setRateLimitDeadline(0)
         if (!commentsOnly) {
           threadCacheRef.current.set(permalink, res.sort, res)
         }
-        if (reqId !== threadReqIdRef.current) return
         if (commentsOnly) {
           const merged = activeThreadRef.current
             ? {
@@ -1542,6 +1546,8 @@ export function App() {
   }, [])
 
   const handleVoteComment = useCallback(async (comment: RedditComment, dir: 1 | 0 | -1) => {
+    const seq = (commentVoteSeqRef.current.get(comment.id) ?? 0) + 1
+    commentVoteSeqRef.current.set(comment.id, seq)
     const prevLikes = comment.likes
     const prevScore = comment.score
     const prevVal = prevLikes === true ? 1 : prevLikes === false ? -1 : 0
@@ -1551,6 +1557,7 @@ export function App() {
     const cachedSort = activeThreadRef.current?.sort
 
     const revert = () => {
+      if (commentVoteSeqRef.current.get(comment.id) !== seq) return
       if (cachedPermalink && cachedSort) {
         threadCacheRef.current.updateThread(cachedPermalink, cachedSort, (th) => ({
           ...th,
@@ -1629,10 +1636,10 @@ export function App() {
   const handleEditComment = useCallback(async (fullname: string, text: string) => {
     const bridge = window.mrga
     if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+    const cachedPermalink = activePermalinkRef.current
+    const cachedSort = activeThreadRef.current?.sort
     const res = await bridge.editComment(fullname, text)
     if (res.ok) {
-      const cachedPermalink = activePermalinkRef.current
-      const cachedSort = activeThreadRef.current?.sort
       if (cachedPermalink && cachedSort) {
         threadCacheRef.current.updateThread(cachedPermalink, cachedSort, (th) => ({
           ...th,
@@ -1643,7 +1650,7 @@ export function App() {
         }))
       }
       setActiveThread((prev) =>
-        prev
+        prev && prev.post.permalink === cachedPermalink && prev.sort === cachedSort
           ? {
               ...prev,
               comments: updateCommentByFullname(prev.comments, fullname, (c) => ({
@@ -1660,10 +1667,10 @@ export function App() {
   const handleDeleteComment = useCallback(async (fullname: string) => {
     const bridge = window.mrga
     if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+    const cachedPermalink = activePermalinkRef.current
+    const cachedSort = activeThreadRef.current?.sort
     const res = await bridge.deleteThing(fullname)
     if (res.ok) {
-      const cachedPermalink = activePermalinkRef.current
-      const cachedSort = activeThreadRef.current?.sort
       if (cachedPermalink && cachedSort) {
         threadCacheRef.current.updateThread(cachedPermalink, cachedSort, (th) => ({
           ...th,
@@ -1671,7 +1678,7 @@ export function App() {
         }))
       }
       setActiveThread((prev) =>
-        prev
+        prev && prev.post.permalink === cachedPermalink && prev.sort === cachedSort
           ? {
               ...prev,
               comments: deleteCommentByFullname(prev.comments, fullname)
@@ -1786,11 +1793,18 @@ export function App() {
     }
     let mounted = true
     let receivedPush = false
-    bridge.getState().then((snapshot) => {
-      if (!mounted || receivedPush) return
-      setState(snapshot)
-      setStateHydrated(true)
-    })
+    bridge
+      .getState()
+      .then((snapshot) => {
+        if (!mounted || receivedPush) return
+        setState(snapshot)
+        setStateHydrated(true)
+      })
+      .catch(() => {
+        if (!mounted || receivedPush) return
+        setState((prev) => ({ ...prev, accountLoading: false }))
+        setStateHydrated(true)
+      })
     const offState = bridge.onStateUpdated((snapshot) => {
       if (!mounted) return
       receivedPush = true
@@ -1817,7 +1831,12 @@ export function App() {
       else if (cmd === 'shortcuts') setModal((m) => (m === 'shortcuts' ? 'none' : 'shortcuts'))
       else if (cmd === 'refresh-feed') triggerRefresh()
       else if (cmd === 'find-in-thread') {
-        if (activePermalinkRef.current) setFindRequestNonce((n) => n + 1)
+        if (activePermalinkRef.current) {
+          if (commentsDeferredRef.current) {
+            handleLoadDeferredComments(true)
+          }
+          setFindRequestNonce((n) => n + 1)
+        }
       } else if (cmd === 'toggle-sidebar') {
         bridge.updateSettings({ sidebarCollapsed: !stateRef.current.settings.sidebarCollapsed })
       } else if (cmd === 'toggle-focus') {
@@ -1838,7 +1857,7 @@ export function App() {
       offCmd()
       offProgress?.()
     }
-  }, [closeThread, triggerRefresh])
+  }, [closeThread, handleLoadDeferredComments, triggerRefresh])
 
   const closeModal = useCallback(() => setModal('none'), [])
 
@@ -2042,7 +2061,11 @@ export function App() {
         return
       }
       if ((event.metaKey || event.ctrlKey) && key === 'f') {
-        if (activePermalinkRef.current && !stateRef.current.modernOverlayUrl) {
+        if (
+          modalRef.current === 'none' &&
+          activePermalinkRef.current &&
+          !stateRef.current.modernOverlayUrl
+        ) {
           event.preventDefault()
           if (commentsDeferredRef.current) {
             handleLoadDeferredComments(true)
@@ -2589,7 +2612,10 @@ export function App() {
       const bridge = window.mrga
       if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
       const res = await bridge.updateCustomFeed(path, displayName, subreddits)
-      if (res.ok && stateRef.current.activeCustomFeed?.path === path) setFeedNonce((n) => n + 1)
+      if (res.ok && stateRef.current.activeCustomFeed?.path === path) {
+        forceFeedRefreshRef.current = true
+        setFeedNonce((n) => n + 1)
+      }
       return res
     },
     []
@@ -2599,7 +2625,10 @@ export function App() {
     const bridge = window.mrga
     if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
     const res = await bridge.addSubredditToCustomFeed(path, subreddit)
-    if (res.ok && stateRef.current.activeCustomFeed?.path === path) setFeedNonce((n) => n + 1)
+    if (res.ok && stateRef.current.activeCustomFeed?.path === path) {
+      forceFeedRefreshRef.current = true
+      setFeedNonce((n) => n + 1)
+    }
     return res
   }, [])
 
@@ -2607,7 +2636,10 @@ export function App() {
     const bridge = window.mrga
     if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
     const res = await bridge.removeSubredditFromCustomFeed(path, subreddit)
-    if (res.ok && stateRef.current.activeCustomFeed?.path === path) setFeedNonce((n) => n + 1)
+    if (res.ok && stateRef.current.activeCustomFeed?.path === path) {
+      forceFeedRefreshRef.current = true
+      setFeedNonce((n) => n + 1)
+    }
     return res
   }, [])
 
@@ -2636,6 +2668,7 @@ export function App() {
       const res = await bridge.submitPost(params)
       if (res.ok && res.permalink) {
         openThreadByPermalink(res.permalink, params.title)
+        forceFeedRefreshRef.current = true
         setFeedNonce((n) => n + 1)
       }
       return res
@@ -2656,6 +2689,13 @@ export function App() {
   }, [])
 
   const handleSignOut = useCallback(() => {
+    feedReqIdRef.current += 1
+    threadReqIdRef.current += 1
+    profileReqIdRef.current += 1
+    afterRef.current = null
+    commentsDeferredRef.current = false
+    feedLoadingRef.current = false
+    loadingMoreRef.current = false
     threadCacheRef.current.clear()
     feedCacheRef.current.clear()
     savedIndexLoadedRef.current = false
@@ -2665,6 +2705,16 @@ export function App() {
     setPosts([])
     setInboxItems([])
     setUserProfile(null)
+    setSelectedPostId(null)
+    setAfter(null)
+    setFeedError(null)
+    setLoadMoreError(null)
+    setFeedLoading(false)
+    setLoadingMore(false)
+    setThreadError(null)
+    setCommentsError(null)
+    setCommentsLoading(false)
+    setCommentsDeferred(false)
     setActivePermalink(null)
     setActiveThread(null)
     setActiveInboxItem(null)
@@ -2681,25 +2731,33 @@ export function App() {
       if (!item.isNew) return
       if (markingInboxInFlightRef.current.has(item.fullname)) return
       markingInboxInFlightRef.current.add(item.fullname)
-      const prevIdx = inboxItems.findIndex((m) => m.id === item.id)
+      const ownerAtStart = stateRef.current.account.username
+      const prevIdx = inboxItemsRef.current.findIndex((m) => m.id === item.id)
+      const activeFilter = inboxFilterRef.current
       const revert = () => {
-        setInboxItems((prev) => {
-          if (prev.some((m) => m.id === item.id)) {
-            return prev.map((m) => (m.id === item.id ? { ...m, isNew: true } : m))
-          }
-          const copy = [...prev]
-          const insertAt = prevIdx >= 0 && prevIdx <= copy.length ? prevIdx : 0
-          copy.splice(insertAt, 0, { ...item, isNew: true })
-          return copy
-        })
+        if (stateRef.current.account.username !== ownerAtStart) return
+        feedCacheRef.current.invalidateSection('inbox')
+        if (stateRef.current.activeSection === 'inbox') {
+          setInboxItems((prev) => {
+            if (prev.some((m) => m.id === item.id)) {
+              return prev.map((m) => (m.id === item.id ? { ...m, isNew: true } : m))
+            }
+            if (inboxFilterRef.current !== 'unread') return prev
+            const copy = [...prev]
+            const insertAt = prevIdx >= 0 && prevIdx <= copy.length ? prevIdx : 0
+            copy.splice(insertAt, 0, { ...item, isNew: true })
+            return copy
+          })
+        }
         setActiveInboxItem((prev) => (prev && prev.id === item.id ? { ...prev, isNew: true } : prev))
         setState((prev) => ({
           ...prev,
           account: { ...prev.account, unreadCount: prev.account.unreadCount + 1 }
         }))
       }
+      feedCacheRef.current.invalidateSection('inbox')
       setInboxItems((prev) =>
-        inboxFilter === 'unread'
+        activeFilter === 'unread'
           ? prev.filter((m) => m.id !== item.id)
           : prev.map((m) => (m.id === item.id ? { ...m, isNew: false } : m))
       )
@@ -2717,7 +2775,7 @@ export function App() {
         markingInboxInFlightRef.current.delete(item.fullname)
       }
     },
-    [inboxFilter, inboxItems]
+    []
   )
 
   const handleMarkInboxItemReadVoid = useCallback(
@@ -2728,23 +2786,37 @@ export function App() {
   )
 
   const handleMarkAllInboxRead = useCallback(async () => {
-    const prevItems = inboxItems
-    const prevActive = activeInboxItem
+    const ownerAtStart = stateRef.current.account.username
+    const activeFilter = inboxFilterRef.current
+    const prevUnreadItems = inboxItemsRef.current.filter((m) => m.isNew)
+    const unreadIds = new Set(prevUnreadItems.map((m) => m.id))
+    const unreadFullnames = prevUnreadItems.map((m) => m.fullname)
     const prevUnreadCount = stateRef.current.account.unreadCount
-    const unreadFullnames = prevItems.filter((m) => m.isNew).map((m) => m.fullname)
     const remainingUnread = afterRef.current
       ? Math.max(0, prevUnreadCount - unreadFullnames.length)
       : 0
+    const deltaUnread = prevUnreadCount - remainingUnread
     const revert = () => {
-      setInboxItems(prevItems)
-      setActiveInboxItem(prevActive)
+      if (stateRef.current.account.username !== ownerAtStart) return
+      feedCacheRef.current.invalidateSection('inbox')
+      if (stateRef.current.activeSection === 'inbox') {
+        setInboxItems((prev) => {
+          if (inboxFilterRef.current === 'unread') {
+            const existingIds = new Set(prev.map((m) => m.id))
+            return [...prevUnreadItems.filter((m) => !existingIds.has(m.id)), ...prev]
+          }
+          return prev.map((m) => (unreadIds.has(m.id) ? { ...m, isNew: true } : m))
+        })
+      }
+      setActiveInboxItem((prev) => (prev && unreadIds.has(prev.id) ? { ...prev, isNew: true } : prev))
       setState((prev) => ({
         ...prev,
-        account: { ...prev.account, unreadCount: prevUnreadCount }
+        account: { ...prev.account, unreadCount: prev.account.unreadCount + deltaUnread }
       }))
     }
+    feedCacheRef.current.invalidateSection('inbox')
     setInboxItems((prev) =>
-      inboxFilter === 'unread' ? [] : prev.map((m) => (m.isNew ? { ...m, isNew: false } : m))
+      activeFilter === 'unread' ? [] : prev.map((m) => (m.isNew ? { ...m, isNew: false } : m))
     )
     setActiveInboxItem((prev) => (prev ? { ...prev, isNew: false } : prev))
     setState((prev) => ({
@@ -2757,7 +2829,7 @@ export function App() {
     } catch {
       revert()
     }
-  }, [activeInboxItem, inboxFilter, inboxItems])
+  }, [])
 
   const handleMarkAllInboxReadVoid = useCallback(() => {
     void handleMarkAllInboxRead()

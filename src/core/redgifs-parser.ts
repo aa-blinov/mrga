@@ -60,13 +60,14 @@ export function isRedgifsDomain(value: string | null | undefined): boolean {
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('//')) {
     try {
       const parsed = new URL(trimmed.startsWith('//') ? `https:${trimmed}` : trimmed)
-      return parsed.hostname.toLowerCase().includes('redgifs')
+      return /(?:^|\.)redgifs\.com$/i.test(parsed.hostname)
     } catch {
       return false
     }
   }
   if (trimmed.startsWith('/')) return false
-  return trimmed.toLowerCase().includes('redgifs')
+  const host = trimmed.split('/')[0].split(':')[0].toLowerCase()
+  return /(?:^|\.)redgifs\.com$/i.test(host)
 }
 
 export function extractRedgifsSlug(raw: string | null | undefined): string | null {

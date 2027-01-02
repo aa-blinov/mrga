@@ -34,14 +34,14 @@ export function buildFeedCacheKey(params: FeedCacheKeyParams): string {
   const timeRange = params.timeRange ?? ''
   const inboxFilter = params.inboxFilter ?? 'all'
   return [
-    `sec=${section}`,
-    `sub=${sub}`,
-    `fl=${flair}`,
-    `cf=${custom}`,
-    `q=${query}`,
-    `sort=${sort}`,
-    `t=${timeRange}`,
-    `ib=${inboxFilter}`
+    `sec=${encodeURIComponent(section)}`,
+    `sub=${encodeURIComponent(sub)}`,
+    `fl=${encodeURIComponent(flair)}`,
+    `cf=${encodeURIComponent(custom)}`,
+    `q=${encodeURIComponent(query)}`,
+    `sort=${encodeURIComponent(sort)}`,
+    `t=${encodeURIComponent(timeRange)}`,
+    `ib=${encodeURIComponent(inboxFilter)}`
   ].join('|')
 }
 

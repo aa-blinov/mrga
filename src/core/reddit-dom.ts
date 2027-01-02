@@ -159,6 +159,20 @@ export function wireFeedInteractions(
   doc: Document,
   callbacks: FeedInteractionCallbacks
 ): () => void {
+  const resolveExternalHref = (href: string, baseOrigin: string): string | null => {
+    const trimmed = href.trim()
+    if (!trimmed || trimmed.startsWith('#')) return null
+    try {
+      const resolved = new URL(trimmed, baseOrigin)
+      if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:' && resolved.protocol !== 'mailto:') {
+        return null
+      }
+      return resolved.href
+    } catch {
+      return null
+    }
+  }
+
   const onClick = (event: MouseEvent): void => {
     const target = event.target as Element | null
     if (!target) return
@@ -169,10 +183,8 @@ export function wireFeedInteractions(
       const anchor = target.closest<HTMLAnchorElement>('a[href]')
       if (event.metaKey || event.ctrlKey) {
         if (!anchor) return
-        const href = anchor.getAttribute('href') || ''
-        const abs = href.startsWith('http://') || href.startsWith('https://')
-          ? href
-          : `https://www.reddit.com${href.startsWith('/') ? '' : '/'}${href}`
+        const abs = resolveExternalHref(anchor.getAttribute('href') || '', 'https://www.reddit.com')
+        if (!abs) return
         event.preventDefault()
         callbacks.onOpenExternal(abs)
         return
@@ -198,11 +210,10 @@ export function wireFeedInteractions(
     if (!anchor) return
 
     const href = anchor.getAttribute('href') || ''
-    const absoluteHref = href.startsWith('http://') || href.startsWith('https://')
-      ? href
-      : `https://old.reddit.com${href.startsWith('/') ? '' : '/'}${href}`
+    const absoluteHref = resolveExternalHref(href, 'https://old.reddit.com')
 
     if (event.metaKey || event.ctrlKey) {
+      if (!absoluteHref) return
       event.preventDefault()
       callbacks.onOpenExternal(absoluteHref)
       return

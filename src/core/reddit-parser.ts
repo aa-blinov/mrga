@@ -260,11 +260,14 @@ function resolveMedia(data: Record<string, unknown>, allowCrosspost = true): Red
   const previewW = pickPositive(previewSource?.width, oembed?.thumbnail_width, oembed?.width)
   const previewH = pickPositive(previewSource?.height, oembed?.thumbnail_height, oembed?.height)
 
-  if (redditVideo && typeof redditVideo.fallback_url === 'string') {
-    const videoUrl = unescapeUrl(redditVideo.fallback_url)
-    const width = pickPositive(redditVideo.width, previewW)
-    const height = pickPositive(redditVideo.height, previewH)
-    const hasAudio = redditVideo.has_audio !== false && !Boolean(redditVideo.is_gif)
+  const videoUrl =
+    redditVideo && typeof redditVideo.fallback_url === 'string'
+      ? normalizeExternalUrl(redditVideo.fallback_url)
+      : null
+  if (videoUrl) {
+    const width = pickPositive(redditVideo!.width, previewW)
+    const height = pickPositive(redditVideo!.height, previewH)
+    const hasAudio = redditVideo!.has_audio !== false && !Boolean(redditVideo!.is_gif)
     const audioUrls = hasAudio ? deriveRedditVideoAudioUrls(videoUrl) : []
     return {
       kind: 'video',
@@ -829,18 +832,37 @@ export function parseMoreChildrenResponse(
     order.push(fullname)
   }
 
+  const isCycle = (startFn: string): boolean => {
+    const visited = new Set<string>([startFn])
+    let curParentId = byFullname.get(startFn)?.parentId
+    while (curParentId && curParentId !== parentFullname) {
+      if (visited.has(curParentId)) return true
+      visited.add(curParentId)
+      const next = byFullname.get(curParentId)
+      if (!next) return false
+      curParentId = next.parentId
+    }
+    return false
+  }
+
   const roots: RedditComment[] = []
   for (const fn of order) {
     const entry = byFullname.get(fn)
     if (!entry) continue
     const parent = byFullname.get(entry.parentId)
-    if (parent && entry.parentId !== parentFullname) {
-      entry.comment.depth = parent.comment.depth + 1
+    if (parent && entry.parentId !== parentFullname && entry.parentId !== fn && !isCycle(fn)) {
       parent.comment.replies.push(entry.comment)
     } else {
       roots.push(entry.comment)
     }
   }
+  const assignDepth = (nodes: RedditComment[], depth: number): void => {
+    for (const node of nodes) {
+      node.depth = depth
+      if (node.replies.length > 0) assignDepth(node.replies, depth + 1)
+    }
+  }
+  assignDepth(roots, baseDepth)
   return roots
 }
 

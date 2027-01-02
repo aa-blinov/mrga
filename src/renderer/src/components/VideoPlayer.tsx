@@ -144,9 +144,9 @@ export const VideoPlayer = memo(function VideoPlayer({
   }, [effectiveAudioDisabled, globalMuted, initialMuted])
 
   useEffect(() => {
-    setMediaReady(false)
-    lastTimeUpdateRef.current = -1
     if (prevSrcRef.current !== src) {
+      setMediaReady(false)
+      lastTimeUpdateRef.current = -1
       if (globalMuted) {
         setMuted(true)
       }
@@ -563,7 +563,8 @@ export const VideoPlayer = memo(function VideoPlayer({
           onLoadedMetadata={() => {
             syncAudioToVideo(false)
           }}
-          onError={() => {
+          onError={(event) => {
+            if (!event.currentTarget.getAttribute('src')) return
             if (audioUrls && audioIdx + 1 < audioUrls.length) {
               setAudioIdx((idx) => idx + 1)
             } else {

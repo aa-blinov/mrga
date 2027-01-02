@@ -60,8 +60,10 @@ export function SubmitPostModal({
     const clean = subreddit.trim().replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '')
     if (clean.length < 2) {
       setFlairs([])
+      setFlairId('')
       return
     }
+    setFlairId('')
     let cancelled = false
     const normalizedDefault = (defaultSubreddit || '')
       .trim()

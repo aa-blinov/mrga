@@ -138,6 +138,7 @@ export function SettingsDrawer({
     if (!open) {
       setConfirmSignOut(false)
       setBackupStatus(null)
+      setModelCacheError(null)
       return
     }
     const onKeyDown = (event: KeyboardEvent): void => {

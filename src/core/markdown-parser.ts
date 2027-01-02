@@ -483,7 +483,7 @@ function findFirstPreviewImageInText(line: string): string | null {
   INLINE_PREVIEW_IMAGE_MD_RE.lastIndex = 0
   let match: RegExpExecArray | null
   while ((match = INLINE_PREVIEW_IMAGE_MD_RE.exec(line)) !== null) {
-    const url = decodeAmpEntities(match[2])
+    const url = decodeAmpEntities(match[3])
     if (isRedditPreviewImageUrl(url)) return url
   }
 
@@ -565,7 +565,7 @@ export function extractFirstMarkdownPreviewImage(text: string): string | null {
 
 function stripInlinePreviewImages(line: string): string {
   return line
-    .replace(INLINE_PREVIEW_IMAGE_MD_RE, (full, alt: string, rawUrl: string) => {
+    .replace(INLINE_PREVIEW_IMAGE_MD_RE, (full, alt: string, _dest: string, rawUrl: string) => {
       if (!isRedditPreviewImageUrl(rawUrl)) return full
       return alt.trim()
     })

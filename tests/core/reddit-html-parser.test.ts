@@ -276,4 +276,33 @@ describe('reddit-html-parser', () => {
     expect(result.items[0].thumbnailUrl).toBeNull()
     expect(result.after).toBe('bad%E0%A4%A')
   })
+
+  it('does not match data-href or data-rel when extracting pagination cursor', () => {
+    const html = `
+      <div id="siteTable">
+        <div
+          class="thing id-t3_ok1 link"
+          data-class="ignored"
+          data-fullname="t3_ok1"
+          data-subreddit="news"
+          data-author="alice"
+          data-domain="example.com"
+          data-permalink="/r/news/comments/ok1/item/"
+          data-url="https://example.com/item"
+          data-score="1"
+          data-comments-count="0"
+          data-timestamp="1700000000000"
+        >
+          <p class="title"><a class="title" href="https://example.com/item">Ok</a></p>
+        </div>
+      </div>
+      <span class="nextprev">
+        <a data-href="https://old.reddit.com/hot/?after=t3_wrong" rel="next" href="https://old.reddit.com/hot/?after=t3_right">next &rsaquo;</a>
+      </span>
+    `
+
+    const result = parseOldRedditHtmlFeed(html, 'Home')
+    expect(result.items).toHaveLength(1)
+    expect(result.after).toBe('t3_right')
+  })
 })

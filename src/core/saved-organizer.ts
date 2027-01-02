@@ -81,7 +81,15 @@ export function sanitizeSavedItemFolders(
   const out: Record<string, string[]> = {}
   for (const [postIdRaw, listRaw] of Object.entries(raw as Record<string, unknown>)) {
     const postId = postIdRaw.trim()
-    if (!postId || !Array.isArray(listRaw)) continue
+    if (
+      !postId ||
+      postId === '__proto__' ||
+      postId === 'constructor' ||
+      postId === 'prototype' ||
+      !Array.isArray(listRaw)
+    ) {
+      continue
+    }
     const seen = new Set<string>()
     const list: string[] = []
     for (const item of listRaw) {
@@ -137,7 +145,13 @@ export function toggleSavedItemFolder(
 ): { savedFolders: string[]; savedItemFolders: Record<string, string[]> } {
   const cleanPostId = postId.trim()
   const cleanFolder = normalizeSavedFolderName(folderName)
-  if (!cleanPostId || !cleanFolder) {
+  if (
+    !cleanPostId ||
+    cleanPostId === '__proto__' ||
+    cleanPostId === 'constructor' ||
+    cleanPostId === 'prototype' ||
+    !cleanFolder
+  ) {
     return { savedFolders: folders, savedItemFolders: assignments }
   }
 

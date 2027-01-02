@@ -60,6 +60,7 @@ export function AddSubredditModal({
     if (!open) return
     const q = query.trim().replace(/^\/?r\//i, '')
     if (!q) {
+      searchSeqRef.current += 1
       setResults([])
       setSearching(false)
       return

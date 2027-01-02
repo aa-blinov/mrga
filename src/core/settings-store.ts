@@ -473,7 +473,9 @@ export function parseSettingsBackup(
     const typedKey = key as keyof MrgaSettings
     if (!isValidSettingValue(typedKey, sourceRecord[key])) continue
     if (typedKey === 'savedItemFolders' && !hasValidSavedFolders) {
-      partial.savedItemFolders = sanitizeSavedItemFolders(sourceRecord.savedItemFolders)
+      const normalizedFolders = sanitizeSavedItemFolders(sourceRecord.savedItemFolders)
+      partial.savedItemFolders = normalizedFolders
+      sanitized.savedItemFolders = normalizedFolders
       continue
     }
     ;(partial as Record<string, unknown>)[typedKey] = sanitized[typedKey]

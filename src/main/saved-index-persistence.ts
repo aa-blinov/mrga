@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
-import { mkdir, rename, writeFile } from 'fs/promises'
+import { mkdir, rename, rm, writeFile } from 'fs/promises'
 import { dirname, join } from 'path'
 import { app } from 'electron'
 import {
@@ -10,6 +10,7 @@ import {
 
 let writeChain: Promise<void> = Promise.resolve()
 let generation = 0
+let tmpSeq = 0
 
 function getSavedIndexPath(userDataDir?: string): string {
   const base = userDataDir ?? app.getPath('userData')
@@ -41,11 +42,14 @@ export function saveSavedIndexStateAsync(
   writeChain = writeChain.then(async () => {
     if (myGen !== generation) return
     try {
-      const tmpPath = `${filePath}.tmp`
+      const tmpPath = `${filePath}.${++tmpSeq}.async.tmp`
       await mkdir(dirname(filePath), { recursive: true })
       if (myGen !== generation) return
       await writeFile(tmpPath, payload, 'utf-8')
-      if (myGen !== generation) return
+      if (myGen !== generation) {
+        await rm(tmpPath, { force: true }).catch(() => undefined)
+        return
+      }
       await rename(tmpPath, filePath)
     } catch {
       // Ignore persistence write errors in restricted environments

@@ -108,4 +108,14 @@ describe('redgifs-parser', () => {
       expect(parseRedgifsGifResponse(null)).toBeNull()
     })
   })
+
+  describe('isRedgifsDomain', () => {
+    it('matches only exact redgifs.com domains and rejects lookalike hosts', () => {
+      expect(isRedgifsDomain('redgifs.com')).toBe(true)
+      expect(isRedgifsDomain('https://www.redgifs.com/watch/shinybluefox')).toBe(true)
+      expect(isRedgifsDomain('https://evilredgifs.com/watch/shinybluefox')).toBe(false)
+      expect(isRedgifsDomain('notredgifs.org')).toBe(false)
+      expect(isRedgifsDomain('https://redgifs.attacker.com/watch/abc')).toBe(false)
+    })
+  })
 })

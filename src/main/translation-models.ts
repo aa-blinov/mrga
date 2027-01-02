@@ -238,11 +238,16 @@ export async function ensureModelFiles(
 
       const hash = createHash('sha256')
       const outStream = createWriteStream(partPath)
-      const streamError = new Promise<never>((_resolve, reject) => {
-        outStream.once('error', reject)
+      let streamErr: Error | null = null
+      outStream.once('error', (err) => {
+        streamErr = err
       })
       const writeChunk = (buf: Buffer): Promise<void> =>
         new Promise((resolve, reject) => {
+          if (streamErr) {
+            reject(streamErr)
+            return
+          }
           outStream.write(buf, (err) => (err ? reject(err) : resolve()))
         })
       let fileReceived = 0
@@ -260,7 +265,7 @@ export async function ensureModelFiles(
               throw new Error(`Size limit exceeded downloading ${asset.filename}.`)
             }
             hash.update(buf)
-            await Promise.race([writeChunk(buf), streamError])
+            await writeChunk(buf)
             receivedBytes += buf.byteLength
             emitProgress(false)
           }
@@ -272,12 +277,19 @@ export async function ensureModelFiles(
             throw new Error(`Size limit exceeded downloading ${asset.filename}.`)
           }
           hash.update(buf)
-          await Promise.race([writeChunk(buf), streamError])
+          await writeChunk(buf)
           receivedBytes += buf.byteLength
           emitProgress(false)
         }
         await new Promise<void>((resolve, reject) => {
-          outStream.end((err?: Error | null) => (err ? reject(err) : resolve()))
+          if (streamErr) {
+            reject(streamErr)
+            return
+          }
+          outStream.end((err?: Error | null) => {
+            if (err || streamErr) reject(err ?? streamErr)
+            else resolve()
+          })
         })
       } catch (writeErr) {
         outStream.destroy()
@@ -306,7 +318,7 @@ export async function ensureModelFiles(
       verifiedPaths.add(verifiedCacheKey(destPath, asset))
       emitProgress(true)
     } catch (err) {
-      await rm(partPath, { force: true })
+      await rm(partPath, { force: true }).catch(() => undefined)
       if (timedOut) {
         throw new Error(`Timed out downloading ${asset.filename}.`)
       }

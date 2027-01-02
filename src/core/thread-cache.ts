@@ -20,8 +20,8 @@ export class ThreadCache {
   private readonly ttlMs: number
 
   constructor(maxEntries = DEFAULT_THREAD_CACHE_MAX, ttlMs = DEFAULT_THREAD_CACHE_TTL_MS) {
-    this.maxEntries = Math.max(1, maxEntries)
-    this.ttlMs = Math.max(1, ttlMs)
+    this.maxEntries = Number.isFinite(maxEntries) ? Math.max(1, maxEntries) : DEFAULT_THREAD_CACHE_MAX
+    this.ttlMs = Number.isFinite(ttlMs) ? Math.max(1, ttlMs) : DEFAULT_THREAD_CACHE_TTL_MS
   }
 
   public get(permalink: string, sort: CommentSort, now = Date.now()): ThreadResult | null {

@@ -67,7 +67,7 @@ export function classifyUrl(rawUrl: string): UrlClass {
   if (AUTH_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))) return 'auth'
   if (path === '/media' || path.startsWith('/media/')) return 'media'
   if (MODERN_ONLY_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))) return 'modern-only'
-  if (/^\/(?:r\/[^/]+\/)?comments\/[a-z0-9]+/i.test(url.pathname)) return 'thread'
+  if (/^\/(?:(?:r|user|u)\/[^/]+\/)?comments\/[a-z0-9]+/i.test(url.pathname)) return 'thread'
 
   return 'feed'
 }
@@ -123,7 +123,7 @@ export function parseInternalRedditTarget(rawInput: string): InternalRedditTarge
     return null
   }
 
-  const threadMatch = pathname.match(/^(\/(?:r\/[^/]+\/)?comments\/[a-z0-9]+(?:\/[^/?#]*)?(?:\/[a-z0-9]+)?\/?)/i)
+  const threadMatch = pathname.match(/^(\/(?:(?:r|user|u)\/[^/]+\/)?comments\/[a-z0-9]+(?:\/[^/?#]*)?(?:\/[a-z0-9]+)?\/?)/i)
   if (threadMatch) {
     const permalink = threadMatch[1].endsWith('/') ? threadMatch[1] : `${threadMatch[1]}/`
     return { kind: 'thread', permalink }

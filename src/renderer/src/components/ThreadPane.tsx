@@ -382,14 +382,19 @@ const CommentNode = memo(function CommentNode({
     if (!replyText.trim()) return
     setSubmitting(true)
     setReplyError(null)
-    const res = await onSubmitComment(comment.fullname, replyText.trim())
-    setSubmitting(false)
-    if (res.ok) {
-      setReplyText('')
-      setReplyPreview(false)
-      setReplyOpen(false)
-    } else {
-      setReplyError(res.error || 'Could not post reply.')
+    try {
+      const res = await onSubmitComment(comment.fullname, replyText.trim())
+      if (res.ok) {
+        setReplyText('')
+        setReplyPreview(false)
+        setReplyOpen(false)
+      } else {
+        setReplyError(res.error || 'Could not post reply.')
+      }
+    } catch {
+      setReplyError('Could not post reply.')
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -417,13 +422,18 @@ const CommentNode = memo(function CommentNode({
     if (!onEditComment || !editText.trim()) return
     setEditBusy(true)
     setEditError(null)
-    const res = await onEditComment(comment.fullname, editText.trim())
-    setEditBusy(false)
-    if (res.ok) {
-      setEditing(false)
-      setEditPreview(false)
-    } else {
-      setEditError(res.error || 'Could not update comment.')
+    try {
+      const res = await onEditComment(comment.fullname, editText.trim())
+      if (res.ok) {
+        setEditing(false)
+        setEditPreview(false)
+      } else {
+        setEditError(res.error || 'Could not update comment.')
+      }
+    } catch {
+      setEditError('Could not update comment.')
+    } finally {
+      setEditBusy(false)
     }
   }
 
@@ -1131,14 +1141,18 @@ function VideoMediaPlayer({
 
   const handleSave = async () => {
     if (!onSaveMedia) return
-    const res = await onSaveMedia({
-      url: active.url,
-      kind: active.kind === 'gif' ? 'gif' : 'video',
-      suggestedName: `${post.subreddit}-${post.id}`,
-      audioUrls: active.source === 'reddit' && !media.redgifsSlug ? media.audioUrls : undefined
-    })
-    if (res.canceled) return
-    setSaveState(res.ok ? 'saved' : 'error')
+    try {
+      const res = await onSaveMedia({
+        url: active.url,
+        kind: active.kind === 'gif' ? 'gif' : 'video',
+        suggestedName: `${post.subreddit}-${post.id}`,
+        audioUrls: active.source === 'reddit' && !media.redgifsSlug ? media.audioUrls : undefined
+      })
+      if (res.canceled) return
+      setSaveState(res.ok ? 'saved' : 'error')
+    } catch {
+      setSaveState('error')
+    }
     window.setTimeout(() => setSaveState('idle'), 1600)
   }
 
@@ -1281,20 +1295,28 @@ const PostMedia = memo(function PostMedia({
 
   const runCopy = async (url: string) => {
     if (!onCopyImage) return
-    const res = await onCopyImage(url)
-    setCopyState(res.ok ? 'copied' : 'error')
+    try {
+      const res = await onCopyImage(url)
+      setCopyState(res.ok ? 'copied' : 'error')
+    } catch {
+      setCopyState('error')
+    }
     window.setTimeout(() => setCopyState('idle'), 1500)
   }
 
   const runSave = async (url: string, suffix = '') => {
     if (!onSaveMedia) return
-    const res = await onSaveMedia({
-      url,
-      kind: /\.gif(?:$|\?)/i.test(url) ? 'gif' : 'image',
-      suggestedName: `${post.subreddit}-${post.id}${suffix}`
-    })
-    if (res.canceled) return
-    setSaveState(res.ok ? 'saved' : 'error')
+    try {
+      const res = await onSaveMedia({
+        url,
+        kind: /\.gif(?:$|\?)/i.test(url) ? 'gif' : 'image',
+        suggestedName: `${post.subreddit}-${post.id}${suffix}`
+      })
+      if (res.canceled) return
+      setSaveState(res.ok ? 'saved' : 'error')
+    } catch {
+      setSaveState('error')
+    }
     window.setTimeout(() => setSaveState('idle'), 1500)
   }
 
@@ -1692,6 +1714,7 @@ export const ThreadPane = memo(function ThreadPane({
     setBatchError(null)
     setBatchNotice(null)
     setRootMoreLoading(false)
+    setRootMoreError(null)
     if (batchNoticeTimerRef.current !== null) {
       window.clearTimeout(batchNoticeTimerRef.current)
       batchNoticeTimerRef.current = null
@@ -1775,11 +1798,17 @@ export const ThreadPane = memo(function ThreadPane({
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [findOpen, post, lightboxState])
 
+  const lastFindRequestNonceRef = useRef(0)
   useEffect(() => {
-    if (findRequestNonce > 0 && post) {
+    if (findRequestNonce > 0 && findRequestNonce !== lastFindRequestNonceRef.current && post) {
       setFindOpen(true)
-      window.setTimeout(() => findInputRef.current?.focus(), 20)
+      const timer = window.setTimeout(() => {
+        lastFindRequestNonceRef.current = findRequestNonce
+        findInputRef.current?.focus()
+      }, 20)
+      return () => window.clearTimeout(timer)
     }
+    return undefined
   }, [findRequestNonce, post])
 
   useEffect(() => {

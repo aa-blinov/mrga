@@ -4,7 +4,11 @@ export function isAllowedPermission(permission: string): boolean {
   return ALLOWED_PERMISSIONS.has(permission)
 }
 
-export function isSafeAppNavigation(targetUrl: string, rendererDevOrigin: string | null): boolean {
+export function isSafeAppNavigation(
+  targetUrl: string,
+  rendererDevOrigin: string | null,
+  allowedFileUrl?: string | null
+): boolean {
   let parsed: URL
   try {
     parsed = new URL(targetUrl)
@@ -12,7 +16,13 @@ export function isSafeAppNavigation(targetUrl: string, rendererDevOrigin: string
     return false
   }
   if (parsed.protocol === 'file:') {
-    return true
+    if (!allowedFileUrl) return true
+    try {
+      const allowed = new URL(allowedFileUrl)
+      return parsed.protocol === 'file:' && parsed.pathname === allowed.pathname
+    } catch {
+      return false
+    }
   }
   if (rendererDevOrigin) {
     try {

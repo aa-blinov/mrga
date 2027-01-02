@@ -222,4 +222,14 @@ describe('markdown-parser', () => {
     const excerpt = extractMarkdownExcerpt(text, 40)
     expect(excerpt.startsWith('Alpha [1]')).toBe(true)
   })
+
+  it('extracts and strips inline preview images with angle brackets or titles', () => {
+    const md = 'Intro ![shot](<https://i.redd.it/sample123.png>) text'
+    expect(extractFirstMarkdownPreviewImage(md)).toBe('https://i.redd.it/sample123.png')
+    expect(extractMarkdownExcerpt(md)).toBe('Intro shot text')
+
+    const titled = 'See ![pic](https://preview.redd.it/abc.png?width=640&s=1 "cap") end'
+    expect(extractFirstMarkdownPreviewImage(titled)).toBe('https://preview.redd.it/abc.png?width=640&s=1')
+    expect(extractMarkdownExcerpt(titled)).toBe('See pic end')
+  })
 })

@@ -87,4 +87,10 @@ describe('FeedCache', () => {
     cache.clear()
     expect(cache.size).toBe(0)
   })
+
+  it('encodes delimiter characters so queries cannot collide across segments', () => {
+    const k1 = buildFeedCacheKey({ section: null, query: 'foo|sort=new', sort: 'best' })
+    const k2 = buildFeedCacheKey({ section: null, query: 'foo', sort: 'new' })
+    expect(k1).not.toBe(k2)
+  })
 })

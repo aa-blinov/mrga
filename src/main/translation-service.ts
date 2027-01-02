@@ -151,7 +151,12 @@ export class TranslationService {
     const worker = this.ensureWorker()
     return new Promise<WorkerReply>((resolve, reject) => {
       this.pending.set(id, { resolve, reject })
-      worker.postMessage({ ...payload, id })
+      try {
+        worker.postMessage({ ...payload, id })
+      } catch (err) {
+        this.pending.delete(id)
+        reject(err instanceof Error ? err : new Error('Could not send message to translation worker.'))
+      }
     })
   }
 
@@ -238,6 +243,9 @@ export class TranslationService {
 
     try {
       const modelPaths = await this.getModelPaths(pair)
+      if (this.clearingPromise) {
+        await this.clearingPromise
+      }
       if (this.disposed) {
         return { ok: false, error: 'Translation service disposed.' }
       }

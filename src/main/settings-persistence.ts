@@ -1,11 +1,12 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
-import { mkdir, rename, writeFile } from 'fs/promises'
+import { mkdir, rename, rm, writeFile } from 'fs/promises'
 import { dirname, join } from 'path'
 import { app } from 'electron'
 import { DEFAULT_SETTINGS, sanitizeSettings, type MrgaSettings } from '../core/settings-store'
 
 let writeChain: Promise<void> = Promise.resolve()
 let generation = 0
+let tmpSeq = 0
 
 function getSettingsPath(): string {
   return join(app.getPath('userData'), 'settings.json')
@@ -58,11 +59,14 @@ export function savePersistedSettingsAsync(settings: MrgaSettings): Promise<void
     if (myGen !== generation) return
     try {
       const filePath = getSettingsPath()
-      const tmpPath = `${filePath}.tmp`
+      const tmpPath = `${filePath}.${++tmpSeq}.async.tmp`
       await mkdir(dirname(filePath), { recursive: true })
       if (myGen !== generation) return
       await writeFile(tmpPath, payload, 'utf-8')
-      if (myGen !== generation) return
+      if (myGen !== generation) {
+        await rm(tmpPath, { force: true }).catch(() => undefined)
+        return
+      }
       await rename(tmpPath, filePath)
     } catch {
       // Ignore persistence write errors in restricted environments

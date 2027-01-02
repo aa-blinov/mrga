@@ -70,6 +70,7 @@ export class RedditService {
     this.authGeneration += 1
     this.modhash = null
     this.aboutCache.clear()
+    this.aboutInFlight.clear()
   }
 
   private jsonHeaders(): Record<string, string> {
@@ -201,6 +202,7 @@ export class RedditService {
     transientError?: boolean
   }> {
     const empty: AccountSnapshot = { loggedIn: false, username: null, unreadCount: 0, subreddits: [] }
+    const reqAuthGen = this.authGeneration
     let username: string | null = null
     let inboxCountFallback = 0
     let skipUnreadFetch = false
@@ -213,7 +215,7 @@ export class RedditService {
       try {
         const meRes = await this.fetchWithTimeout(url, { headers: this.jsonHeaders() }, 8000)
         if (meRes.status === 401 || isLoggedOutRedirectUrl(meRes.url)) {
-          this.modhash = null
+          if (reqAuthGen === this.authGeneration) this.modhash = null
           return { account: empty, modhash: null, authRequired: true }
         }
         if (meRes.status === 429 && this.parseRateLimitResetSeconds(meRes) !== null) {
@@ -235,7 +237,9 @@ export class RedditService {
         const name = meData?.data?.name
         if (typeof name === 'string' && name.trim()) {
           username = name.trim()
-          this.modhash = typeof meData?.data?.modhash === 'string' ? meData.data.modhash : this.modhash
+          if (reqAuthGen === this.authGeneration && typeof meData?.data?.modhash === 'string') {
+            this.modhash = meData.data.modhash
+          }
           inboxCountFallback =
             typeof meData?.data?.inbox_count === 'number' && meData.data.inbox_count > 0
               ? meData.data.inbox_count
@@ -245,6 +249,7 @@ export class RedditService {
           }
           break
         }
+        if (reqAuthGen === this.authGeneration) this.modhash = null
         return { account: empty, modhash: null, authRequired: true }
       } catch {
         continue
@@ -259,6 +264,7 @@ export class RedditService {
           8000
         )
         if (htmlRes.status === 401 || isLoggedOutRedirectUrl(htmlRes.url)) {
+          if (reqAuthGen === this.authGeneration) this.modhash = null
           return { account: empty, modhash: null, authRequired: true }
         }
         if (htmlRes.ok) {
@@ -275,13 +281,14 @@ export class RedditService {
           ) {
             username = candidate
             const modhashMatch = html.match(/"modhash"\s*:\s*"([^"]+)"/)
-            if (modhashMatch?.[1]) {
+            if (reqAuthGen === this.authGeneration && modhashMatch?.[1]) {
               this.modhash = modhashMatch[1]
             }
           } else if (
             html.includes('class="login-form"') ||
             html.includes('action="https://old.reddit.com/post/login"')
           ) {
+            if (reqAuthGen === this.authGeneration) this.modhash = null
             return { account: empty, modhash: null, authRequired: true }
           }
         }
@@ -315,12 +322,16 @@ export class RedditService {
             ).catch(() => null)
       ])
       if (subsRes?.ok) {
-        const subsData = (await subsRes.json()) as {
-          data?: { children?: Array<{ data?: { display_name?: string } }> }
-        }
-        for (const child of subsData?.data?.children ?? []) {
-          const name = child?.data?.display_name?.trim().toLowerCase()
-          if (name) subsSet.add(name)
+        try {
+          const subsData = (await subsRes.json()) as {
+            data?: { children?: Array<{ data?: { display_name?: string } }> }
+          }
+          for (const child of subsData?.data?.children ?? []) {
+            const name = child?.data?.display_name?.trim().toLowerCase()
+            if (name) subsSet.add(name)
+          }
+        } catch {
+          // Preserve customFeeds and unreadCount if subreddit list returns invalid JSON
         }
       }
       if (multiRes?.ok) {
@@ -453,7 +464,10 @@ export class RedditService {
       const cleanSub = subreddit
         ? subreddit.trim().replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '')
         : ''
-      const tParam = timeRange ? `&t=${encodeURIComponent(timeRange)}` : ''
+      const tParam =
+        timeRange && (sort === 'top' || timeRange === 'all')
+          ? `&t=${encodeURIComponent(timeRange)}`
+          : ''
       if (cleanSub) {
         const cleanFlair = flair?.trim()
         const effectiveQuery = cleanFlair ? `${q} flair:"${cleanFlair}"` : q
@@ -515,7 +529,13 @@ export class RedditService {
       if (!res.ok) {
         throw new Error(this.formatHttpError(res, 'loading Inbox'))
       }
-      return parseInboxListing(await res.json())
+      let inboxJson: unknown
+      try {
+        inboxJson = await res.json()
+      } catch {
+        throw new Error('Reddit returned invalid JSON while loading Inbox.')
+      }
+      return parseInboxListing(inboxJson)
     }
 
     let sourceTitle = 'Home'
@@ -543,7 +563,7 @@ export class RedditService {
       if (cleanFlair) {
         const q = `flair:"${cleanFlair}"`
         const searchSort = sort === 'best' ? 'relevance' : sort
-        const tVal = sort === 'top' ? timeRange || 'all' : timeRange || 'all'
+        const tVal = sort === 'top' ? timeRange || 'all' : 'all'
         jsonUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/search.json?q=${encodeURIComponent(q)}&restrict_sr=1&sort=${encodeURIComponent(searchSort)}&t=${encodeURIComponent(tVal)}&limit=50&raw_json=1`
         htmlUrl = `https://old.reddit.com/r/${encodeURIComponent(clean)}/search/?q=${encodeURIComponent(q)}&restrict_sr=1&sort=${encodeURIComponent(searchSort)}&t=${encodeURIComponent(tVal)}`
       } else if (sort === 'top') {
@@ -824,17 +844,16 @@ export class RedditService {
     const uh = await this.ensureModhash()
     if (!uh) return { ok: false, error: 'Sign in required to update custom feeds.' }
 
-    const cleanPath = this.normalizeMultiApiPath(path)
-    const cleanSubs = Array.from(
-      new Set(subreddits.map((s) => normalizeSubredditName(s)).filter(Boolean))
-    ).sort((a, b) => a.localeCompare(b))
-    const model = JSON.stringify({
-      display_name: cleanName,
-      subreddits: cleanSubs.map((name) => ({ name }))
-    })
-    const body = new URLSearchParams({ model, uh })
-
     try {
+      const cleanPath = this.normalizeMultiApiPath(path)
+      const cleanSubs = Array.from(
+        new Set(subreddits.map((s) => normalizeSubredditName(s)).filter(Boolean))
+      ).sort((a, b) => a.localeCompare(b))
+      const model = JSON.stringify({
+        display_name: cleanName,
+        subreddits: cleanSubs.map((name) => ({ name }))
+      })
+      const body = new URLSearchParams({ model, uh })
       const res = await this.fetchWithTimeout(
         `https://old.reddit.com/api/multi${cleanPath}`,
         {
@@ -857,8 +876,13 @@ export class RedditService {
         subreddits: cleanSubs
       }
       return { ok: true, feed }
-    } catch {
-      return { ok: false, error: 'Could not update custom feed.' }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error && err.message === 'Invalid custom feed path.'
+          ? err.message
+          : 'Could not update custom feed.'
+      }
     }
   }
 
@@ -872,7 +896,12 @@ export class RedditService {
     const uh = await this.ensureModhash()
     if (!uh) return { ok: false, error: 'Sign in required to edit custom feeds.' }
 
-    const cleanPath = this.normalizeMultiApiPath(path)
+    let cleanPath: string
+    try {
+      cleanPath = this.normalizeMultiApiPath(path)
+    } catch {
+      return { ok: false, error: 'Invalid custom feed path.' }
+    }
     const body = new URLSearchParams({
       model: JSON.stringify({ name: cleanSub }),
       uh
@@ -915,7 +944,12 @@ export class RedditService {
     const uh = await this.ensureModhash()
     if (!uh) return { ok: false, error: 'Sign in required to edit custom feeds.' }
 
-    const cleanPath = this.normalizeMultiApiPath(path)
+    let cleanPath: string
+    try {
+      cleanPath = this.normalizeMultiApiPath(path)
+    } catch {
+      return { ok: false, error: 'Invalid custom feed path.' }
+    }
 
     try {
       const res = await this.fetchWithTimeout(
@@ -946,7 +980,12 @@ export class RedditService {
   public async deleteCustomFeed(path: string): Promise<{ ok: boolean; error?: string }> {
     const uh = await this.ensureModhash()
     if (!uh) return { ok: false, error: 'Sign in required to delete custom feeds.' }
-    const cleanPath = this.normalizeMultiApiPath(path)
+    let cleanPath: string
+    try {
+      cleanPath = this.normalizeMultiApiPath(path)
+    } catch {
+      return { ok: false, error: 'Invalid custom feed path.' }
+    }
 
     try {
       const res = await this.fetchWithTimeout(
@@ -1368,7 +1407,12 @@ export class RedditService {
       throw new Error(this.formatHttpError(listRes, `loading u/${clean}`))
     }
     const aboutRaw = aboutRes?.ok ? await aboutRes.json().catch(() => null) : null
-    const listingRaw = await listRes.json()
+    let listingRaw: unknown
+    try {
+      listingRaw = await listRes.json()
+    } catch {
+      throw new Error(`Reddit returned invalid JSON while loading u/${clean}.`)
+    }
     return parseUserProfileListing(listingRaw, aboutRaw, clean, tab)
   }
 }

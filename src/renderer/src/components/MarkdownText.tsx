@@ -434,7 +434,7 @@ function renderInline(
         const key = nextKey()
         nodes.push(
           <del key={key} className="mrga-md-del">
-            {renderInline(line.slice(i + 2, closeIdx), onOpenExternal, `${key}-d`, inLink, plainLinks)}
+            {renderInline(line.slice(i + 2, closeIdx), onOpenExternal, `${key}-d`, inLink, plainLinks, onOpenImage)}
           </del>
         )
         i = closeIdx + 2
@@ -456,7 +456,8 @@ function renderInline(
                 onOpenExternal,
                 `${key}-bi`,
                 inLink,
-                plainLinks
+                plainLinks,
+                onOpenImage
               )}
             </em>
           </strong>
@@ -474,7 +475,7 @@ function renderInline(
         const key = nextKey()
         nodes.push(
           <strong key={key}>
-            {renderInline(line.slice(i + 2, closeIdx), onOpenExternal, `${key}-b`, inLink, plainLinks)}
+            {renderInline(line.slice(i + 2, closeIdx), onOpenExternal, `${key}-b`, inLink, plainLinks, onOpenImage)}
           </strong>
         )
         i = closeIdx + 2
@@ -490,7 +491,7 @@ function renderInline(
         const key = nextKey()
         nodes.push(
           <em key={key}>
-            {renderInline(line.slice(i + 1, closeIdx), onOpenExternal, `${key}-i`, inLink, plainLinks)}
+            {renderInline(line.slice(i + 1, closeIdx), onOpenExternal, `${key}-i`, inLink, plainLinks, onOpenImage)}
           </em>
         )
         i = closeIdx + 1
@@ -510,7 +511,7 @@ function renderInline(
         const key = nextKey()
         nodes.push(
           <strong key={key}>
-            {renderInline(line.slice(i + 2, closeIdx), onOpenExternal, `${key}-ub`, inLink, plainLinks)}
+            {renderInline(line.slice(i + 2, closeIdx), onOpenExternal, `${key}-ub`, inLink, plainLinks, onOpenImage)}
           </strong>
         )
         i = closeIdx + 2
@@ -530,7 +531,7 @@ function renderInline(
         const key = nextKey()
         nodes.push(
           <em key={key}>
-            {renderInline(line.slice(i + 1, closeIdx), onOpenExternal, `${key}-ui`, inLink, plainLinks)}
+            {renderInline(line.slice(i + 1, closeIdx), onOpenExternal, `${key}-ui`, inLink, plainLinks, onOpenImage)}
           </em>
         )
         i = closeIdx + 1
@@ -552,7 +553,8 @@ function renderInline(
                 onOpenExternal,
                 `${key}-s`,
                 inLink,
-                plainLinks
+                plainLinks,
+                onOpenImage
               )}
             </sup>
           )

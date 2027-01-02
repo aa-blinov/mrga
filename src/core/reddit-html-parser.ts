@@ -32,7 +32,7 @@ function decodeEntities(input: string): string {
 }
 
 function getAttr(tag: string, name: string): string | null {
-  const re = new RegExp(`\\b${name}="([^"]*)"`, 'i')
+  const re = new RegExp(`(?:^|\\s)${name}="([^"]*)"`, 'i')
   const match = tag.match(re)
   return match ? decodeEntities(match[1]) : null
 }

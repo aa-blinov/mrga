@@ -84,6 +84,7 @@ export function QuickSwitcher({
 
   useEffect(() => {
     if (!open || !onSearchSubreddits) {
+      searchSeqRef.current += 1
       setRemoteResults([])
       setSearching(false)
       return

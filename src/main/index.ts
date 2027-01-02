@@ -1,5 +1,6 @@
 import { existsSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { pathToFileURL } from 'url'
 import {
   app,
   BrowserWindow,
@@ -69,58 +70,73 @@ function registerIpcHandlers(getVm: () => ViewManager | null): void {
   if (ipcRegistered) return
   ipcRegistered = true
 
-  ipcMain.handle(IPC.GET_STATE, () => getVm()?.getState())
-  ipcMain.handle(IPC.NAVIGATE_SECTION, (_e, section: NavSection) => getVm()?.navigateSection(section))
-  ipcMain.handle(IPC.NAVIGATE_SUBREDDIT, (_e, sub: string) => getVm()?.navigateSubreddit(sub))
-  ipcMain.handle(IPC.NAVIGATE_CUSTOM_FEED, (_e, feed: RedditCustomFeed) =>
+  const isMainSender = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): boolean =>
+    Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents)
+
+  const handle = <A extends unknown[], R>(
+    channel: string,
+    listener: (event: Electron.IpcMainInvokeEvent, ...args: A) => R
+  ): void => {
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!isMainSender(event)) return undefined
+      return listener(event, ...(args as A))
+    })
+  }
+
+  handle(IPC.GET_STATE, () => getVm()?.getState())
+  handle(IPC.NAVIGATE_SECTION, (_e, section: NavSection) => getVm()?.navigateSection(section))
+  handle(IPC.NAVIGATE_SUBREDDIT, (_e, sub: string) => getVm()?.navigateSubreddit(sub))
+  handle(IPC.NAVIGATE_CUSTOM_FEED, (_e, feed: RedditCustomFeed) =>
     getVm()?.navigateCustomFeed(feed)
   )
-  ipcMain.handle(IPC.NAVIGATE_QUERY, (_e, query: string, subreddit?: string | null) =>
+  handle(IPC.NAVIGATE_QUERY, (_e, query: string, subreddit?: string | null) =>
     getVm()?.navigateQuery(query, subreddit)
   )
-  ipcMain.handle(IPC.NAVIGATE_USER, (_e, username: string, tab?: UserProfileTab) =>
+  handle(IPC.NAVIGATE_USER, (_e, username: string, tab?: UserProfileTab) =>
     getVm()?.navigateUser(username, tab)
   )
-  ipcMain.handle(IPC.SET_USER_TAB, (_e, tab: UserProfileTab) => getVm()?.setUserTab(tab))
-  ipcMain.handle(IPC.SET_SORT, (_e, sort: FeedSort) => getVm()?.setSort(sort))
-  ipcMain.handle(IPC.SET_TIME_RANGE, (_e, range: FeedTimeRange) => getVm()?.setTimeRange(range))
-  ipcMain.handle(IPC.SET_FLAIR_FILTER, (_e, flair: string | null) => getVm()?.setFlairFilter(flair))
-  ipcMain.handle(IPC.OPEN_THREAD, (_e, url: string, title: string) => getVm()?.openThread(url, title))
-  ipcMain.handle(IPC.CLOSE_THREAD, () => getVm()?.closeThread())
-  ipcMain.handle(IPC.RETRY_THREAD, () => getVm()?.retryThread())
-  ipcMain.handle(IPC.OPEN_EXTERNAL, (_e, url: string) => getVm()?.openExternal(url))
-  ipcMain.handle(IPC.OPEN_MODERN, (_e, url?: string) => getVm()?.openModern(url))
-  ipcMain.handle(IPC.CLOSE_MODERN, () => getVm()?.closeModern())
-  ipcMain.handle(IPC.OPEN_SIGN_IN, () => getVm()?.openSignIn())
-  ipcMain.handle(IPC.SIGN_OUT, () => getVm()?.signOut())
-  ipcMain.handle(IPC.UPDATE_SETTINGS, (_e, partial: Partial<MrgaSettings>) => getVm()?.updateSettings(partial))
-  ipcMain.handle(IPC.EXPORT_SETTINGS, () => getVm()?.exportSettings())
-  ipcMain.handle(IPC.IMPORT_SETTINGS, () => getVm()?.importSettings())
-  ipcMain.handle(IPC.TRANSLATE_TEXT, (_e, text: string, target?: TranslationTargetLang) =>
+  handle(IPC.SET_USER_TAB, (_e, tab: UserProfileTab) => getVm()?.setUserTab(tab))
+  handle(IPC.SET_SORT, (_e, sort: FeedSort) => getVm()?.setSort(sort))
+  handle(IPC.SET_TIME_RANGE, (_e, range: FeedTimeRange) => getVm()?.setTimeRange(range))
+  handle(IPC.SET_FLAIR_FILTER, (_e, flair: string | null) => getVm()?.setFlairFilter(flair))
+  handle(IPC.OPEN_THREAD, (_e, url: string, title: string) => getVm()?.openThread(url, title))
+  handle(IPC.CLOSE_THREAD, () => getVm()?.closeThread())
+  handle(IPC.RETRY_THREAD, () => getVm()?.retryThread())
+  handle(IPC.OPEN_EXTERNAL, (_e, url: string) => getVm()?.openExternal(url))
+  handle(IPC.OPEN_MODERN, (_e, url?: string) => getVm()?.openModern(url))
+  handle(IPC.CLOSE_MODERN, () => getVm()?.closeModern())
+  handle(IPC.OPEN_SIGN_IN, () => getVm()?.openSignIn())
+  handle(IPC.SIGN_OUT, () => getVm()?.signOut())
+  handle(IPC.UPDATE_SETTINGS, (_e, partial: Partial<MrgaSettings>) => getVm()?.updateSettings(partial))
+  handle(IPC.EXPORT_SETTINGS, () => getVm()?.exportSettings())
+  handle(IPC.IMPORT_SETTINGS, () => getVm()?.importSettings())
+  handle(IPC.TRANSLATE_TEXT, (_e, text: string, target?: TranslationTargetLang) =>
     getVm()?.translateText(text, target)
   )
-  ipcMain.handle(IPC.GET_TRANSLATION_CACHE, () => getVm()?.getTranslationCache())
-  ipcMain.handle(IPC.CLEAR_TRANSLATION_CACHE, () => getVm()?.clearTranslationCache())
-  ipcMain.handle(IPC.GET_SAVED_INDEX, () => getVm()?.getSavedIndex())
-  ipcMain.handle(
+  handle(IPC.GET_TRANSLATION_CACHE, () => getVm()?.getTranslationCache())
+  handle(IPC.CLEAR_TRANSLATION_CACHE, () => getVm()?.clearTranslationCache())
+  handle(IPC.GET_SAVED_INDEX, () => getVm()?.getSavedIndex())
+  handle(
     IPC.MERGE_SAVED_PAGE,
-    (_e, items, after: string | null, mode: 'page1' | 'append') =>
+    (_e, items: Parameters<ViewManager['mergeSavedPage']>[0], after: string | null, mode: 'page1' | 'append') =>
       getVm()?.mergeSavedPage(items, after, mode)
   )
-  ipcMain.handle(IPC.UPSERT_SAVED_POST, (_e, post) => getVm()?.upsertSavedPost(post))
-  ipcMain.handle(IPC.REMOVE_SAVED_POST, (_e, postId: string) => getVm()?.removeSavedPost(postId))
-  ipcMain.handle(IPC.TOGGLE_FAVORITE, (_e, sub: string) => getVm()?.toggleFavorite(sub))
-  ipcMain.handle(IPC.TOGGLE_FOCUS_MODE, () => getVm()?.toggleFocusMode())
-  ipcMain.handle(IPC.SET_OVERLAY_OPEN, (_e, open: boolean) => getVm()?.setOverlayOpen(open))
-  ipcMain.handle(IPC.REFRESH_FEED, () => getVm()?.refreshFeed())
-  ipcMain.handle(
+  handle(IPC.UPSERT_SAVED_POST, (_e, post: Parameters<ViewManager['upsertSavedPost']>[0]) =>
+    getVm()?.upsertSavedPost(post)
+  )
+  handle(IPC.REMOVE_SAVED_POST, (_e, postId: string) => getVm()?.removeSavedPost(postId))
+  handle(IPC.TOGGLE_FAVORITE, (_e, sub: string) => getVm()?.toggleFavorite(sub))
+  handle(IPC.TOGGLE_FOCUS_MODE, () => getVm()?.toggleFocusMode())
+  handle(IPC.SET_OVERLAY_OPEN, (_e, open: boolean) => getVm()?.setOverlayOpen(open))
+  handle(IPC.REFRESH_FEED, () => getVm()?.refreshFeed())
+  handle(
     IPC.FETCH_FEED,
     (_e, params?: FetchFeedRequest) => getVm()?.fetchFeed(params)
   )
-  ipcMain.handle(IPC.FETCH_THREAD, (_e, permalink: string, sort: CommentSort, background?: boolean) =>
+  handle(IPC.FETCH_THREAD, (_e, permalink: string, sort: CommentSort, background?: boolean) =>
     getVm()?.fetchThread(permalink, sort, background)
   )
-  ipcMain.handle(
+  handle(
     IPC.FETCH_MORE_COMMENTS,
     (
       _e,
@@ -131,66 +147,70 @@ function registerIpcHandlers(getVm: () => ViewManager | null): void {
       depth: number
     ) => getVm()?.fetchMoreComments(linkFullname, children, sort, parentFullname, depth)
   )
-  ipcMain.handle(
+  handle(
     IPC.FETCH_USER_PROFILE,
     (_e, username: string, tab: UserProfileTab, after?: string | null) =>
       getVm()?.fetchUserProfile(username, tab, after)
   )
-  ipcMain.handle(IPC.FETCH_SUBREDDIT_ABOUT, (_e, subreddit: string) =>
+  handle(IPC.FETCH_SUBREDDIT_ABOUT, (_e, subreddit: string) =>
     getVm()?.fetchSubredditAbout(subreddit)
   )
-  ipcMain.handle(IPC.VOTE, (_e, fullname: string, dir: 1 | 0 | -1) => getVm()?.vote(fullname, dir))
-  ipcMain.handle(IPC.SAVE, (_e, fullname: string, saved: boolean) => getVm()?.save(fullname, saved))
-  ipcMain.handle(IPC.HIDE_POST, (_e, fullname: string, hide: boolean) =>
+  handle(IPC.VOTE, (_e, fullname: string, dir: 1 | 0 | -1) => getVm()?.vote(fullname, dir))
+  handle(IPC.SAVE, (_e, fullname: string, saved: boolean) => getVm()?.save(fullname, saved))
+  handle(IPC.HIDE_POST, (_e, fullname: string, hide: boolean) =>
     getVm()?.hidePost(fullname, hide)
   )
-  ipcMain.handle(IPC.SUBMIT_COMMENT, (_e, parentFullname: string, text: string) =>
+  handle(IPC.SUBMIT_COMMENT, (_e, parentFullname: string, text: string) =>
     getVm()?.submitComment(parentFullname, text)
   )
-  ipcMain.handle(IPC.EDIT_COMMENT, (_e, fullname: string, text: string) =>
+  handle(IPC.EDIT_COMMENT, (_e, fullname: string, text: string) =>
     getVm()?.editComment(fullname, text)
   )
-  ipcMain.handle(IPC.DELETE_THING, (_e, fullname: string) => getVm()?.deleteThing(fullname))
-  ipcMain.handle(IPC.SUBMIT_POST, (_e, params: SubmitPostParams) => getVm()?.submitPost(params))
-  ipcMain.handle(IPC.SAVE_MEDIA, (_e, params: SaveMediaParams) => getVm()?.saveMedia(params))
-  ipcMain.handle(IPC.COPY_IMAGE, (_e, url: string) => getVm()?.copyImage(url))
-  ipcMain.handle(IPC.CHECK_UPDATES, (_e, force?: boolean) => getVm()?.checkUpdates(force))
-  ipcMain.handle(IPC.RESOLVE_REDGIFS, (_e, slug: string) => getVm()?.resolveRedgifs(slug))
-  ipcMain.handle(IPC.CREATE_CUSTOM_FEED, (_e, displayName: string, subreddits: string[]) =>
+  handle(IPC.DELETE_THING, (_e, fullname: string) => getVm()?.deleteThing(fullname))
+  handle(IPC.SUBMIT_POST, (_e, params: SubmitPostParams) => getVm()?.submitPost(params))
+  handle(IPC.SAVE_MEDIA, (_e, params: SaveMediaParams) => getVm()?.saveMedia(params))
+  handle(IPC.COPY_IMAGE, (_e, url: string) => getVm()?.copyImage(url))
+  handle(IPC.CHECK_UPDATES, (_e, force?: boolean) => getVm()?.checkUpdates(force))
+  handle(IPC.RESOLVE_REDGIFS, (_e, slug: string) => getVm()?.resolveRedgifs(slug))
+  handle(IPC.CREATE_CUSTOM_FEED, (_e, displayName: string, subreddits: string[]) =>
     getVm()?.createCustomFeed(displayName, subreddits)
   )
-  ipcMain.handle(
+  handle(
     IPC.UPDATE_CUSTOM_FEED,
     (_e, path: string, displayName: string, subreddits: string[]) =>
       getVm()?.updateCustomFeed(path, displayName, subreddits)
   )
-  ipcMain.handle(IPC.ADD_CUSTOM_FEED_SUBREDDIT, (_e, path: string, subreddit: string) =>
+  handle(IPC.ADD_CUSTOM_FEED_SUBREDDIT, (_e, path: string, subreddit: string) =>
     getVm()?.addSubredditToCustomFeed(path, subreddit)
   )
-  ipcMain.handle(IPC.REMOVE_CUSTOM_FEED_SUBREDDIT, (_e, path: string, subreddit: string) =>
+  handle(IPC.REMOVE_CUSTOM_FEED_SUBREDDIT, (_e, path: string, subreddit: string) =>
     getVm()?.removeSubredditFromCustomFeed(path, subreddit)
   )
-  ipcMain.handle(IPC.DELETE_CUSTOM_FEED, (_e, path: string) => getVm()?.deleteCustomFeed(path))
-  ipcMain.handle(IPC.SET_SUBSCRIPTION, (_e, subreddit: string, subscribe: boolean) =>
+  handle(IPC.DELETE_CUSTOM_FEED, (_e, path: string) => getVm()?.deleteCustomFeed(path))
+  handle(IPC.SET_SUBSCRIPTION, (_e, subreddit: string, subscribe: boolean) =>
     getVm()?.setSubscription(subreddit, subscribe)
   )
-  ipcMain.handle(IPC.SEARCH_SUBREDDITS, (_e, query: string) => getVm()?.searchSubreddits(query))
-  ipcMain.handle(IPC.MARK_INBOX_READ, (_e, fullnames: string[]) => getVm()?.markInboxRead(fullnames))
-  ipcMain.handle(IPC.MARK_ALL_INBOX_READ, (_e, fullnames?: string[]) =>
+  handle(IPC.SEARCH_SUBREDDITS, (_e, query: string) => getVm()?.searchSubreddits(query))
+  handle(IPC.MARK_INBOX_READ, (_e, fullnames: string[]) => getVm()?.markInboxRead(fullnames))
+  handle(IPC.MARK_ALL_INBOX_READ, (_e, fullnames?: string[]) =>
     getVm()?.markAllInboxRead(fullnames)
   )
 
-  ipcMain.on(IPC.REDDIT_OPEN_THREAD, (_e, payload: { url: string; title: string }) => {
+  ipcMain.on(IPC.REDDIT_OPEN_THREAD, (e, payload: { url: string; title: string }) => {
+    if (!isMainSender(e)) return
     if (!payload || typeof payload !== 'object' || typeof payload.url !== 'string') return
     getVm()?.openThread(payload.url, typeof payload.title === 'string' ? payload.title : '')
   })
-  ipcMain.on(IPC.REDDIT_OPEN_EXTERNAL, (_e, url: string) => {
+  ipcMain.on(IPC.REDDIT_OPEN_EXTERNAL, (e, url: string) => {
+    if (!isMainSender(e)) return
     getVm()?.openExternal(url)
   })
-  ipcMain.on(IPC.REDDIT_ACCOUNT_SNAPSHOT, (_e, snapshot: AccountSnapshot) => {
+  ipcMain.on(IPC.REDDIT_ACCOUNT_SNAPSHOT, (e, snapshot: AccountSnapshot) => {
+    if (!isMainSender(e)) return
     getVm()?.handleAccountSnapshot(snapshot)
   })
-  ipcMain.on(IPC.REDDIT_SHORTCUT, (_e, command: ShellCommand) => {
+  ipcMain.on(IPC.REDDIT_SHORTCUT, (e, command: ShellCommand) => {
+    if (!isMainSender(e)) return
     getVm()?.sendShellCommand(command)
   })
 }
@@ -360,8 +380,10 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
+  const rendererHtmlPath = join(__dirname, '../renderer/index.html')
+  const rendererFileUrl = pathToFileURL(rendererHtmlPath).href
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (isSafeAppNavigation(url, process.env.ELECTRON_RENDERER_URL ?? null)) {
+    if (isSafeAppNavigation(url, process.env.ELECTRON_RENDERER_URL ?? null, rendererFileUrl)) {
       return
     }
     event.preventDefault()
@@ -371,7 +393,7 @@ function createWindow(): void {
   if (process.env.ELECTRON_RENDERER_URL) {
     mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
   } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+    mainWindow.loadFile(rendererHtmlPath)
   }
 
   mainWindow.webContents.once('did-finish-load', () => {

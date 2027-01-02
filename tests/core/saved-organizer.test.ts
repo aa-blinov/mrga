@@ -172,4 +172,13 @@ describe('saved-organizer', () => {
       name: 'Linux'
     })
   })
+
+  it('rejects prototype pollution keys in savedItemFolders', () => {
+    const raw = JSON.parse('{"__proto__":["Tech"],"constructor":["Bad"],"p1":["AI"]}')
+    const sanitized = sanitizeSavedItemFolders(raw, ['Tech', 'AI'])
+    expect(Object.getPrototypeOf(sanitized)).toBe(Object.prototype)
+    expect(sanitized).toEqual({ p1: ['AI'] })
+    const toggled = toggleSavedItemFolder(['Tech'], {}, '__proto__', 'Tech')
+    expect(toggled.savedItemFolders).toEqual({})
+  })
 })
