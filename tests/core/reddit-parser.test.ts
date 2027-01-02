@@ -1821,6 +1821,38 @@ describe('reddit-parser', () => {
         ]
       )
       expect(merged.map((p) => p.id)).toEqual(['a', 'b'])
+
+      const textCrosspost = parseFeedListing(
+        {
+          data: {
+            children: [
+              {
+                kind: 't3',
+                data: {
+                  id: 'tcp1',
+                  name: 't3_tcp1',
+                  title: 'Crossposted guide',
+                  author: 'bob',
+                  subreddit: 'FreeAICredits',
+                  domain: 'self.OtherSub',
+                  permalink: '/r/FreeAICredits/comments/tcp1/crossposted_guide/',
+                  url: 'https://old.reddit.com/r/OtherSub/comments/orig/guide/',
+                  is_self: false,
+                  selftext: '',
+                  crosspost_parent_list: [
+                    {
+                      is_self: true,
+                      selftext: 'Original post body content'
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        'Home'
+      )
+      expect(textCrosspost.items[0].selftext).toBe('Original post body content')
     })
   })
 })

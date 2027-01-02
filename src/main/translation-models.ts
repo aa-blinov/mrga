@@ -292,7 +292,12 @@ export async function ensureModelFiles(
           })
         })
       } catch (writeErr) {
-        outStream.destroy()
+        if (!outStream.closed) {
+          await new Promise<void>((resolve) => {
+            outStream.once('close', () => resolve())
+            outStream.destroy()
+          })
+        }
         throw writeErr
       }
 

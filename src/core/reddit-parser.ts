@@ -437,6 +437,16 @@ export function parsePostData(data: Record<string, unknown>): RedditPost {
   const likes = data.likes === true ? true : data.likes === false ? false : null
   const flairRaw = typeof data.link_flair_text === 'string' ? data.link_flair_text.trim() : ''
 
+  const directSelftext = typeof data.selftext === 'string' ? data.selftext : ''
+  const crosspostParent =
+    Array.isArray(data.crosspost_parent_list) && isRecord(data.crosspost_parent_list[0])
+      ? data.crosspost_parent_list[0]
+      : null
+  const crosspostSelftext =
+    !directSelftext && crosspostParent && typeof crosspostParent.selftext === 'string'
+      ? crosspostParent.selftext
+      : ''
+
   return {
     id,
     fullname,
@@ -453,7 +463,7 @@ export function parsePostData(data: Record<string, unknown>): RedditPost {
     thumbnailUrl: parseThumbnail(data),
     flairText: flairRaw || null,
     isSelf: Boolean(data.is_self),
-    selftext: typeof data.selftext === 'string' ? data.selftext : '',
+    selftext: directSelftext || crosspostSelftext,
     saved: Boolean(data.saved),
     stickied: Boolean(data.stickied),
     over18: Boolean(data.over_18),
