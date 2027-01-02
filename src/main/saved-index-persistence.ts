@@ -9,6 +9,7 @@ import {
 } from '../core/saved-index'
 
 let writeChain: Promise<void> = Promise.resolve()
+let generation = 0
 
 function getSavedIndexPath(userDataDir?: string): string {
   const base = userDataDir ?? app.getPath('userData')
@@ -36,11 +37,15 @@ export function saveSavedIndexStateAsync(
   const clean = sanitizeSavedIndexState(state, state.username)
   const payload = JSON.stringify(clean)
   const filePath = getSavedIndexPath(userDataDir)
+  const myGen = generation
   writeChain = writeChain.then(async () => {
+    if (myGen !== generation) return
     try {
       const tmpPath = `${filePath}.tmp`
       await mkdir(dirname(filePath), { recursive: true })
+      if (myGen !== generation) return
       await writeFile(tmpPath, payload, 'utf-8')
+      if (myGen !== generation) return
       await rename(tmpPath, filePath)
     } catch {
       // Ignore persistence write errors in restricted environments
@@ -53,6 +58,7 @@ export function saveSavedIndexStateSync(
   state: SavedIndexState,
   userDataDir?: string
 ): void {
+  generation += 1
   try {
     const clean = sanitizeSavedIndexState(state, state.username)
     const filePath = getSavedIndexPath(userDataDir)
@@ -66,6 +72,7 @@ export function saveSavedIndexStateSync(
 }
 
 export function clearSavedIndexFile(userDataDir?: string): void {
+  generation += 1
   try {
     const filePath = getSavedIndexPath(userDataDir)
     rmSync(filePath, { force: true })

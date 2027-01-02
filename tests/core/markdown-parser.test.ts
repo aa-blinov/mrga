@@ -211,4 +211,15 @@ describe('markdown-parser', () => {
     )
     expect(extractMarkdownExcerpt(captionedText)).toBe('Notes')
   })
+
+  it('preserves trailing # in headings without space, escaped backslashes in tables, and plain [ in excerpts', () => {
+    const blocks = parseMarkdownBlocks('# C#')
+    expect(blocks).toEqual([{ type: 'heading', level: 1, text: 'C#' }])
+
+    expect(splitTableRow('| a\\\\|b | \\`code\\` |')).toEqual(['a\\', 'b', '`code`'])
+
+    const text = 'Alpha [1] ' + 'word '.repeat(20)
+    const excerpt = extractMarkdownExcerpt(text, 40)
+    expect(excerpt.startsWith('Alpha [1]')).toBe(true)
+  })
 })

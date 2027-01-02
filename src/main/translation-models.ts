@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
-import { createReadStream, existsSync, rmSync, statSync } from 'fs'
-import { mkdir, rename, rm, stat, writeFile } from 'fs/promises'
+import { createReadStream, createWriteStream, existsSync, rmSync, statSync } from 'fs'
+import { mkdir, rename, rm, stat } from 'fs/promises'
 import { join, sep } from 'path'
 import type { TranslationPair } from '../core/translation'
 import type { TranslationCacheInfo, TranslationProgressEvent } from '../shared/ipc'
@@ -237,36 +237,51 @@ export async function ensureModelFiles(
       }
 
       const hash = createHash('sha256')
-      const chunks: Buffer[] = []
+      const outStream = createWriteStream(partPath)
+      const streamError = new Promise<never>((_resolve, reject) => {
+        outStream.once('error', reject)
+      })
+      const writeChunk = (buf: Buffer): Promise<void> =>
+        new Promise((resolve, reject) => {
+          outStream.write(buf, (err) => (err ? reject(err) : resolve()))
+        })
       let fileReceived = 0
-      if (res.body && typeof res.body.getReader === 'function') {
-        const reader = res.body.getReader()
-        while (true) {
+      try {
+        if (res.body && typeof res.body.getReader === 'function') {
+          const reader = res.body.getReader()
+          while (true) {
+            resetInactivity()
+            const { done, value } = await reader.read()
+            if (done) break
+            const buf = Buffer.from(value)
+            fileReceived += buf.byteLength
+            if (fileReceived > asset.size) {
+              await reader.cancel().catch(() => undefined)
+              throw new Error(`Size limit exceeded downloading ${asset.filename}.`)
+            }
+            hash.update(buf)
+            await Promise.race([writeChunk(buf), streamError])
+            receivedBytes += buf.byteLength
+            emitProgress(false)
+          }
+        } else {
           resetInactivity()
-          const { done, value } = await reader.read()
-          if (done) break
-          const buf = Buffer.from(value)
-          fileReceived += buf.byteLength
+          const buf = Buffer.from(await res.arrayBuffer())
+          fileReceived = buf.byteLength
           if (fileReceived > asset.size) {
-            await reader.cancel().catch(() => undefined)
             throw new Error(`Size limit exceeded downloading ${asset.filename}.`)
           }
           hash.update(buf)
-          chunks.push(buf)
+          await Promise.race([writeChunk(buf), streamError])
           receivedBytes += buf.byteLength
           emitProgress(false)
         }
-      } else {
-        resetInactivity()
-        const buf = Buffer.from(await res.arrayBuffer())
-        fileReceived = buf.byteLength
-        if (fileReceived > asset.size) {
-          throw new Error(`Size limit exceeded downloading ${asset.filename}.`)
-        }
-        hash.update(buf)
-        chunks.push(buf)
-        receivedBytes += buf.byteLength
-        emitProgress(false)
+        await new Promise<void>((resolve, reject) => {
+          outStream.end((err?: Error | null) => (err ? reject(err) : resolve()))
+        })
+      } catch (writeErr) {
+        outStream.destroy()
+        throw writeErr
       }
 
       clearInactivity()
@@ -287,7 +302,6 @@ export async function ensureModelFiles(
         throw new Error(`Checksum mismatch for ${asset.filename}.`)
       }
 
-      await writeFile(partPath, Buffer.concat(chunks))
       await rename(partPath, destPath)
       verifiedPaths.add(verifiedCacheKey(destPath, asset))
       emitProgress(true)

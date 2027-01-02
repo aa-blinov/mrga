@@ -76,19 +76,22 @@ export class RedgifsResolver {
       return this.tokenPromise
     }
 
-    const request = (async () => {
+    let request!: Promise<string | null>
+    request = (async () => {
       try {
         const res = await this.fetchWithTimeout(TEMP_AUTH_URL)
         if (!res.ok) return null
         const token = parseRedgifsTempToken(await res.json())
-        if (!token) return null
+        if (!token || this.disposed) return null
         this.tempToken = token
         this.tempTokenFetchedAtMs = Date.now()
         return token
       } catch {
         return null
       } finally {
-        this.tokenPromise = null
+        if (this.tokenPromise === request) {
+          this.tokenPromise = null
+        }
       }
     })()
 

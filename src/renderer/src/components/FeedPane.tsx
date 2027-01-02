@@ -877,6 +877,15 @@ export const FeedPane = memo(function FeedPane({
   const [newFolderDraft, setNewFolderDraft] = useState('')
   const [folderError, setFolderError] = useState<string | null>(null)
   const [pendingDeleteFolder, setPendingDeleteFolder] = useState<string | null>(null)
+  useEffect(() => {
+    if (!isSavedSection) {
+      setPendingDeleteFolder(null)
+      return
+    }
+    if (pendingDeleteFolder && !savedFolders.includes(pendingDeleteFolder)) {
+      setPendingDeleteFolder(null)
+    }
+  }, [isSavedSection, pendingDeleteFolder, savedFolders])
   const subSearchInputRef = useRef<HTMLInputElement>(null)
   const newFolderInputRef = useRef<HTMLInputElement>(null)
   const isEmpty = isInbox ? inboxItems.length === 0 : items.length === 0

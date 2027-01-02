@@ -335,6 +335,14 @@ export class ViewManager {
     view.webContents.on('did-navigate-in-page', () => {
       this.scheduleSignInCheck(300)
     })
+
+    view.webContents.on('will-navigate', (event, url) => {
+      if (this.signInStage !== 'idle') return
+      if (classifyUrl(url) === 'external') {
+        event.preventDefault()
+        shell.openExternal(url)
+      }
+    })
   }
 
   public start(): void {
@@ -755,9 +763,12 @@ export class ViewManager {
   }
 
   public async markInboxRead(fullnames: string[]): Promise<{ ok: boolean }> {
-    const res = await this.redditService.markMessagesRead(fullnames)
-    if (res.ok && fullnames.length > 0) {
-      const nextCount = Math.max(0, this.account.unreadCount - fullnames.length)
+    const uniqueFullnames = Array.from(
+      new Set(fullnames.map((f) => f.trim()).filter(Boolean))
+    )
+    const res = await this.redditService.markMessagesRead(uniqueFullnames)
+    if (res.ok && uniqueFullnames.length > 0) {
+      const nextCount = Math.max(0, this.account.unreadCount - uniqueFullnames.length)
       if (nextCount !== this.account.unreadCount) {
         this.account = { ...this.account, unreadCount: nextCount }
         this.emitState()
@@ -896,6 +907,19 @@ export class ViewManager {
     this.redditService.clearAuth()
     this.activeFeedAbort?.abort()
     this.activeThreadAbort?.abort()
+    this.prefetchThreadAbort?.abort()
+    this.prefetchThreadAbort = null
+    this.prefetchThreadKey = null
+    this.inFlightThreads.clear()
+    if (this.signInCheckTimer) {
+      clearTimeout(this.signInCheckTimer)
+      this.signInCheckTimer = null
+    }
+    this.activeSection = 'home'
+    this.activeSubreddit = null
+    this.activeCustomFeed = null
+    this.activeQuery = null
+    this.feedUrl = ''
     try {
       await this.partitionSession.clearStorageData({ storages: ['cookies', 'localstorage'] })
     } catch {
@@ -953,7 +977,7 @@ export class ViewManager {
     }, 300)
   }
 
-  private flushSavedIndexSave(): void {
+  public flushSavedIndexSave(): void {
     if (this.savedIndexSaveTimer) {
       clearTimeout(this.savedIndexSaveTimer)
       this.savedIndexSaveTimer = null
@@ -1380,6 +1404,7 @@ export class ViewManager {
   }
 
   public updateSettings(partial: Partial<MrgaSettings>): void {
+    if (!partial || typeof partial !== 'object') return
     const prevCollapsed = this.settings.sidebarCollapsed
     this.settings = sanitizeSettings({ ...this.settings, ...partial })
     this.scheduleSettingsSave()

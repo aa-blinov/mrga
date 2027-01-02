@@ -181,7 +181,8 @@ function registerIpcHandlers(getVm: () => ViewManager | null): void {
   )
 
   ipcMain.on(IPC.REDDIT_OPEN_THREAD, (_e, payload: { url: string; title: string }) => {
-    getVm()?.openThread(payload.url, payload.title)
+    if (!payload || typeof payload !== 'object' || typeof payload.url !== 'string') return
+    getVm()?.openThread(payload.url, typeof payload.title === 'string' ? payload.title : '')
   })
   ipcMain.on(IPC.REDDIT_OPEN_EXTERNAL, (_e, url: string) => {
     getVm()?.openExternal(url)
@@ -473,6 +474,7 @@ if (gotSingleInstanceLock) {
 
   app.on('before-quit', () => {
     viewManager?.flushSettingsSave()
+    viewManager?.flushSavedIndexSave()
   })
 
   app.on('window-all-closed', () => {

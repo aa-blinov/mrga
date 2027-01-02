@@ -28,7 +28,7 @@ export function isValidThreadPermalink(raw: string): boolean {
   const s = raw.trim()
   if (!s || s.startsWith('//')) return false
   if (/[\r\n\0]/.test(s)) return false
-  if (!/^\/(?:r|user)\/[^/?#]+\/comments\/[^/?#]+/i.test(s)) return false
+  if (!/^\/(?:(?:r|user)\/[^/?#]+\/)?comments\/[^/?#]+/i.test(s)) return false
   return true
 }
 
@@ -97,8 +97,10 @@ function sanitizeMedia(raw: unknown): RedditMedia {
       return items.length > 0 ? { kind: 'gallery', items } : { kind: 'none' }
     }
     case 'video': {
-      if (!isSafeHttpUrl(rec.url)) return { kind: 'none' }
-      const out: Extract<RedditMedia, { kind: 'video' }> = { kind: 'video', url: rec.url.trim() }
+      const hasRedgifsSlug = typeof rec.redgifsSlug === 'string' && rec.redgifsSlug.trim().length > 0
+      const cleanUrl = isSafeHttpUrl(rec.url) ? rec.url.trim() : hasRedgifsSlug ? '' : null
+      if (cleanUrl === null) return { kind: 'none' }
+      const out: Extract<RedditMedia, { kind: 'video' }> = { kind: 'video', url: cleanUrl }
       if (isSafeHttpUrl(rec.posterUrl)) out.posterUrl = rec.posterUrl.trim()
       const w = sanitizePositiveDim(rec.width)
       const h = sanitizePositiveDim(rec.height)
@@ -343,10 +345,14 @@ export function mergeSavedIndex(
     complete: false
   }
   if (mode === 'prepend') {
-    const incomingClean = incoming
-      .map((p) => sanitizeSavedPost(p, true))
-      .filter((p): p is RedditPost => p !== null)
-    const incomingIds = new Set(incomingClean.map((p) => p.id))
+    const incomingIds = new Set<string>()
+    const incomingClean: RedditPost[] = []
+    for (const p of incoming) {
+      const clean = sanitizeSavedPost(p, true)
+      if (!clean || incomingIds.has(clean.id)) continue
+      incomingIds.add(clean.id)
+      incomingClean.push(clean)
+    }
     return [...incomingClean, ...cleanExisting.filter((p) => !incomingIds.has(p.id))].slice(0, cap)
   }
   return mergeSavedIndexPage(state, incoming, null, 'append', cap).state.posts

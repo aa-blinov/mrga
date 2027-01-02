@@ -193,12 +193,27 @@ function maskInlineProtected(
   while (i < line.length) {
     const ch = line[i]
 
-    // Inline code span
+    // Inline code span (supports multi-backtick fences)
     if (ch === '`') {
-      const end = line.indexOf('`', i + 1)
+      let run = 1
+      while (i + run < line.length && line[i + run] === '`') run += 1
+      const fence = '`'.repeat(run)
+      let searchFrom = i + run
+      let end = -1
+      while (searchFrom < line.length) {
+        const candidate = line.indexOf(fence, searchFrom)
+        if (candidate === -1) break
+        const prevIsTick = candidate > 0 && line[candidate - 1] === '`'
+        const nextIsTick = candidate + run < line.length && line[candidate + run] === '`'
+        if (!prevIsTick && !nextIsTick) {
+          end = candidate
+          break
+        }
+        searchFrom = candidate + 1
+      }
       if (end > i) {
-        out.push(register(line.slice(i, end + 1)))
-        i = end + 1
+        out.push(register(line.slice(i, end + run)))
+        i = end + run
         continue
       }
     }

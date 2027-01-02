@@ -15,7 +15,7 @@ export type MarkdownBlock =
   | { type: 'hr' }
 
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/
-const HEADING_RE = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/
+const HEADING_RE = /^ {0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/
 const HR_RE = /^ {0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/
 const BLOCKQUOTE_RE = /^ {0,3}> ?(.*)$/
 const UNORDERED_ITEM_RE = /^(\s*)([-*+])\s+(.*)$/
@@ -105,10 +105,13 @@ export function splitTableRow(line: string): string[] {
 
   while (i < end) {
     const ch = raw[i]
-    if (ch === '\\' && i + 1 < end && raw[i + 1] === '|' && backticks === 0) {
-      current += '|'
-      i += 2
-      continue
+    if (ch === '\\' && i + 1 < end && backticks === 0) {
+      const next = raw[i + 1]
+      if (next === '\\' || next === '|' || next === '`') {
+        current += next
+        i += 2
+        continue
+      }
     }
     if (ch === '`') {
       let run = 1
@@ -631,7 +634,11 @@ export function extractMarkdownExcerpt(text: string, maxChars = 480): string {
   // Avoid cutting inside a [label](url) link token at the cap boundary
   const lastOpenBracket = slice.lastIndexOf('[')
   const lastCloseParen = slice.lastIndexOf(')')
-  if (lastOpenBracket > lastCloseParen && lastOpenBracket > 0) {
+  if (
+    lastOpenBracket > lastCloseParen &&
+    lastOpenBracket > 0 &&
+    /^\[[^\]]*(?:\]\([^)]*)?$/.test(slice.slice(lastOpenBracket))
+  ) {
     return slice.slice(0, lastOpenBracket).trimEnd()
   }
   const lastSpace = slice.lastIndexOf(' ')

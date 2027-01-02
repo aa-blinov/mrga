@@ -57,7 +57,8 @@ export class RedditService {
   private readonly ses: Session
   private readonly userAgent: string
   private modhash: string | null = null
-  private readonly aboutCache = new Map<string, { data: SubredditAbout; storedAt: number }>()
+  private authGeneration = 0
+  private readonly aboutCache = new Map<string, { data: SubredditAbout; storedAt: number; ttlMs?: number }>()
   private readonly aboutInFlight = new Map<string, Promise<SubredditAbout>>()
 
   constructor(ses: Session, userAgent: string) {
@@ -66,6 +67,7 @@ export class RedditService {
   }
 
   public clearAuth(): void {
+    this.authGeneration += 1
     this.modhash = null
     this.aboutCache.clear()
   }
@@ -211,6 +213,7 @@ export class RedditService {
       try {
         const meRes = await this.fetchWithTimeout(url, { headers: this.jsonHeaders() }, 8000)
         if (meRes.status === 401 || isLoggedOutRedirectUrl(meRes.url)) {
+          this.modhash = null
           return { account: empty, modhash: null, authRequired: true }
         }
         if (meRes.status === 429 && this.parseRateLimitResetSeconds(meRes) !== null) {
@@ -654,7 +657,13 @@ export class RedditService {
     if (!res.ok) {
       throw new Error(this.formatHttpError(res, 'loading thread'))
     }
-    return parseThreadResponse(await res.json(), sort)
+    let json: unknown
+    try {
+      json = await res.json()
+    } catch {
+      throw new Error('Reddit returned invalid JSON while loading thread.')
+    }
+    return parseThreadResponse(json, sort)
   }
 
   private async ensureModhash(): Promise<string | null> {
@@ -667,19 +676,23 @@ export class RedditService {
     const uh = await this.ensureModhash()
     if (!uh) return { ok: false }
     const body = new URLSearchParams({ id: fullname, dir: String(dir), uh })
-    const res = await this.fetchWithTimeout(
-      'https://old.reddit.com/api/vote',
-      {
-        method: 'POST',
-        headers: {
-          ...this.jsonHeaders(),
-          'Content-Type': 'application/x-www-form-urlencoded'
+    try {
+      const res = await this.fetchWithTimeout(
+        'https://old.reddit.com/api/vote',
+        {
+          method: 'POST',
+          headers: {
+            ...this.jsonHeaders(),
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
         },
-        body: body.toString()
-      },
-      8000
-    )
-    return { ok: res.ok }
+        8000
+      )
+      return { ok: res.ok }
+    } catch {
+      return { ok: false }
+    }
   }
 
   public async save(fullname: string, saved: boolean): Promise<{ ok: boolean }> {
@@ -687,19 +700,23 @@ export class RedditService {
     if (!uh) return { ok: false }
     const endpoint = saved ? 'save' : 'unsave'
     const body = new URLSearchParams({ id: fullname, uh })
-    const res = await this.fetchWithTimeout(
-      `https://old.reddit.com/api/${endpoint}`,
-      {
-        method: 'POST',
-        headers: {
-          ...this.jsonHeaders(),
-          'Content-Type': 'application/x-www-form-urlencoded'
+    try {
+      const res = await this.fetchWithTimeout(
+        `https://old.reddit.com/api/${endpoint}`,
+        {
+          method: 'POST',
+          headers: {
+            ...this.jsonHeaders(),
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
         },
-        body: body.toString()
-      },
-      8000
-    )
-    return { ok: res.ok }
+        8000
+      )
+      return { ok: res.ok }
+    } catch {
+      return { ok: false }
+    }
   }
 
   public async submitComment(
@@ -714,29 +731,37 @@ export class RedditService {
       uh,
       api_type: 'json'
     })
-    const res = await this.fetchWithTimeout(
-      'https://old.reddit.com/api/comment',
-      {
-        method: 'POST',
-        headers: {
-          ...this.jsonHeaders(),
-          'Content-Type': 'application/x-www-form-urlencoded'
+    try {
+      const res = await this.fetchWithTimeout(
+        'https://old.reddit.com/api/comment',
+        {
+          method: 'POST',
+          headers: {
+            ...this.jsonHeaders(),
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
         },
-        body: body.toString()
-      },
-      8000
-    )
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status} submitting comment.` }
-    const json = (await res.json()) as {
-      json?: { errors?: Array<[string, string, string]> }
+        8000
+      )
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status} submitting comment.` }
+      const json = (await res.json()) as {
+        json?: { errors?: Array<[string, string, string]> }
+      }
+      const firstError = json?.json?.errors?.[0]
+      if (firstError) return { ok: false, error: firstError[1] || firstError[0] }
+      return { ok: true }
+    } catch {
+      return { ok: false, error: 'Could not submit comment.' }
     }
-    const firstError = json?.json?.errors?.[0]
-    if (firstError) return { ok: false, error: firstError[1] || firstError[0] }
-    return { ok: true }
   }
 
   private normalizeMultiApiPath(rawPath: string): string {
-    return `/${rawPath.trim().replace(/^\/+|\/+$/g, '')}`
+    const trimmed = rawPath.trim().replace(/^\/+|\/+$/g, '')
+    if (!/^(?:user\/[^/?#]+\/)?m\/[^/?#]+$/i.test(trimmed)) {
+      throw new Error('Invalid custom feed path.')
+    }
+    return `/${trimmed}`
   }
 
   public async createCustomFeed(
@@ -1045,9 +1070,9 @@ export class RedditService {
         8000
       )
       const ok = res.ok || res.status === 202
-      if (knownFullnames && knownFullnames.length > 0) {
+      if (!ok && knownFullnames && knownFullnames.length > 0) {
         const direct = await this.markMessagesRead(knownFullnames)
-        return { ok: ok || direct.ok }
+        return { ok: direct.ok }
       }
       return { ok }
     } catch {
@@ -1256,7 +1281,8 @@ export class RedditService {
     const clean = normalizeSubredditName(subreddit)
     const now = Date.now()
     const cached = this.aboutCache.get(clean)
-    if (cached && now - cached.storedAt <= SUBREDDIT_ABOUT_CACHE_TTL_MS) {
+    const cachedTtl = cached?.ttlMs ?? SUBREDDIT_ABOUT_CACHE_TTL_MS
+    if (cached && now - cached.storedAt <= cachedTtl) {
       this.aboutCache.delete(clean)
       this.aboutCache.set(clean, cached)
       return cached.data
@@ -1268,6 +1294,7 @@ export class RedditService {
     const existing = this.aboutInFlight.get(clean)
     if (existing) return existing
 
+    const reqAuthGen = this.authGeneration
     const encoded = encodeURIComponent(clean)
     const promise = (async () => {
       const [aboutRes, rulesRes, flairsRes] = await Promise.all([
@@ -1289,12 +1316,20 @@ export class RedditService {
       const rulesRaw = rulesRes?.ok ? await rulesRes.json().catch(() => null) : null
       const flairsRaw = flairsRes?.ok ? await flairsRes.json().catch(() => null) : null
       const data = parseSubredditAbout(aboutRaw, rulesRaw, flairsRaw, clean)
-      if (aboutRaw) {
-        if (this.aboutCache.size >= SUBREDDIT_ABOUT_CACHE_MAX) {
-          const oldest = this.aboutCache.keys().next().value
-          if (oldest !== undefined) this.aboutCache.delete(oldest)
+      if (reqAuthGen === this.authGeneration) {
+        if (aboutRaw) {
+          if (this.aboutCache.size >= SUBREDDIT_ABOUT_CACHE_MAX) {
+            const oldest = this.aboutCache.keys().next().value
+            if (oldest !== undefined) this.aboutCache.delete(oldest)
+          }
+          this.aboutCache.set(clean, { data, storedAt: Date.now() })
+        } else if (aboutRes && (aboutRes.status === 429 || aboutRes.status === 403 || aboutRes.status === 404)) {
+          if (this.aboutCache.size >= SUBREDDIT_ABOUT_CACHE_MAX) {
+            const oldest = this.aboutCache.keys().next().value
+            if (oldest !== undefined) this.aboutCache.delete(oldest)
+          }
+          this.aboutCache.set(clean, { data, storedAt: Date.now(), ttlMs: 30_000 })
         }
-        this.aboutCache.set(clean, { data, storedAt: Date.now() })
       }
       return data
     })().finally(() => {
@@ -1326,6 +1361,9 @@ export class RedditService {
       this.fetchJsonResponseWithFallback(listUrl, 10000)
     ])
 
+    if (listRes.status === 401 || isLoggedOutRedirectUrl(listRes.url)) {
+      throw new Error('Authentication required to view this profile.')
+    }
     if (!listRes.ok) {
       throw new Error(this.formatHttpError(listRes, `loading u/${clean}`))
     }

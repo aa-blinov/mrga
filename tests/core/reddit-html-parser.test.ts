@@ -245,4 +245,35 @@ describe('reddit-html-parser', () => {
       posterUrl: 'https://b.thumbs.redditmedia.com/tiny.jpg'
     })
   })
+
+  it('does not double-decode &amp;lt;, handles invalid after percent-encoding, and scopes thumbnail regex', () => {
+    const html = `
+      <div id="siteTable">
+        <div
+          class="thing id-t3_ent1 link"
+          data-fullname="t3_ent1"
+          data-subreddit="programming"
+          data-author="bob"
+          data-domain="self.programming"
+          data-permalink="/r/programming/comments/ent1/test/"
+          data-url="https://old.reddit.com/r/programming/comments/ent1/test/"
+          data-score="5"
+          data-comments-count="1"
+          data-timestamp="1700000000000"
+        >
+          <a class="thumbnail self" href="/r/programming/comments/ent1/test/"></a>
+          <p class="title"><a class="title" href="/r/programming/comments/ent1/test/">&amp;lt;tag&amp;gt; &#x1F600;</a></p>
+          <div class="award"><img src="https://example.com/not-a-thumb.png" /></div>
+        </div>
+      </div>
+      <span class="nextprev">
+        <a href="https://old.reddit.com/hot/?after=bad%E0%A4%A" rel="nofollow next">next &rsaquo;</a>
+      </span>
+    `
+
+    const result = parseOldRedditHtmlFeed(html, 'Home')
+    expect(result.items[0].title).toBe('&lt;tag&gt; \u{1F600}')
+    expect(result.items[0].thumbnailUrl).toBeNull()
+    expect(result.after).toBe('bad%E0%A4%A')
+  })
 })

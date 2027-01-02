@@ -82,10 +82,15 @@ export function CustomFeedModal({
     }
     setBusy(true)
     setError(null)
-    const res = await onCreate(name.trim(), parseSubredditInput(initialSubs))
-    setBusy(false)
-    if (res.ok) onClose()
-    else setError(res.error || 'Could not create custom feed.')
+    try {
+      const res = await onCreate(name.trim(), parseSubredditInput(initialSubs))
+      if (res.ok) onClose()
+      else setError(res.error || 'Could not create custom feed.')
+    } catch {
+      setError('Could not create custom feed.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleRename = async (event: React.FormEvent) => {
@@ -97,9 +102,14 @@ export function CustomFeedModal({
     }
     setBusy(true)
     setError(null)
-    const res = await onRename(feed.path, name.trim(), feed.subreddits)
-    setBusy(false)
-    if (!res.ok) setError(res.error || 'Could not save feed name.')
+    try {
+      const res = await onRename(feed.path, name.trim(), feed.subreddits)
+      if (!res.ok) setError(res.error || 'Could not save feed name.')
+    } catch {
+      setError('Could not save feed name.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleAddSub = async (event: React.FormEvent) => {
@@ -109,29 +119,44 @@ export function CustomFeedModal({
     if (!clean) return
     setBusy(true)
     setError(null)
-    const res = await onAddSubreddit(feed.path, clean)
-    setBusy(false)
-    if (res.ok) setNewSub('')
-    else setError(res.error || 'Could not add subreddit.')
+    try {
+      const res = await onAddSubreddit(feed.path, clean)
+      if (res.ok) setNewSub('')
+      else setError(res.error || 'Could not add subreddit.')
+    } catch {
+      setError('Could not add subreddit.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleRemoveSub = async (sub: string) => {
     if (!feed) return
     setBusy(true)
     setError(null)
-    const res = await onRemoveSubreddit(feed.path, sub)
-    setBusy(false)
-    if (!res.ok) setError(res.error || 'Could not remove subreddit.')
+    try {
+      const res = await onRemoveSubreddit(feed.path, sub)
+      if (!res.ok) setError(res.error || 'Could not remove subreddit.')
+    } catch {
+      setError('Could not remove subreddit.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleDelete = async () => {
     if (!feed) return
     setBusy(true)
     setError(null)
-    const res = await onDelete(feed.path)
-    setBusy(false)
-    if (res.ok) onClose()
-    else setError(res.error || 'Could not delete custom feed.')
+    try {
+      const res = await onDelete(feed.path)
+      if (res.ok) onClose()
+      else setError(res.error || 'Could not delete custom feed.')
+    } catch {
+      setError('Could not delete custom feed.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (

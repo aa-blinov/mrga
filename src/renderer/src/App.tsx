@@ -340,6 +340,9 @@ export function App() {
   const savedIndexLoadedRef = useRef(false)
   const savedIndexOwnerRef = useRef<string | null>(null)
   const savedIndexPostsRef = useRef<RedditPost[]>([])
+  const voteSeqRef = useRef(new Map<string, number>())
+  const saveSeqRef = useRef(new Map<string, number>())
+  const markingInboxInFlightRef = useRef(new Set<string>())
   const [rateLimitedUntil, setRateLimitedUntil] = useState(0)
   const [rateLimitNow, setRateLimitNow] = useState(() => Date.now())
   const rateLimitedUntilRef = useRef(0)
@@ -622,11 +625,14 @@ export function App() {
             let nextItems = res.items
             let nextAfter = res.after
             if (isSaved && bridge.mergeSavedPage) {
+              const ownerAtStart = savedIndexOwnerRef.current
               const merged = await bridge.mergeSavedPage(res.items, res.after, 'page1')
               if (reqId !== feedReqIdRef.current) return
               nextItems = merged.posts
               nextAfter = merged.resumeAfter
-              savedIndexPostsRef.current = merged.posts
+              if (savedIndexOwnerRef.current === ownerAtStart) {
+                savedIndexPostsRef.current = merged.posts
+              }
             }
             setPosts(nextItems)
             afterRef.current = nextAfter
@@ -650,10 +656,13 @@ export function App() {
             const isSaved = cur.activeSection === 'saved'
             const next = mergeFeedPosts(prev, res.items)
             if (isSaved && bridge.mergeSavedPage) {
+              const ownerAtStart = savedIndexOwnerRef.current
               void bridge
                 .mergeSavedPage(res.items, res.after, 'append')
                 .then((merged) => {
-                  savedIndexPostsRef.current = merged.posts
+                  if (savedIndexOwnerRef.current === ownerAtStart) {
+                    savedIndexPostsRef.current = merged.posts
+                  }
                 })
                 .catch(() => undefined)
             }
@@ -1033,7 +1042,7 @@ export function App() {
           query: cur.activeQuery,
           sort: cur.feedSort,
           timeRange: cur.feedTimeRange,
-          inboxFilter
+          inboxFilter: inboxFilterRef.current
         })
         if (isSameLocation) {
           const now = Date.now()
@@ -1070,7 +1079,7 @@ export function App() {
             query: loc.kind === 'search' ? loc.query : null,
             sort: cur.feedSort,
             timeRange: cur.feedTimeRange,
-            inboxFilter
+            inboxFilter: inboxFilterRef.current
           })
           const nextCached = feedCacheRef.current.get(nextKey)
           if (nextCached) {
@@ -1311,7 +1320,11 @@ export function App() {
       if (activeThreadRef.current?.post.id === post.id) {
         closeThread()
       }
-      await window.mrga?.hidePost(post.fullname, true)
+      try {
+        await window.mrga?.hidePost(post.fullname, true)
+      } catch {
+        // Local optimistic hide already applied; ignore transient network error
+      }
     },
     [closeThread]
   )
@@ -1359,10 +1372,14 @@ export function App() {
       if (activeThreadRef.current && idSet.has(activeThreadRef.current.post.id)) {
         closeThread()
       }
-      await hidePostsBatched(
-        readPosts.map((p) => p.fullname),
-        true
-      )
+      try {
+        await hidePostsBatched(
+          readPosts.map((p) => p.fullname),
+          true
+        )
+      } catch {
+        // Local optimistic hide already applied; ignore transient network error
+      }
     },
     [closeThread]
   )
@@ -1385,7 +1402,11 @@ export function App() {
         closeThread()
       }
     }
-    await window.mrga?.hidePost(post.fullname, false)
+    try {
+      await window.mrga?.hidePost(post.fullname, false)
+    } catch {
+      // Local optimistic unhide already applied; ignore transient network error
+    }
   }, [closeThread])
 
   const handleUndoHide = useCallback(async () => {
@@ -1401,10 +1422,14 @@ export function App() {
       return { ...prev, settings: { ...prev.settings, hiddenPostIds } }
     })
     feedCacheRef.current.invalidateSection('hidden')
-    await hidePostsBatched(
-      entry.items.map((i) => i.fullname),
-      false
-    )
+    try {
+      await hidePostsBatched(
+        entry.items.map((i) => i.fullname),
+        false
+      )
+    } catch {
+      // Local optimistic undo already applied; ignore transient network error
+    }
   }, [])
 
   useEffect(() => {
@@ -1420,6 +1445,8 @@ export function App() {
   }, [hiddenUndoStack, toastPaused])
 
   const handleVotePost = useCallback(async (post: RedditPost, dir: 1 | 0 | -1) => {
+    const seq = (voteSeqRef.current.get(post.id) ?? 0) + 1
+    voteSeqRef.current.set(post.id, seq)
     const prevLikes = post.likes
     const prevScore = post.score
     const prevVal = prevLikes === true ? 1 : prevLikes === false ? -1 : 0
@@ -1427,6 +1454,7 @@ export function App() {
     const nextLikes = dir === 1 ? true : dir === -1 ? false : null
 
     const revert = () => {
+      if (voteSeqRef.current.get(post.id) !== seq) return
       feedCacheRef.current.updatePost(post.id, (p) => ({
         ...p,
         likes: prevLikes,
@@ -1476,6 +1504,8 @@ export function App() {
   }, [])
 
   const handleSavePost = useCallback(async (post: RedditPost, saved: boolean) => {
+    const seq = (saveSeqRef.current.get(post.id) ?? 0) + 1
+    saveSeqRef.current.set(post.id, seq)
     const prevSaved = post.saved
     if (saved) {
       void window.mrga?.upsertSavedPost?.(post)
@@ -1483,6 +1513,7 @@ export function App() {
       void window.mrga?.removeSavedPost?.(post.id)
     }
     const revert = () => {
+      if (saveSeqRef.current.get(post.id) !== seq) return
       if (prevSaved) {
         void window.mrga?.upsertSavedPost?.(post)
       } else {
@@ -1578,13 +1609,17 @@ export function App() {
     async (parentFullname: string, text: string) => {
       const bridge = window.mrga
       if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
+      const targetPermalink = activePermalinkRef.current
+      const targetSort = activeThreadRef.current?.sort ?? commentSort
       const res = await bridge.submitComment(parentFullname, text)
-      if (res.ok && activePermalinkRef.current) {
-        threadCacheRef.current.invalidatePermalink(activePermalinkRef.current)
-        void loadThread(activePermalinkRef.current, commentSort, {
-          commentsOnly: true,
-          forceRefresh: true
-        })
+      if (res.ok && targetPermalink) {
+        threadCacheRef.current.invalidatePermalink(targetPermalink)
+        if (activePermalinkRef.current === targetPermalink) {
+          void loadThread(targetPermalink, targetSort, {
+            commentsOnly: true,
+            forceRefresh: true
+          })
+        }
       }
       return res
     },
@@ -1674,7 +1709,7 @@ export function App() {
         return { ok: false, error: 'Could not load more comments. Please retry.' }
       }
       setActiveThread((prev) => {
-        if (!prev || prev.post.id !== current.post.id) return prev
+        if (!prev || prev.post.id !== current.post.id || prev.sort !== current.sort) return prev
         let nextThread: ThreadResult
         if (isRoot) {
           const existingIds = new Set(prev.comments.map((c) => c.id))
@@ -1750,13 +1785,16 @@ export function App() {
       return
     }
     let mounted = true
+    let receivedPush = false
     bridge.getState().then((snapshot) => {
-      if (!mounted) return
+      if (!mounted || receivedPush) return
       setState(snapshot)
       setStateHydrated(true)
     })
     const offState = bridge.onStateUpdated((snapshot) => {
       if (!mounted) return
+      receivedPush = true
+      setStateHydrated(true)
       if (pendingNavCountRef.current > 0) {
         setState((prev) => ({
           ...snapshot,
@@ -2526,9 +2564,13 @@ export function App() {
     const bridge = window.mrga
     if (!bridge) return { ok: false, error: 'Bridge unavailable.' }
     setSubBusy(true)
-    const res = await bridge.setSubscription(subreddit, subscribe)
-    setSubBusy(false)
-    return res
+    try {
+      return await bridge.setSubscription(subreddit, subscribe)
+    } catch (err) {
+      return { ok: false, error: formatBridgeError(err, 'Could not update subscription.') }
+    } finally {
+      setSubBusy(false)
+    }
   }, [])
 
   const handleCreateCustomFeed = useCallback(
@@ -2637,6 +2679,8 @@ export function App() {
   const handleMarkInboxItemRead = useCallback(
     async (item: RedditInboxItem) => {
       if (!item.isNew) return
+      if (markingInboxInFlightRef.current.has(item.fullname)) return
+      markingInboxInFlightRef.current.add(item.fullname)
       const prevIdx = inboxItems.findIndex((m) => m.id === item.id)
       const revert = () => {
         setInboxItems((prev) => {
@@ -2669,6 +2713,8 @@ export function App() {
         if (res && !res.ok) revert()
       } catch {
         revert()
+      } finally {
+        markingInboxInFlightRef.current.delete(item.fullname)
       }
     },
     [inboxFilter, inboxItems]
@@ -2682,14 +2728,36 @@ export function App() {
   )
 
   const handleMarkAllInboxRead = useCallback(async () => {
-    const unreadFullnames = inboxItems.filter((m) => m.isNew).map((m) => m.fullname)
+    const prevItems = inboxItems
+    const prevActive = activeInboxItem
+    const prevUnreadCount = stateRef.current.account.unreadCount
+    const unreadFullnames = prevItems.filter((m) => m.isNew).map((m) => m.fullname)
+    const remainingUnread = afterRef.current
+      ? Math.max(0, prevUnreadCount - unreadFullnames.length)
+      : 0
+    const revert = () => {
+      setInboxItems(prevItems)
+      setActiveInboxItem(prevActive)
+      setState((prev) => ({
+        ...prev,
+        account: { ...prev.account, unreadCount: prevUnreadCount }
+      }))
+    }
     setInboxItems((prev) =>
       inboxFilter === 'unread' ? [] : prev.map((m) => (m.isNew ? { ...m, isNew: false } : m))
     )
     setActiveInboxItem((prev) => (prev ? { ...prev, isNew: false } : prev))
-    setState((prev) => ({ ...prev, account: { ...prev.account, unreadCount: 0 } }))
-    await window.mrga?.markAllInboxRead(unreadFullnames)
-  }, [inboxFilter, inboxItems])
+    setState((prev) => ({
+      ...prev,
+      account: { ...prev.account, unreadCount: remainingUnread }
+    }))
+    try {
+      const res = await window.mrga?.markAllInboxRead(unreadFullnames)
+      if (res && !res.ok) revert()
+    } catch {
+      revert()
+    }
+  }, [activeInboxItem, inboxFilter, inboxItems])
 
   const handleMarkAllInboxReadVoid = useCallback(() => {
     void handleMarkAllInboxRead()

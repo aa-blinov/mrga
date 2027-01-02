@@ -47,7 +47,10 @@ async function getBergamot(): Promise<BergamotModule> {
   if (!bergamotPromise) {
     const wasmPath = join(__dirname, 'bergamot-translator-worker.wasm')
     const wasmBinary = readFileSync(wasmPath)
-    bergamotPromise = createBergamotModule({ wasmBinary })
+    bergamotPromise = createBergamotModule({ wasmBinary }).catch((err) => {
+      bergamotPromise = null
+      throw err
+    })
   }
   return bergamotPromise
 }
@@ -71,13 +74,25 @@ async function ensureModel(
   }
   let model = models.get(pair)
   if (!model) {
-    const modelMem = loadAligned(bergamot, modelPath, 256)
-    const lexMem = loadAligned(bergamot, lexPath, 64)
-    const vocabMem = loadAligned(bergamot, vocabPath, 64)
-    const vocabs = new bergamot.AlignedMemoryList()
-    vocabs.push_back(vocabMem)
-    model = new bergamot.TranslationModel(MODEL_CONFIG_YAML, modelMem, lexMem, vocabs, null)
-    models.set(pair, model)
+    let modelMem: ReturnType<typeof loadAligned> | null = null
+    let lexMem: ReturnType<typeof loadAligned> | null = null
+    let vocabMem: ReturnType<typeof loadAligned> | null = null
+    let vocabs: InstanceType<BergamotModule['AlignedMemoryList']> | null = null
+    try {
+      modelMem = loadAligned(bergamot, modelPath, 256)
+      lexMem = loadAligned(bergamot, lexPath, 64)
+      vocabMem = loadAligned(bergamot, vocabPath, 64)
+      vocabs = new bergamot.AlignedMemoryList()
+      vocabs.push_back(vocabMem)
+      model = new bergamot.TranslationModel(MODEL_CONFIG_YAML, modelMem, lexMem, vocabs, null)
+      models.set(pair, model)
+    } catch (err) {
+      try { vocabs?.delete() } catch { /* ignore */ }
+      try { vocabMem?.delete() } catch { /* ignore */ }
+      try { lexMem?.delete() } catch { /* ignore */ }
+      try { modelMem?.delete() } catch { /* ignore */ }
+      throw err
+    }
   }
   return { bergamot, service, model }
 }

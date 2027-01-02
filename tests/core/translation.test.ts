@@ -168,4 +168,12 @@ describe('translation core helpers', () => {
     expect(rejoined).toContain('```js\nconst x = 1;\n```')
     expect(rejoined).toContain('[T:First paragraph.]\n\n```js')
   })
+
+  it('preserves multi-backtick inline code spans when splitting markdown for translation', () => {
+    const input = 'Use ``const a = `b` `` to format.'
+    const segments = splitMarkdownForTranslation(input)
+    const textOnly = segments.filter((s) => s.kind === 'text').map((s) => s.value).join('')
+    expect(textOnly).not.toContain('const a')
+    expect(textOnly).toContain('Use ')
+  })
 })

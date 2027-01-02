@@ -350,6 +350,13 @@ const CommentNode = memo(function CommentNode({
   }, [forceExpandedIds, comment.id])
 
   useEffect(() => {
+    const id = comment.id
+    return () => {
+      onCommentTranslateStateChange?.(id, false)
+    }
+  }, [comment.id, onCommentTranslateStateChange])
+
+  useEffect(() => {
     setEditText(comment.body)
     commentTranslateReqRef.current += 1
     setTranslatedComment(null)
@@ -1620,6 +1627,10 @@ export const ThreadPane = memo(function ThreadPane({
   const handleTranslatePostRef = useRef<() => Promise<void>>(async () => undefined)
 
   const post = thread?.post ?? null
+  const activePostIdRef = useRef<string | null>(post?.id ?? null)
+  activePostIdRef.current = post?.id ?? null
+  const activeInboxIdRef = useRef<string | null>(inboxItem?.id ?? null)
+  activeInboxIdRef.current = inboxItem?.id ?? null
   const fullPermalink = post ? `https://old.reddit.com${post.permalink}` : null
   const sharePermalink = post ? `https://www.reddit.com${post.permalink}` : null
 
@@ -1680,6 +1691,7 @@ export const ThreadPane = memo(function ThreadPane({
     setBatchProgress(null)
     setBatchError(null)
     setBatchNotice(null)
+    setRootMoreLoading(false)
     if (batchNoticeTimerRef.current !== null) {
       window.clearTimeout(batchNoticeTimerRef.current)
       batchNoticeTimerRef.current = null
@@ -1862,47 +1874,75 @@ export const ThreadPane = memo(function ThreadPane({
   const handleTopComment = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!post || !commentText.trim()) return
+    const targetPostId = post.id
     setSubmitting(true)
     setCommentError(null)
-    const res = await onSubmitComment(post.fullname, commentText.trim())
-    setSubmitting(false)
-    if (res.ok) {
-      setCommentText('')
-      setCommentPreview(false)
-    } else {
-      setCommentError(res.error || 'Could not post comment.')
+    try {
+      const res = await onSubmitComment(post.fullname, commentText.trim())
+      if (activePostIdRef.current !== targetPostId) return
+      if (res.ok) {
+        setCommentText('')
+        setCommentPreview(false)
+      } else {
+        setCommentError(res.error || 'Could not post comment.')
+      }
+    } catch {
+      if (activePostIdRef.current === targetPostId) {
+        setCommentError('Could not post comment.')
+      }
+    } finally {
+      if (activePostIdRef.current === targetPostId) {
+        setSubmitting(false)
+      }
     }
   }
 
   const handlePmReply = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!inboxItem || !pmReplyText.trim()) return
+    const targetInboxId = inboxItem.id
     setPmSubmitting(true)
     setPmReplyError(null)
     setPmReplySent(false)
-    const res = await onSubmitComment(inboxItem.fullname, pmReplyText.trim())
-    setPmSubmitting(false)
-    if (res.ok) {
-      setPmReplyText('')
-      setPmReplySent(true)
-    } else {
-      setPmReplyError(res.error || 'Could not send reply.')
+    try {
+      const res = await onSubmitComment(inboxItem.fullname, pmReplyText.trim())
+      if (activeInboxIdRef.current !== targetInboxId) return
+      if (res.ok) {
+        setPmReplyText('')
+        setPmReplySent(true)
+      } else {
+        setPmReplyError(res.error || 'Could not send reply.')
+      }
+    } catch {
+      if (activeInboxIdRef.current === targetInboxId) {
+        setPmReplyError('Could not send reply.')
+      }
+    } finally {
+      if (activeInboxIdRef.current === targetInboxId) {
+        setPmSubmitting(false)
+      }
     }
   }
 
   const handleLoadRootMore = async () => {
     if (!thread?.moreComments || !onLoadMoreComments || rootMoreLoading) return
+    const targetPostId = post?.id ?? null
     setRootMoreLoading(true)
     setRootMoreError(null)
     try {
       const res = await onLoadMoreComments(thread.moreComments, true)
+      if (activePostIdRef.current !== targetPostId) return
       if (res && !res.ok) {
         setRootMoreError(res.error || 'Could not load more comments.')
       }
     } catch {
-      setRootMoreError('Could not load more comments.')
+      if (activePostIdRef.current === targetPostId) {
+        setRootMoreError('Could not load more comments.')
+      }
     } finally {
-      setRootMoreLoading(false)
+      if (activePostIdRef.current === targetPostId) {
+        setRootMoreLoading(false)
+      }
     }
   }
 
@@ -2645,6 +2685,13 @@ export const ThreadPane = memo(function ThreadPane({
                       onChange={(event) => {
                         setNewFolderDraft(event.target.value)
                         if (folderPickerError) setFolderPickerError(null)
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          setFolderMenuOpen(false)
+                        }
                       }}
                     />
                     <button

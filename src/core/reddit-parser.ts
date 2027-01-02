@@ -407,8 +407,12 @@ function resolveMedia(data: Record<string, unknown>, allowCrosspost = true): Red
     }
   }
 
-  if (Array.isArray(data.crosspost_parent_list) && isRecord(data.crosspost_parent_list[0])) {
-    return resolveMedia(data.crosspost_parent_list[0])
+  if (
+    allowCrosspost &&
+    Array.isArray(data.crosspost_parent_list) &&
+    isRecord(data.crosspost_parent_list[0])
+  ) {
+    return resolveMedia(data.crosspost_parent_list[0], false)
   }
 
   if (!isSelf && rawUrl && /^https?:\/\//i.test(rawUrl)) {
@@ -615,7 +619,23 @@ function parseCommentsListing(
         const parentFullname = typeof data.parent_id === 'string' ? data.parent_id : ''
         const depth = typeof data.depth === 'number' ? data.depth : fallbackDepth
         const count = typeof data.count === 'number' && data.count > 0 ? data.count : ids.length
-        more = { count, children: ids, parentFullname, depth }
+        if (more) {
+          const existing = new Set(more.children)
+          const mergedIds = [...more.children]
+          for (const id of ids) {
+            if (!existing.has(id)) {
+              existing.add(id)
+              mergedIds.push(id)
+            }
+          }
+          more = {
+            ...more,
+            count: more.count + count,
+            children: mergedIds
+          }
+        } else {
+          more = { count, children: ids, parentFullname, depth }
+        }
       }
       continue
     }
@@ -650,7 +670,6 @@ function parseCommentsListing(
 
 function decodeHtmlEntities(input: string): string {
   return input
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
@@ -658,7 +677,19 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&#x27;/gi, "'")
     .replace(/&#x2F;/gi, '/')
     .replace(/&nbsp;/g, ' ')
-    .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(Number.parseInt(code, 10)))
+    .replace(/&#x([0-9a-f]+);/gi, (m, hex) => {
+      const code = Number.parseInt(hex, 16)
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : m
+    })
+    .replace(/&#(\d+);/g, (m, codeStr) => {
+      const code = Number.parseInt(codeStr, 10)
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : m
+    })
+    .replace(/&amp;/g, '&')
 }
 
 function parseMoreChildFromHtml(
@@ -1167,6 +1198,18 @@ export function computeFittedBox(
   maxW: number,
   maxH: number
 ): { width: number; height: number } {
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    !Number.isFinite(maxW) ||
+    !Number.isFinite(maxH) ||
+    width <= 0 ||
+    height <= 0 ||
+    maxW <= 0 ||
+    maxH <= 0
+  ) {
+    return { width: 1, height: 1 }
+  }
   const scale = Math.min(1, maxW / width, maxH / height)
   return {
     width: Math.max(1, Math.round(width * scale)),
@@ -1191,7 +1234,13 @@ export function mergeFeedPosts(
   maxItems?: number
 ): RedditPost[] {
   const seen = new Set(prev.map((p) => p.id))
-  const merged = [...prev, ...next.filter((p) => !seen.has(p.id))]
+  const uniqueNext: RedditPost[] = []
+  for (const post of next) {
+    if (seen.has(post.id)) continue
+    seen.add(post.id)
+    uniqueNext.push(post)
+  }
+  const merged = [...prev, ...uniqueNext]
   if (typeof maxItems !== 'number' || !Number.isFinite(maxItems) || maxItems <= 0) {
     return merged
   }

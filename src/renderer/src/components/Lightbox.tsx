@@ -52,7 +52,8 @@ export function Lightbox({
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle')
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved' | 'error'>('idle')
   const dragOriginRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
-  const timerRef = useRef<number | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
+  const saveTimerRef = useRef<number | null>(null)
   const lightboxRef = useRef<HTMLDivElement>(null)
   const zoomRef = useRef(zoom)
   zoomRef.current = zoom
@@ -90,7 +91,8 @@ export function Lightbox({
 
   useEffect(() => {
     return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
     }
   }, [])
 
@@ -226,24 +228,38 @@ export function Lightbox({
   const active = cachedItems[index] || cachedItems[0]
   const currentUrl = resolvedSrc || active.url
 
-  const flashStatus = (setter: (v: 'idle' | 'copied' | 'saved' | 'error') => void, value: 'copied' | 'saved' | 'error') => {
-    setter(value)
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    timerRef.current = window.setTimeout(() => setter('idle'), 1600)
+  const flashCopyStatus = (value: 'copied' | 'error') => {
+    setCopyStatus(value)
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = window.setTimeout(() => setCopyStatus('idle'), 1600)
+  }
+
+  const flashSaveStatus = (value: 'saved' | 'error') => {
+    setSaveStatus(value)
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = window.setTimeout(() => setSaveStatus('idle'), 1600)
   }
 
   const handleCopy = async () => {
     if (!onCopyImage) return
-    const res = await onCopyImage(currentUrl)
-    flashStatus(setCopyStatus as (v: 'idle' | 'copied' | 'saved' | 'error') => void, res.ok ? 'copied' : 'error')
+    try {
+      const res = await onCopyImage(currentUrl)
+      flashCopyStatus(res.ok ? 'copied' : 'error')
+    } catch {
+      flashCopyStatus('error')
+    }
   }
 
   const handleSave = async () => {
     if (!onSaveImage) return
     const name = cachedItems.length > 1 ? `${suggestedName || 'mrga'}-${index + 1}` : suggestedName
-    const res = await onSaveImage(currentUrl, name)
-    if (res.canceled) return
-    flashStatus(setSaveStatus as (v: 'idle' | 'copied' | 'saved' | 'error') => void, res.ok ? 'saved' : 'error')
+    try {
+      const res = await onSaveImage(currentUrl, name)
+      if (res.canceled) return
+      flashSaveStatus(res.ok ? 'saved' : 'error')
+    } catch {
+      flashSaveStatus('error')
+    }
   }
 
   return (

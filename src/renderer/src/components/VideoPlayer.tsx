@@ -425,8 +425,10 @@ export const VideoPlayer = memo(function VideoPlayer({
   }
 
   const handleQualityClick = () => {
-    if (videoRef.current && videoRef.current.currentTime > 0) {
-      pendingSeekRef.current = videoRef.current.currentTime
+    const video = videoRef.current
+    if (video && video.currentTime > 0) {
+      pendingSeekRef.current = video.currentTime
+      autoPausedRef.current = !video.paused
     }
     onToggleQuality?.()
     revealControls()
@@ -526,17 +528,15 @@ export const VideoPlayer = memo(function VideoPlayer({
             setBufferedEnd((prev) => (Math.abs(prev - nextBuf) >= 0.5 ? nextBuf : prev))
           }
           const audio = audioRef.current
-          if (
-            audio &&
-            activeAudioUrl &&
-            !video.paused &&
-            !audio.paused &&
-            Math.abs(audio.currentTime - video.currentTime) > 0.3
-          ) {
-            try {
-              audio.currentTime = video.currentTime
-            } catch {
-              // Ignore sync drift errors before audio metadata is loaded
+          if (audio && activeAudioUrl && !video.paused && !shouldSuspend) {
+            if (audio.paused) {
+              syncAudioToVideo(true)
+            } else if (Math.abs(audio.currentTime - video.currentTime) > 0.3) {
+              try {
+                audio.currentTime = video.currentTime
+              } catch {
+                // Ignore sync drift errors before audio metadata is loaded
+              }
             }
           }
         }}
@@ -547,7 +547,10 @@ export const VideoPlayer = memo(function VideoPlayer({
             setBufferedEnd((prev) => (Math.abs(prev - nextBuf) >= 0.5 ? nextBuf : prev))
           }
         }}
-        onError={onError}
+        onError={(event) => {
+          if (!event.currentTarget.getAttribute('src')) return
+          onError?.()
+        }}
       />
 
       {activeAudioUrl && (

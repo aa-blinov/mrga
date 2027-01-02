@@ -117,22 +117,27 @@ export function SubmitPostModal({
     setSubmitting(true)
     setError(null)
     const selectedFlair = flairs.find((f) => f.id === flairId)
-    const res = await onSubmit({
-      subreddit: subreddit.trim(),
-      kind,
-      title: title.trim(),
-      text: kind === 'self' ? text : undefined,
-      url: kind === 'link' ? url.trim() : undefined,
-      flairId: selectedFlair?.id || undefined,
-      flairText: selectedFlair?.text || undefined,
-      nsfw,
-      spoiler
-    })
-    setSubmitting(false)
-    if (res.ok) {
-      onClose()
-    } else {
-      setError(res.error || 'Could not submit post.')
+    try {
+      const res = await onSubmit({
+        subreddit: subreddit.trim(),
+        kind,
+        title: title.trim(),
+        text: kind === 'self' ? text : undefined,
+        url: kind === 'link' ? url.trim() : undefined,
+        flairId: selectedFlair?.id || undefined,
+        flairText: selectedFlair?.text || undefined,
+        nsfw,
+        spoiler
+      })
+      if (res.ok) {
+        onClose()
+      } else {
+        setError(res.error || 'Could not submit post.')
+      }
+    } catch {
+      setError('Could not submit post.')
+    } finally {
+      setSubmitting(false)
     }
   }
 

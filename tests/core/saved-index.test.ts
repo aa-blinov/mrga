@@ -138,4 +138,27 @@ describe('saved-index', () => {
     const removed = removeSavedIndexPost(upserted, 'p3')
     expect(removed.map((p) => p.id)).toEqual(['p5', 'p2', 'p4'])
   })
+
+  it('preserves RedGIFs video with empty url, accepts short permalinks, and dedupes prepend duplicates', () => {
+    expect(isValidThreadPermalink('/comments/abc123/')).toBe(true)
+
+    const rgPost = sanitizeSavedPost({
+      ...makePost('rg1', 'Redgifs'),
+      media: { kind: 'video', url: '', redgifsSlug: 'CalmGreenWolf' }
+    })
+    expect(rgPost?.media).toEqual({ kind: 'video', url: '', redgifsSlug: 'CalmGreenWolf' })
+
+    const noSlug = sanitizeSavedPost({
+      ...makePost('rg2', 'Broken video'),
+      media: { kind: 'video', url: '' }
+    })
+    expect(noSlug?.media).toEqual({ kind: 'none' })
+
+    const deduped = mergeSavedIndex(
+      [makePost('p3', 'Old 3')],
+      [makePost('p1', 'First'), makePost('p1', 'Duplicate')],
+      'prepend'
+    )
+    expect(deduped.map((p) => `${p.id}:${p.title}`)).toEqual(['p1:First', 'p3:Old 3'])
+  })
 })

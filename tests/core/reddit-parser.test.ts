@@ -1776,5 +1776,51 @@ describe('reddit-parser', () => {
         height: 600
       })
     })
+
+    it('stops crosspost recursion, merges duplicate more nodes, guards computeFittedBox, and dedupes mergeFeedPosts', () => {
+      const selfCrosspost: Record<string, unknown> = {
+        id: 'cp1',
+        name: 't3_cp1',
+        title: 'Nested crosspost',
+        author: 'alice',
+        subreddit: 'test',
+        domain: 'self.test',
+        permalink: '/r/test/comments/cp1/nested/',
+        url: 'https://old.reddit.com/r/test/comments/cp1/nested/',
+        is_self: true
+      }
+      selfCrosspost.crosspost_parent_list = [{ ...selfCrosspost }]
+      const parsed = parseFeedListing({ data: { children: [{ kind: 't3', data: selfCrosspost }] } }, 'Home')
+      expect(parsed.items[0].media).toEqual({ kind: 'none' })
+
+      const thread = parseThreadResponse(
+        [
+          { data: { children: [{ kind: 't3', data: { id: 'p1', name: 't3_p1', title: 'T', permalink: '/r/test/comments/p1/t/' } }] } },
+          {
+            data: {
+              children: [
+                { kind: 'more', data: { children: ['c1', 'c2'], count: 2, parent_id: 't3_p1', depth: 0 } },
+                { kind: 'more', data: { children: ['c2', 'c3'], count: 2, parent_id: 't3_p1', depth: 0 } }
+              ]
+            }
+          }
+        ],
+        'top'
+      )
+      expect(thread.moreComments?.children).toEqual(['c1', 'c2', 'c3'])
+      expect(thread.moreComments?.count).toBe(4)
+
+      expect(computeFittedBox(0, 100, 500, 500)).toEqual({ width: 1, height: 1 })
+      expect(computeFittedBox(Number.NaN, 100, 500, 500)).toEqual({ width: 1, height: 1 })
+
+      const merged = mergeFeedPosts(
+        [{ ...parsed.items[0], id: 'a' }],
+        [
+          { ...parsed.items[0], id: 'b' },
+          { ...parsed.items[0], id: 'b' }
+        ]
+      )
+      expect(merged.map((p) => p.id)).toEqual(['a', 'b'])
+    })
   })
 })

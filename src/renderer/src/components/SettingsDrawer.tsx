@@ -119,6 +119,7 @@ export function SettingsDrawer({
   )
   const [translationCache, setTranslationCache] = useState<TranslationCacheInfo | null>(null)
   const [clearingModels, setClearingModels] = useState(false)
+  const [modelCacheError, setModelCacheError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!open || !onGetTranslationCache) return
@@ -674,6 +675,7 @@ export function SettingsDrawer({
                     onClick={async () => {
                       if (!onClearTranslationCache) return
                       setClearingModels(true)
+                      setModelCacheError(null)
                       try {
                         const res = await onClearTranslationCache()
                         if (res.ok) {
@@ -682,7 +684,11 @@ export function SettingsDrawer({
                             downloadedPairs: [],
                             totalBytes: 0
                           }))
+                        } else {
+                          setModelCacheError(res.error || 'Could not clear translation cache.')
                         }
+                      } catch {
+                        setModelCacheError('Could not clear translation cache.')
                       } finally {
                         setClearingModels(false)
                       }
@@ -690,6 +696,11 @@ export function SettingsDrawer({
                   >
                     Clear
                   </button>
+                </div>
+              )}
+              {modelCacheError && (
+                <div className="mrga-form-error" role="alert" style={{ padding: '0 14px 10px' }}>
+                  {modelCacheError}
                 </div>
               )}
 

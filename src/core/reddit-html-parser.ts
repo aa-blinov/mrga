@@ -8,7 +8,6 @@ const VREDDIT_MP4_RE = /https?:\/\/v\.redd\.it\/[a-z0-9]+\/(?:CMAF|DASH)_(\d+)\.
 
 function decodeEntities(input: string): string {
   return input
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
@@ -17,7 +16,19 @@ function decodeEntities(input: string): string {
     .replace(/&#x2F;/gi, '/')
     .replace(/&nbsp;/g, ' ')
     .replace(/&rsaquo;/g, '>')
-    .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(Number.parseInt(code, 10)))
+    .replace(/&#x([0-9a-f]+);/gi, (m, hex) => {
+      const code = Number.parseInt(hex, 16)
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : m
+    })
+    .replace(/&#(\d+);/g, (m, codeStr) => {
+      const code = Number.parseInt(codeStr, 10)
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : m
+    })
+    .replace(/&amp;/g, '&')
 }
 
 function getAttr(tag: string, name: string): string | null {
@@ -41,7 +52,11 @@ function extractNextAfter(html: string): string | null {
     if (!href) continue
     const afterMatch = href.match(/[?&]after=([^&#]+)/)
     if (afterMatch) {
-      return decodeURIComponent(afterMatch[1])
+      try {
+        return decodeURIComponent(afterMatch[1])
+      } catch {
+        return afterMatch[1]
+      }
     }
   }
   return null
@@ -129,7 +144,7 @@ function parseSiteTablePosts(html: string): RedditPost[] {
     const title = titleMatch ? stripTags(titleMatch[1]) : 'Untitled post'
 
     const thumbMatch = chunk.match(
-      /<a\b[^>]*class="[^"]*\bthumbnail\b[^"]*"[^>]*>[\s\S]*?<img\b[^>]*src="([^"]+)"/i
+      /<a\b[^>]*class="[^"]*\bthumbnail\b[^"]*"[^>]*>(?:(?!<\/a>)[\s\S])*?<img\b[^>]*src="([^"]+)"/i
     )
     const rawThumb = thumbMatch ? decodeEntities(thumbMatch[1]) : null
     const thumbnailUrl =
@@ -194,7 +209,7 @@ function parseSearchResultPosts(html: string): RedditPost[] {
     const permalink = permalinkMatch ? permalinkMatch[1] : rawHref
 
     const thumbMatch = chunk.match(
-      /<a\b[^>]*\bclass="[^"]*\bthumbnail\b[^"]*"[^>]*>[\s\S]*?<img\b[^>]*src="([^"]+)"/i
+      /<a\b[^>]*\bclass="[^"]*\bthumbnail\b[^"]*"[^>]*>(?:(?!<\/a>)[\s\S])*?<img\b[^>]*src="([^"]+)"/i
     )
     const rawThumb = thumbMatch ? decodeEntities(thumbMatch[1]) : null
     const thumbnailUrl =

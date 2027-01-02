@@ -91,9 +91,14 @@ export function AddSubredditModal({
   const handleToggle = async (sub: string, subscribe: boolean) => {
     setBusySub(sub)
     setError(null)
-    const res = await onSubscribe(sub, subscribe)
-    setBusySub(null)
-    if (!res.ok) setError(res.error || 'Could not update subscription.')
+    try {
+      const res = await onSubscribe(sub, subscribe)
+      if (!res.ok) setError(res.error || 'Could not update subscription.')
+    } catch {
+      setError('Could not update subscription.')
+    } finally {
+      setBusySub(null)
+    }
   }
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -102,13 +107,18 @@ export function AddSubredditModal({
     if (!clean) return
     setBusySub(clean)
     setError(null)
-    const res = await onSubscribe(clean, true)
-    setBusySub(null)
-    if (res.ok) {
-      onOpenSubreddit(clean)
-      onClose()
-    } else {
-      setError(res.error || 'Could not subscribe to subreddit.')
+    try {
+      const res = await onSubscribe(clean, true)
+      if (res.ok) {
+        onOpenSubreddit(clean)
+        onClose()
+      } else {
+        setError(res.error || 'Could not subscribe to subreddit.')
+      }
+    } catch {
+      setError('Could not subscribe to subreddit.')
+    } finally {
+      setBusySub(null)
     }
   }
 

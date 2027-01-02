@@ -68,15 +68,41 @@ function muxWithFfmpeg(videoPath: string, audioPath: string, outPath: string): P
   })
 }
 
+const MAX_CLIPBOARD_IMAGE_BYTES = 25 * 1024 * 1024
+const MAX_SAVE_MEDIA_BYTES = 250 * 1024 * 1024
+const MEDIA_FETCH_TIMEOUT_MS = 30_000
+
+function isHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 export async function copyImageToClipboard(
   ses: Session,
   userAgent: string,
   url: string
 ): Promise<{ ok: boolean; error?: string }> {
+  if (!isHttpUrl(url)) {
+    return { ok: false, error: 'Unsupported image URL protocol.' }
+  }
   try {
-    const res = await ses.fetch(url, { headers: buildMediaHeaders(url, userAgent) })
+    const res = await ses.fetch(url, {
+      headers: buildMediaHeaders(url, userAgent),
+      signal: AbortSignal.timeout(MEDIA_FETCH_TIMEOUT_MS)
+    })
     if (!res.ok) return { ok: false, error: `HTTP ${res.status} fetching image.` }
+    const contentLength = Number.parseInt(res.headers.get('content-length') || '', 10)
+    if (Number.isFinite(contentLength) && contentLength > MAX_CLIPBOARD_IMAGE_BYTES) {
+      return { ok: false, error: 'Image is too large to copy to clipboard.' }
+    }
     const buffer = Buffer.from(await res.arrayBuffer())
+    if (buffer.byteLength > MAX_CLIPBOARD_IMAGE_BYTES) {
+      return { ok: false, error: 'Image is too large to copy to clipboard.' }
+    }
     const image = nativeImage.createFromBuffer(buffer)
     if (image.isEmpty()) {
       return { ok: false, error: 'Unsupported image format for clipboard.' }
@@ -111,27 +137,40 @@ export async function saveMediaToDisk(
     return { ok: false, canceled: true }
   }
 
+  if (!isHttpUrl(params.url)) {
+    return { ok: false, error: 'Unsupported media URL protocol.' }
+  }
   const dest = pick.filePath
   let tmpDir: string | null = null
   try {
     const videoRes = await ses.fetch(params.url, {
-      headers: buildMediaHeaders(params.url, userAgent)
+      headers: buildMediaHeaders(params.url, userAgent),
+      signal: AbortSignal.timeout(MEDIA_FETCH_TIMEOUT_MS)
     })
     if (!videoRes.ok) {
       return { ok: false, error: `HTTP ${videoRes.status} downloading media.` }
     }
+    const contentLength = Number.parseInt(videoRes.headers.get('content-length') || '', 10)
+    if (Number.isFinite(contentLength) && contentLength > MAX_SAVE_MEDIA_BYTES) {
+      return { ok: false, error: 'Media file exceeds the maximum allowed download size.' }
+    }
     const videoBuffer = Buffer.from(await videoRes.arrayBuffer())
+    if (videoBuffer.byteLength > MAX_SAVE_MEDIA_BYTES) {
+      return { ok: false, error: 'Media file exceeds the maximum allowed download size.' }
+    }
 
     if (params.kind === 'video' && params.audioUrls && params.audioUrls.length > 0) {
       let audioBuffer: Buffer | null = null
       for (const audioUrl of params.audioUrls) {
+        if (!isHttpUrl(audioUrl)) continue
         try {
           const aRes = await ses.fetch(audioUrl, {
-            headers: buildMediaHeaders(audioUrl, userAgent)
+            headers: buildMediaHeaders(audioUrl, userAgent),
+            signal: AbortSignal.timeout(MEDIA_FETCH_TIMEOUT_MS)
           })
           if (aRes.ok) {
             const buf = Buffer.from(await aRes.arrayBuffer())
-            if (buf.length > 0) {
+            if (buf.length > 0 && buf.byteLength <= MAX_SAVE_MEDIA_BYTES) {
               audioBuffer = buf
               break
             }

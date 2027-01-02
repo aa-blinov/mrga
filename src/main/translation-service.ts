@@ -56,6 +56,7 @@ export class TranslationService {
   private readonly downloadPromises = new Map<TranslationPair, Promise<LocalModelPaths>>()
   private readonly downloadControllers = new Map<TranslationPair, AbortController>()
   private readonly lru = new Map<string, string>()
+  private clearingPromise: Promise<void> | null = null
 
   constructor(options: TranslationServiceOptions) {
     this.modelsDir = options.modelsDir
@@ -222,6 +223,13 @@ export class TranslationService {
       return { ok: true, translatedText: text, from, to, unchanged: true }
     }
 
+    if (this.clearingPromise) {
+      await this.clearingPromise
+      if (this.disposed) {
+        return { ok: false, error: 'Translation service disposed.' }
+      }
+    }
+
     const cacheKey = `${pair}:${text}`
     const cached = this.getCached(cacheKey)
     if (cached !== undefined) {
@@ -272,6 +280,14 @@ export class TranslationService {
   }
 
   public async clearCache(): Promise<{ ok: boolean; error?: string }> {
+    if (this.clearingPromise) {
+      await this.clearingPromise
+      return { ok: true }
+    }
+    let finishClear!: () => void
+    this.clearingPromise = new Promise<void>((resolve) => {
+      finishClear = resolve
+    })
     try {
       this.abortAllDownloads()
       const activeDownloads = Array.from(this.downloadPromises.values())
@@ -287,6 +303,9 @@ export class TranslationService {
         ok: false,
         error: err instanceof Error ? err.message : 'Could not clear translation cache.'
       }
+    } finally {
+      this.clearingPromise = null
+      finishClear()
     }
   }
 

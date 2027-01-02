@@ -544,9 +544,10 @@ export function recordRecentThread(
 function appendBoundedUnique(list: string[], id: string, limit = MAX_TRACKED_POST_IDS): string[] {
   const clean = id.trim()
   if (!clean) return list
+  const cap = Math.max(1, limit)
   const next = [...list.filter((item) => item !== clean), clean]
-  if (next.length <= limit) return next
-  return next.slice(next.length - limit)
+  if (next.length <= cap) return next
+  return next.slice(next.length - cap)
 }
 
 export function recordReadPostId(
@@ -579,10 +580,11 @@ function appendBoundedUniqueBatch(
   const cleaned = ids.map((id) => id.trim()).filter(Boolean)
   if (cleaned.length === 0) return list
   const removeSet = new Set(cleaned)
+  const cap = Math.max(1, limit)
   const uniqueNew = Array.from(removeSet)
   const next = [...list.filter((item) => !removeSet.has(item)), ...uniqueNew]
-  if (next.length <= limit) return next
-  return next.slice(next.length - limit)
+  if (next.length <= cap) return next
+  return next.slice(next.length - cap)
 }
 
 export function recordReadPostIds(
