@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatCompactScore } from '@core/reddit-parser'
 import type { RedditCustomFeed, SubredditSuggestion } from '@core/reddit-types'
+import type { RecentThreadEntry } from '@core/settings-store'
 import { parseInternalRedditTarget } from '@core/url-router'
 import { useAnimatedPresence } from '../hooks/useAnimatedPresence'
 import { IconClose } from './Icons'
@@ -12,6 +13,7 @@ export interface QuickSwitcherProps {
   subreddits: string[]
   customFeeds?: RedditCustomFeed[]
   recentSubreddits: string[]
+  recentThreads?: RecentThreadEntry[]
   onSelectSubreddit: (subreddit: string) => void
   onSelectCustomFeed?: (feed: RedditCustomFeed) => void
   onSelectUser?: (username: string) => void
@@ -32,6 +34,7 @@ export function QuickSwitcher({
   subreddits,
   customFeeds = [],
   recentSubreddits,
+  recentThreads = [],
   onSelectSubreddit,
   onSelectCustomFeed,
   onSelectUser,
@@ -183,6 +186,20 @@ export function QuickSwitcher({
   const uniqueRemoteResults = useMemo(() => {
     return remoteResults.filter((sub) => !localSubSet.has(sub.name.trim().toLowerCase()))
   }, [remoteResults, localSubSet])
+
+  const matchingRecentThreads = useMemo(() => {
+    if (!onOpenThread || recentThreads.length === 0) return []
+    const needle = query.trim().toLowerCase()
+    if (!needle) return recentThreads.slice(0, 6)
+    const subNeedle = needle.replace(/^\/?r\//, '')
+    return recentThreads
+      .filter(
+        (entry) =>
+          entry.title.toLowerCase().includes(needle) ||
+          (subNeedle.length > 0 && entry.subreddit.toLowerCase().includes(subNeedle))
+      )
+      .slice(0, 10)
+  }, [onOpenThread, recentThreads, query])
 
   if (!mounted) return null
 
@@ -386,9 +403,30 @@ export function QuickSwitcher({
             )
           )}
 
+          {matchingRecentThreads.length > 0 && onOpenThread && (
+            <div className="mrga-switcher-section">
+              <div className="mrga-switcher-section-label">Recent threads</div>
+              <ul className="mrga-option-list" aria-label="Recent threads">
+                {matchingRecentThreads.map((entry) => (
+                  <li key={`thread:${entry.permalink}`}>
+                    <button
+                      type="button"
+                      className="mrga-option-btn"
+                      onClick={() => onOpenThread(entry.permalink, entry.title)}
+                    >
+                      <span className="mrga-switcher-thread-title">{entry.title}</span>
+                      <span className="mrga-option-meta">r/{entry.subreddit}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {items.length === 0 &&
             !searching &&
             uniqueRemoteResults.length === 0 &&
+            matchingRecentThreads.length === 0 &&
             !parsedTarget &&
             !scopedMatch && (
             <p className="mrga-field-help">

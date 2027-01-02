@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockState = vi.hoisted(() => {
   const createdViews: Array<{
@@ -39,8 +42,22 @@ const mockState = vi.hoisted(() => {
   }
   const showSaveDialog = vi.fn(async () => ({ canceled: true, filePath: '' }))
   const showOpenDialog = vi.fn(async () => ({ canceled: true, filePaths: [] as string[] }))
+  let persistedSettings: Record<string, unknown> | null = null
+  let userDataDir = '/tmp/mrga-test-userdata'
 
   return {
+    get persistedSettings() {
+      return persistedSettings
+    },
+    set persistedSettings(v: Record<string, unknown> | null) {
+      persistedSettings = v
+    },
+    get userDataDir() {
+      return userDataDir
+    },
+    set userDataDir(v: string) {
+      userDataDir = v
+    },
     createdViews,
     addChildView,
     removeChildView,
@@ -82,7 +99,7 @@ vi.mock('electron', () => {
   return {
     app: {
       getVersion: () => '1.1.0',
-      getPath: () => '/tmp/mrga-test-userdata'
+      getPath: () => mockState.userDataDir
     },
     BrowserWindow: class {},
     dialog: {
@@ -121,9 +138,14 @@ vi.mock('../../src/main/settings-persistence', async () => {
   const { DEFAULT_SETTINGS } = await import('../../src/core/settings-store')
   return {
     backupPersistedSettings: vi.fn(),
-    loadPersistedSettings: () => ({ ...DEFAULT_SETTINGS }),
-    savePersistedSettings: vi.fn(),
-    savePersistedSettingsAsync: vi.fn(async () => undefined)
+    loadPersistedSettings: () =>
+      mockState.persistedSettings ? { ...mockState.persistedSettings } : { ...DEFAULT_SETTINGS },
+    savePersistedSettings: vi.fn((s: Record<string, unknown>) => {
+      mockState.persistedSettings = { ...s }
+    }),
+    savePersistedSettingsAsync: vi.fn(async (s: Record<string, unknown>) => {
+      mockState.persistedSettings = { ...s }
+    })
   }
 })
 
@@ -149,7 +171,15 @@ function createMockWindow() {
 describe('ViewManager lazy modernView and leak cleanup', () => {
   beforeEach(() => {
     mockState.createdViews.length = 0
+    mockState.persistedSettings = null
+    mockState.userDataDir = mkdtempSync(join(tmpdir(), 'mrga-vm-test-'))
     vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    if (mockState.userDataDir.startsWith(join(tmpdir(), 'mrga-vm-test-'))) {
+      rmSync(mockState.userDataDir, { recursive: true, force: true })
+    }
   })
 
   it('does not create WebContentsView at startup and creates/destroys it on demand', () => {
@@ -578,5 +608,66 @@ describe('ViewManager lazy modernView and leak cleanup', () => {
     expect(capturedHeaders.length).toBeGreaterThan(0)
     expect(capturedHeaders[0].get('User-Agent')).toBe('MRGA/1.1.0')
     vm.dispose()
+  })
+
+  it('persists and restores lastSession, owns saved index mutations, and clears user data on signOut', async () => {
+    const win = createMockWindow()
+    const vm = new ViewManager(win)
+    vm.navigateSubreddit('rust')
+    vm.setSort('top')
+    vm.setTimeRange('month')
+    expect(vm.getState().settings.lastSession).toEqual({
+      section: null,
+      subreddit: 'rust',
+      sort: 'top',
+      timeRange: 'month'
+    })
+
+    const savedPost = {
+      id: 's1',
+      fullname: 't3_s1',
+      title: 'Saved post',
+      author: 'alice',
+      subreddit: 'rust',
+      domain: 'self.rust',
+      permalink: '/r/rust/comments/s1/saved/',
+      url: 'https://old.reddit.com/r/rust/comments/s1/saved/',
+      score: 10,
+      likes: null,
+      numComments: 0,
+      createdUtc: 1700000000,
+      thumbnailUrl: null,
+      flairText: null,
+      isSelf: true,
+      selftext: '',
+      saved: true,
+      stickied: false,
+      over18: false,
+      spoiler: false,
+      media: { kind: 'none' as const }
+    }
+    vm.upsertSavedPost(savedPost)
+    expect(vm.getSavedIndex().posts.map((p) => p.id)).toEqual(['s1'])
+
+    const merged = vm.mergeSavedPage([savedPost], 'cursor1', 'page1')
+    expect(merged.resumeAfter).toBe('cursor1')
+
+    vm.removeSavedPost('s1')
+    expect(vm.getSavedIndex().posts).toEqual([])
+    vm.dispose()
+
+    // New ViewManager instance restores lastSession before startup
+    const vm2 = new ViewManager(createMockWindow())
+    expect(vm2.getState().activeSubreddit).toBe('rust')
+    expect(vm2.getState().feedSort).toBe('top')
+    expect(vm2.getState().feedTimeRange).toBe('month')
+
+    // signOut clears saved index, recentThreads, and lastSession
+    vm2.upsertSavedPost(savedPost)
+    await vm2.signOut()
+    expect(vm2.getSavedIndex().posts).toEqual([])
+    expect(vm2.getState().settings.recentThreads).toEqual([])
+    expect(vm2.getState().settings.lastSession).toBeNull()
+    vm2.dispose()
   })
 })

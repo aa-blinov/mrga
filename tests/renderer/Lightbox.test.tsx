@@ -88,4 +88,34 @@ describe('Lightbox', () => {
     fireEvent.blur(window)
     expect(img.classList.contains('is-dragging')).toBe(false)
   })
+
+  it('blocks reader and favorite shortcuts while open', () => {
+    const onWindowKey = vi.fn()
+    window.addEventListener('keydown', onWindowKey)
+    try {
+      render(
+        <Lightbox
+          open
+          items={[{ url: 'https://i.redd.it/1.jpg', caption: 'Modal' }]}
+          onClose={vi.fn()}
+        />
+      )
+      for (const init of [
+        { key: 'm', code: 'KeyM' },
+        { key: 't', code: 'KeyT' },
+        { key: 'l', code: 'KeyL' },
+        { key: '[', code: 'BracketLeft' },
+        { key: ']', code: 'BracketRight' },
+        { key: 'Home', code: 'Home' },
+        { key: 'End', code: 'End' },
+        { key: ' ', code: 'Space' },
+        { key: '1', code: 'Digit1', metaKey: true }
+      ]) {
+        fireEvent.keyDown(window, init)
+      }
+      expect(onWindowKey).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', onWindowKey)
+    }
+  })
 })

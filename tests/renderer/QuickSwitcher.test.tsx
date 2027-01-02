@@ -210,4 +210,40 @@ describe('QuickSwitcher', () => {
     await user.type(input, 'r/sqlite wal tuning{Enter}')
     expect(onSearch).toHaveBeenCalledWith('wal tuning', 'sqlite')
   })
+
+  it('shows and filters recent threads and opens the clicked thread', async () => {
+    const user = userEvent.setup()
+    const onOpenThread = vi.fn()
+    render(
+      <QuickSwitcher
+        {...props}
+        onOpenThread={onOpenThread}
+        recentThreads={[
+          {
+            id: 't1',
+            title: 'Rust async internals',
+            subreddit: 'rust',
+            permalink: '/r/rust/comments/t1/rust_async/'
+          },
+          {
+            id: 't2',
+            title: 'SQLite WAL tuning',
+            subreddit: 'database',
+            permalink: '/r/database/comments/t2/sqlite_wal/'
+          }
+        ]}
+      />
+    )
+
+    expect(screen.getByText('Recent threads')).toBeInTheDocument()
+    const input = screen.getByLabelText(/jump to subreddit/i)
+    await user.type(input, 'sqlite')
+    expect(screen.queryByRole('button', { name: /Rust async internals/i })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /SQLite WAL tuning/i }))
+    expect(onOpenThread).toHaveBeenCalledWith('/r/database/comments/t2/sqlite_wal/', 'SQLite WAL tuning')
+
+    await user.clear(input)
+    await user.type(input, 'r/rust')
+    expect(screen.getByRole('button', { name: /Rust async internals/i })).toBeInTheDocument()
+  })
 })

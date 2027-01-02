@@ -74,6 +74,9 @@ export interface ThreadPaneProps {
   videoMuted?: boolean
   collapseAutoModerator?: boolean
   findRequestNonce?: number
+  translatePostNonce?: number
+  lightboxRequestNonce?: number
+  galleryStepRequest?: { nonce: number; delta: -1 | 1 } | null
   isNarrow: boolean
   focusMode: boolean
   mediaPaused?: boolean
@@ -270,6 +273,8 @@ interface CommentNodeProps {
   onOpenLightbox: (items: LightboxItem[], index?: number) => void
   onTranslateText?: (text: string) => Promise<TranslateTextResult>
   onCommentTranslateStateChange?: (commentId: string, active: boolean) => void
+  externalTranslation?: { text: string; from: string; to: string; sourceBody: string } | null
+  onClearExternalTranslation?: (commentId: string) => void
 }
 
 const CommentNode = memo(function CommentNode({
@@ -290,7 +295,9 @@ const CommentNode = memo(function CommentNode({
   onOpenInBrowser,
   onOpenLightbox,
   onTranslateText,
-  onCommentTranslateStateChange
+  onCommentTranslateStateChange,
+  externalTranslation = null,
+  onClearExternalTranslation
 }: CommentNodeProps) {
   const [collapsed, setCollapsed] = useState(() =>
     Boolean(autoCollapseAutoMod && isAutoModeratorComment(comment))
@@ -439,11 +446,17 @@ const CommentNode = memo(function CommentNode({
     }
   }
 
+  const activeExternalTranslation =
+    externalTranslation && externalTranslation.sourceBody === comment.body
+      ? externalTranslation
+      : null
+
   const handleToggleCommentTranslate = async () => {
     if (!onTranslateText || translatingComment) return
-    if (translatedComment) {
+    if (translatedComment || activeExternalTranslation) {
       commentTranslateReqRef.current += 1
       setTranslatedComment(null)
+      onClearExternalTranslation?.(comment.id)
       setTranslateCommentError(null)
       return
     }
@@ -631,7 +644,13 @@ const CommentNode = memo(function CommentNode({
             ) : (
               <>
                 <MarkdownText
-                  text={translatedComment ? translatedComment.text : comment.body}
+                  text={
+                    translatedComment
+                      ? translatedComment.text
+                      : activeExternalTranslation
+                        ? activeExternalTranslation.text
+                        : comment.body
+                  }
                   onOpenExternal={onOpenExternal}
                   onOpenImage={handleOpenMarkdownImage}
                 />
@@ -728,13 +747,19 @@ const CommentNode = memo(function CommentNode({
                 ) : (
                   <button
                     type="button"
-                    className={`mrga-comment-action-btn${translatedComment ? ' is-translated' : ''}`}
-                    aria-label={translatedComment ? 'Show original comment' : 'Translate comment'}
-                    aria-pressed={Boolean(translatedComment)}
+                    className={`mrga-comment-action-btn${translatedComment || activeExternalTranslation ? ' is-translated' : ''}`}
+                    aria-label={
+                      translatedComment || activeExternalTranslation
+                        ? 'Show original comment'
+                        : 'Translate comment'
+                    }
+                    aria-pressed={Boolean(translatedComment || activeExternalTranslation)}
                     data-tooltip={
                       translatedComment
                         ? `Show original (${translatedComment.from} -> ${translatedComment.to})`
-                        : 'Translate'
+                        : activeExternalTranslation
+                          ? `Show original (${activeExternalTranslation.from} -> ${activeExternalTranslation.to})`
+                          : 'Translate'
                     }
                     onClick={() => void handleToggleCommentTranslate()}
                   >
@@ -1165,6 +1190,10 @@ const PostMedia = memo(function PostMedia({
   videoAutoplay,
   videoMuted = false,
   pausedExternally = false,
+  slideIdx: controlledSlideIdx,
+  onChangeSlideIdx,
+  revealed: controlledRevealed,
+  onReveal,
   onOpenExternal,
   onOpenInBrowser,
   onOpenLightbox,
@@ -1178,6 +1207,10 @@ const PostMedia = memo(function PostMedia({
   videoAutoplay: VideoAutoplayMode
   videoMuted?: boolean
   pausedExternally?: boolean
+  slideIdx?: number
+  onChangeSlideIdx?: (next: number) => void
+  revealed?: boolean
+  onReveal?: () => void
   onOpenExternal: (url: string) => void
   onOpenInBrowser?: (url: string) => void
   onOpenLightbox: (items: LightboxItem[], index?: number) => void
@@ -1186,16 +1219,30 @@ const PostMedia = memo(function PostMedia({
   onResolveRedgifs: (slug: string) => Promise<RedgifsResolveResult>
 }) {
   const openInBrowser = onOpenInBrowser ?? onOpenExternal
-  const [slideIdx, setSlideIdx] = useState(0)
+  const [internalSlideIdx, setInternalSlideIdx] = useState(0)
+  const slideIdx = controlledSlideIdx ?? internalSlideIdx
+  const setSlideIdx = useCallback(
+    (value: number | ((prev: number) => number)) => {
+      const next = typeof value === 'function' ? value(slideIdx) : value
+      if (onChangeSlideIdx) onChangeSlideIdx(next)
+      else setInternalSlideIdx(next)
+    },
+    [onChangeSlideIdx, slideIdx]
+  )
   const [imgError, setImgError] = useState(false)
-  const [revealed, setRevealed] = useState(false)
+  const [internalRevealed, setInternalRevealed] = useState(false)
+  const revealed = controlledRevealed ?? internalRevealed
+  const revealMedia = () => {
+    if (onReveal) onReveal()
+    else setInternalRevealed(true)
+  }
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
   const [saveState, setSaveState] = useState<'idle' | 'saved' | 'error'>('idle')
 
   useEffect(() => {
-    setSlideIdx(0)
+    setInternalSlideIdx(0)
     setImgError(false)
-    setRevealed(false)
+    setInternalRevealed(false)
     setCopyState('idle')
     setSaveState('idle')
   }, [post.id])
@@ -1217,7 +1264,7 @@ const PostMedia = memo(function PostMedia({
         <div className="mrga-media-blur-curtain">
           <span className="mrga-nsfw-tag">{label}</span>
           <p>Media hidden by your safety settings.</p>
-          <button type="button" className="mrga-btn" onClick={() => setRevealed(true)}>
+          <button type="button" className="mrga-btn" onClick={revealMedia}>
             Reveal media
           </button>
         </div>
@@ -1473,6 +1520,9 @@ export const ThreadPane = memo(function ThreadPane({
   videoMuted = false,
   collapseAutoModerator = false,
   findRequestNonce = 0,
+  translatePostNonce = 0,
+  lightboxRequestNonce = 0,
+  galleryStepRequest = null,
   isNarrow,
   focusMode,
   mediaPaused = false,
@@ -1551,10 +1601,90 @@ export const ThreadPane = memo(function ThreadPane({
   const [findIdx, setFindIdx] = useState(0)
   const findInputRef = useRef<HTMLInputElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const progressBarRef = useRef<HTMLDivElement>(null)
+  const [showBackToTop, setShowBackToTop] = useState(false)
+  const [gallerySlideIdx, setGallerySlideIdx] = useState(0)
+  const [mediaRevealed, setMediaRevealed] = useState(false)
+  const [batchTranslations, setBatchTranslations] = useState<
+    Record<string, { text: string; from: string; to: string; sourceBody: string }>
+  >({})
+  const [batchTranslating, setBatchTranslating] = useState(false)
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null)
+  const [batchError, setBatchError] = useState<string | null>(null)
+  const [batchNotice, setBatchNotice] = useState<string | null>(null)
+  const batchNoticeTimerRef = useRef<number | null>(null)
+  const batchTranslateReqRef = useRef(0)
+  const lastTranslatePostNonceRef = useRef(translatePostNonce)
+  const lastLightboxNonceRef = useRef(lightboxRequestNonce)
+  const lastGalleryStepNonceRef = useRef(galleryStepRequest?.nonce ?? 0)
+  const handleTranslatePostRef = useRef<() => Promise<void>>(async () => undefined)
 
   const post = thread?.post ?? null
   const fullPermalink = post ? `https://old.reddit.com${post.permalink}` : null
   const sharePermalink = post ? `https://www.reddit.com${post.permalink}` : null
+
+  const clearExternalTranslation = useCallback((commentId: string) => {
+    setBatchTranslations((prev) => {
+      if (!(commentId in prev)) return prev
+      const next = { ...prev }
+      delete next[commentId]
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    let rafId: number | null = null
+    const updateProgress = () => {
+      rafId = null
+      const maxScroll = el.scrollHeight - el.clientHeight
+      const ratio = maxScroll > 0 ? Math.min(1, Math.max(0, el.scrollTop / maxScroll)) : 0
+      if (progressBarRef.current) {
+        progressBarRef.current.style.transform = `scaleX(${ratio})`
+      }
+      const shouldShow = el.scrollTop > 420
+      setShowBackToTop((prev) => (prev === shouldShow ? prev : shouldShow))
+    }
+    const onScroll = () => {
+      if (rafId !== null) return
+      rafId = window.requestAnimationFrame(updateProgress)
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    let ro: ResizeObserver | null = null
+    if (typeof ResizeObserver !== 'undefined' && el.firstElementChild) {
+      ro = new ResizeObserver(onScroll)
+      ro.observe(el.firstElementChild)
+    }
+    updateProgress()
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      ro?.disconnect()
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+    }
+  }, [post?.id, inboxItem?.id, thread?.comments.length, commentsLoading])
+
+  useEffect(() => {
+    return () => {
+      batchTranslateReqRef.current += 1
+      if (batchNoticeTimerRef.current !== null) {
+        window.clearTimeout(batchNoticeTimerRef.current)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    batchTranslateReqRef.current += 1
+    setBatchTranslations({})
+    setBatchTranslating(false)
+    setBatchProgress(null)
+    setBatchError(null)
+    setBatchNotice(null)
+    if (batchNoticeTimerRef.current !== null) {
+      window.clearTimeout(batchNoticeTimerRef.current)
+      batchNoticeTimerRef.current = null
+    }
+  }, [post?.id, thread?.sort])
 
   useEffect(() => {
     if (!commentsDeferred || !onLoadDeferredComments) return
@@ -1607,6 +1737,12 @@ export const ThreadPane = memo(function ThreadPane({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0
     }
+    if (progressBarRef.current) {
+      progressBarRef.current.style.transform = 'scaleX(0)'
+    }
+    setShowBackToTop(false)
+    setGallerySlideIdx(0)
+    setMediaRevealed(false)
     setActiveTranslatingCommentId(null)
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current)
@@ -1832,6 +1968,133 @@ export const ThreadPane = memo(function ThreadPane({
       }
     }
   }
+  handleTranslatePostRef.current = handleTogglePostTranslate
+
+  useEffect(() => {
+    if (translatePostNonce <= 0 || translatePostNonce === lastTranslatePostNonceRef.current) return
+    lastTranslatePostNonceRef.current = translatePostNonce
+    if (post && onTranslateText) {
+      void handleTranslatePostRef.current()
+    }
+  }, [translatePostNonce, post, onTranslateText])
+
+  useEffect(() => {
+    if (!galleryStepRequest || galleryStepRequest.nonce <= 0) return
+    if (galleryStepRequest.nonce === lastGalleryStepNonceRef.current) return
+    lastGalleryStepNonceRef.current = galleryStepRequest.nonce
+    if (!post || post.media.kind !== 'gallery') return
+    const len = post.media.items.length
+    if (len <= 1) return
+    setGallerySlideIdx((prev) => Math.min(len - 1, Math.max(0, prev + galleryStepRequest.delta)))
+  }, [galleryStepRequest, post])
+
+  useEffect(() => {
+    if (lightboxRequestNonce <= 0 || lightboxRequestNonce === lastLightboxNonceRef.current) return
+    lastLightboxNonceRef.current = lightboxRequestNonce
+    if (!post) return
+    const isBlurred =
+      !mediaRevealed &&
+      post.media.kind !== 'none' &&
+      (post.media.kind !== 'link' || Boolean(post.media.previewUrl)) &&
+      ((post.over18 && blurNsfw) || (post.spoiler && blurSpoilers))
+    if (isBlurred) {
+      setMediaRevealed(true)
+      return
+    }
+    if (post.media.kind === 'image') {
+      openLightbox([{ url: post.media.fullUrl || post.media.url, fallbackUrl: post.media.url }], 0)
+    } else if (post.media.kind === 'gallery' && post.media.items.length > 0) {
+      const items: LightboxItem[] = post.media.items.map((it) => ({
+        url: it.fullUrl || it.url,
+        fallbackUrl: it.url,
+        caption: it.caption
+      }))
+      openLightbox(items, Math.min(items.length - 1, Math.max(0, gallerySlideIdx)))
+    }
+  }, [lightboxRequestNonce, post, gallerySlideIdx, openLightbox, mediaRevealed, blurNsfw, blurSpoilers])
+
+  const handleBatchTranslateComments = async () => {
+    if (!onTranslateText || !thread) return
+    if (batchTranslating) {
+      batchTranslateReqRef.current += 1
+      setBatchTranslating(false)
+      setBatchProgress(null)
+      return
+    }
+    if (Object.keys(batchTranslations).length > 0) {
+      setBatchTranslations({})
+      setBatchError(null)
+      setBatchNotice(null)
+      return
+    }
+    const candidates = thread.comments
+      .slice(0, visibleTopCount)
+      .filter((comment) => {
+        const body = comment.body.trim()
+        if (!body || body === '[deleted]' || body === '[removed]') return false
+        if (collapseAutoModerator && isAutoModeratorComment(comment)) return false
+        return true
+      })
+      .slice(0, 25)
+    if (candidates.length === 0) return
+
+    const reqId = ++batchTranslateReqRef.current
+    setBatchTranslating(true)
+    setBatchError(null)
+    setBatchNotice(null)
+    if (batchNoticeTimerRef.current !== null) {
+      window.clearTimeout(batchNoticeTimerRef.current)
+      batchNoticeTimerRef.current = null
+    }
+    setBatchProgress({ done: 0, total: candidates.length })
+    let translatedAny = false
+    let hadError = false
+    let lastTo: string | undefined
+    try {
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (batchTranslateReqRef.current !== reqId) return
+        const comment = candidates[i]
+        const res = await onTranslateText(comment.body)
+        if (batchTranslateReqRef.current !== reqId) return
+        if (!res.ok) {
+          hadError = true
+          setBatchError(res.error || 'Could not translate comments.')
+          break
+        }
+        lastTo = res.to
+        if (res.translatedText && !res.unchanged) {
+          translatedAny = true
+          setBatchTranslations((prev) => ({
+            ...prev,
+            [comment.id]: {
+              text: res.translatedText!,
+              from: (res.from || 'en').toUpperCase(),
+              to: (res.to || 'ru').toUpperCase(),
+              sourceBody: comment.body
+            }
+          }))
+        }
+        setBatchProgress({ done: i + 1, total: candidates.length })
+      }
+      if (!translatedAny && !hadError && batchTranslateReqRef.current === reqId) {
+        const langName = lastTo === 'en' ? 'English' : 'Russian'
+        setBatchNotice(`Top comments are already in ${langName}.`)
+        batchNoticeTimerRef.current = window.setTimeout(() => {
+          batchNoticeTimerRef.current = null
+          setBatchNotice(null)
+        }, 3000)
+      }
+    } catch {
+      if (batchTranslateReqRef.current === reqId) {
+        setBatchError('Could not translate comments.')
+      }
+    } finally {
+      if (batchTranslateReqRef.current === reqId) {
+        setBatchTranslating(false)
+        setBatchProgress(null)
+      }
+    }
+  }
 
   const showInboxReader = status === 'empty' && Boolean(inboxItem)
   const headerTitle = post
@@ -1981,6 +2244,12 @@ export const ThreadPane = memo(function ThreadPane({
           >
             <IconClose width={13} height={13} />
           </button>
+        </div>
+      )}
+
+      {(post || showInboxReader) && (
+        <div className="mrga-read-progress" aria-hidden="true">
+          <div className="mrga-read-progress-bar" ref={progressBarRef} />
         </div>
       )}
 
@@ -2402,6 +2671,10 @@ export const ThreadPane = memo(function ThreadPane({
               videoAutoplay={videoAutoplay}
               videoMuted={videoMuted}
               pausedExternally={mediaPaused || Boolean(lightboxState)}
+              slideIdx={gallerySlideIdx}
+              onChangeSlideIdx={setGallerySlideIdx}
+              revealed={mediaRevealed}
+              onReveal={() => setMediaRevealed(true)}
               onOpenExternal={onOpenExternal}
               onOpenInBrowser={openInBrowser}
               onOpenLightbox={openLightbox}
@@ -2426,20 +2699,54 @@ export const ThreadPane = memo(function ThreadPane({
             <section className="mrga-comments-section" aria-label="Comments">
               <div className="mrga-comments-header">
                 <h3>Comments ({post.numComments})</h3>
-                <div className="mrga-sort-tabs" role="group" aria-label="Comment sort">
-                  {COMMENT_SORTS.map((opt) => (
+                <div className="mrga-comments-header-controls">
+                  {onTranslateText && !commentsDeferred && thread.comments.length > 0 && (
                     <button
-                      key={opt.id}
                       type="button"
-                      className="mrga-sort-btn"
-                      aria-pressed={thread.sort === opt.id}
-                      onClick={() => onChangeCommentSort(opt.id)}
+                      className={`mrga-btn mrga-btn-sm${
+                        Object.keys(batchTranslations).length > 0 ? ' is-translated' : ''
+                      }`}
+                      onClick={() => void handleBatchTranslateComments()}
                     >
-                      {opt.label}
+                      {batchTranslating ? (
+                        <span className="mrga-loading-inline">
+                          <span className="mrga-spinner mrga-spinner-sm" aria-hidden="true" />
+                          <span>
+                            Stop ({batchProgress?.done ?? 0}/{batchProgress?.total ?? 0})
+                          </span>
+                        </span>
+                      ) : Object.keys(batchTranslations).length > 0 ? (
+                        'Original comments'
+                      ) : (
+                        'Translate top comments'
+                      )}
                     </button>
-                  ))}
+                  )}
+                  <div className="mrga-sort-tabs" role="group" aria-label="Comment sort">
+                    {COMMENT_SORTS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className="mrga-sort-btn"
+                        aria-pressed={thread.sort === opt.id}
+                        onClick={() => onChangeCommentSort(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
+              {batchError && (
+                <p className="mrga-form-error" role="alert">
+                  {batchError}
+                </p>
+              )}
+              {batchNotice && !batchError && (
+                <p className="mrga-field-help" role="status">
+                  {batchNotice}
+                </p>
+              )}
 
               <form className="mrga-reply-form mrga-top-comment-form" onSubmit={handleTopComment}>
                 <div className="mrga-compose-bar">
@@ -2549,6 +2856,8 @@ export const ThreadPane = memo(function ThreadPane({
                         onOpenLightbox={openLightbox}
                         onTranslateText={onTranslateText}
                         onCommentTranslateStateChange={handleCommentTranslateStateChange}
+                        externalTranslation={batchTranslations[comment.id] ?? null}
+                        onClearExternalTranslation={clearExternalTranslation}
                       />
                     ))}
                     {visibleTopCount < thread.comments.length && (
@@ -2595,6 +2904,18 @@ export const ThreadPane = memo(function ThreadPane({
           </article>
         )}
       </div>
+
+      {showBackToTop && (post || showInboxReader) && (
+        <button
+          type="button"
+          className="mrga-btn mrga-back-to-top"
+          aria-label="Scroll back to top"
+          onClick={() => scrollRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' })}
+        >
+          <IconChevronUp width={14} height={14} />
+          <span>Top</span>
+        </button>
+      )}
 
       <Lightbox
         open={Boolean(lightboxState)}

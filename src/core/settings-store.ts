@@ -1,12 +1,28 @@
 import { MAX_SPLIT_RATIO, MIN_SPLIT_RATIO } from './layout-bounds'
-import type { VideoAutoplayMode } from './reddit-types'
+import type { FeedSort, FeedTimeRange, VideoAutoplayMode } from './reddit-types'
+import { isValidThreadPermalink } from './saved-index'
 import { sanitizeSavedFolders, sanitizeSavedItemFolders } from './saved-organizer'
 import type { TranslationTargetLang } from './translation'
+import type { NavSection } from './url-router'
 
 export type ThemeMode = 'system' | 'dark' | 'light'
 export type DensityMode = 'compact' | 'cozy'
 export type FeedPreviewMode = 'thumbnail' | 'full'
 export type PaneOrder = 'feed-left' | 'feed-right'
+
+export interface LastFeedSession {
+  section: NavSection | null
+  subreddit: string | null
+  sort: FeedSort
+  timeRange: FeedTimeRange
+}
+
+export interface RecentThreadEntry {
+  id: string
+  title: string
+  subreddit: string
+  permalink: string
+}
 
 export interface MrgaSettings {
   theme: ThemeMode
@@ -36,11 +52,14 @@ export interface MrgaSettings {
   savedFolders: string[]
   savedItemFolders: Record<string, string[]>
   translationTarget: TranslationTargetLang
+  lastSession: LastFeedSession | null
+  recentThreads: RecentThreadEntry[]
 }
 
 export const MIN_FONT_SCALE = 0.85
 export const MAX_FONT_SCALE = 1.5
 export const MAX_TRACKED_POST_IDS = 500
+export const MAX_RECENT_THREADS = 20
 
 export const DEFAULT_SETTINGS: MrgaSettings = {
   theme: 'dark',
@@ -69,7 +88,9 @@ export const DEFAULT_SETTINGS: MrgaSettings = {
   collapseAutoModerator: true,
   savedFolders: [],
   savedItemFolders: {},
-  translationTarget: 'auto'
+  translationTarget: 'auto',
+  lastSession: null,
+  recentThreads: []
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -139,6 +160,74 @@ function sanitizePostIdList(raw: unknown, limit = MAX_TRACKED_POST_IDS): string[
   return sanitizeStringList(raw, (s) => s.trim(), limit)
 }
 
+const VALID_NAV_SECTIONS = new Set<NavSection>([
+  'home',
+  'popular',
+  'all',
+  'saved',
+  'history',
+  'upvoted',
+  'hidden',
+  'inbox'
+])
+const VALID_FEED_SORTS = new Set<FeedSort>(['best', 'hot', 'new', 'top', 'rising'])
+const VALID_FEED_TIME_RANGES = new Set<FeedTimeRange>([
+  'hour',
+  'day',
+  'week',
+  'month',
+  'year',
+  'all'
+])
+
+export function sanitizeLastSession(raw: unknown): LastFeedSession | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const input = raw as Record<string, unknown>
+  const subreddit =
+    typeof input.subreddit === 'string' ? normalizeSubredditName(input.subreddit) || null : null
+  const section =
+    !subreddit &&
+    typeof input.section === 'string' &&
+    VALID_NAV_SECTIONS.has(input.section as NavSection)
+      ? (input.section as NavSection)
+      : null
+  if (!subreddit && !section) return null
+  const sort: FeedSort =
+    typeof input.sort === 'string' && VALID_FEED_SORTS.has(input.sort as FeedSort)
+      ? (input.sort as FeedSort)
+      : 'best'
+  const timeRange: FeedTimeRange =
+    typeof input.timeRange === 'string' &&
+    VALID_FEED_TIME_RANGES.has(input.timeRange as FeedTimeRange)
+      ? (input.timeRange as FeedTimeRange)
+      : 'week'
+  return { section, subreddit, sort, timeRange }
+}
+
+export function sanitizeRecentThreads(
+  raw: unknown,
+  limit = MAX_RECENT_THREADS
+): RecentThreadEntry[] {
+  if (!Array.isArray(raw)) return []
+  const cap = Math.max(1, limit)
+  const seen = new Set<string>()
+  const result: RecentThreadEntry[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const rec = item as Record<string, unknown>
+    const permalink = typeof rec.permalink === 'string' ? rec.permalink.trim() : ''
+    const title = typeof rec.title === 'string' ? rec.title.trim().slice(0, 180) : ''
+    if (!isValidThreadPermalink(permalink) || !title || seen.has(permalink)) continue
+    seen.add(permalink)
+    const subreddit =
+      typeof rec.subreddit === 'string' ? normalizeSubredditName(rec.subreddit) : ''
+    const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : permalink
+    result.push({ id, title, subreddit, permalink })
+    if (result.length >= cap) break
+  }
+  return result
+}
+
 export function sanitizeSettings(raw: unknown): MrgaSettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return {
@@ -152,7 +241,9 @@ export function sanitizeSettings(raw: unknown): MrgaSettings {
       readPostIds: [],
       hiddenPostIds: [],
       savedFolders: [],
-      savedItemFolders: {}
+      savedItemFolders: {},
+      lastSession: null,
+      recentThreads: []
     }
   }
 
@@ -241,7 +332,9 @@ export function sanitizeSettings(raw: unknown): MrgaSettings {
     collapseAutoModerator,
     savedFolders,
     savedItemFolders,
-    translationTarget
+    translationTarget,
+    lastSession: sanitizeLastSession(input.lastSession),
+    recentThreads: sanitizeRecentThreads(input.recentThreads)
   }
 }
 
@@ -305,7 +398,8 @@ const ARRAY_SETTINGS_KEYS = new Set<keyof MrgaSettings>([
   'mutedFlairs',
   'readPostIds',
   'hiddenPostIds',
-  'savedFolders'
+  'savedFolders',
+  'recentThreads'
 ])
 
 function isValidSettingValue(key: keyof MrgaSettings, value: unknown): boolean {
@@ -327,6 +421,8 @@ function isValidSettingValue(key: keyof MrgaSettings, value: unknown): boolean {
       return typeof value === 'number' && Number.isFinite(value)
     case 'savedItemFolders':
       return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+    case 'lastSession':
+      return value === null || Boolean(value && typeof value === 'object' && !Array.isArray(value))
     default:
       if (BOOLEAN_SETTINGS_KEYS.has(key)) return typeof value === 'boolean'
       if (ARRAY_SETTINGS_KEYS.has(key)) return Array.isArray(value)
@@ -416,6 +512,33 @@ export function recordRecentSubreddit(
   ].slice(0, Math.max(1, limit))
 
   return { ...settings, recentSubreddits }
+}
+
+export function recordRecentThread(
+  settings: MrgaSettings,
+  entry: RecentThreadEntry,
+  limit = MAX_RECENT_THREADS
+): MrgaSettings {
+  const permalink = entry.permalink.trim()
+  const title = entry.title.trim().slice(0, 180)
+  if (!isValidThreadPermalink(permalink) || !title) return settings
+  const subreddit = normalizeSubredditName(entry.subreddit)
+  const id = entry.id.trim() || permalink
+  const existing = Array.isArray(settings.recentThreads) ? settings.recentThreads : []
+  if (
+    existing.length > 0 &&
+    existing[0].permalink === permalink &&
+    existing[0].title === title &&
+    existing[0].subreddit === subreddit &&
+    existing[0].id === id
+  ) {
+    return settings
+  }
+  const recentThreads = [
+    { id, title, subreddit, permalink },
+    ...existing.filter((item) => item.permalink !== permalink)
+  ].slice(0, Math.max(1, limit))
+  return { ...settings, recentThreads }
 }
 
 function appendBoundedUnique(list: string[], id: string, limit = MAX_TRACKED_POST_IDS): string[] {

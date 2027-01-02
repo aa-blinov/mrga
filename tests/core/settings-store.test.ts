@@ -9,6 +9,7 @@ import {
   recordReadPostId,
   recordReadPostIds,
   recordRecentSubreddit,
+  recordRecentThread,
   removeHiddenPostId,
   removeHiddenPostIds,
   resolveEffectiveTheme,
@@ -220,5 +221,53 @@ describe('settings-store', () => {
     expect(out.translationTarget).toBe('ru')
 
     expect(sanitizeSettings({ translationTarget: 'de' }).translationTarget).toBe('auto')
+  })
+
+  it('sanitizes lastSession and recentThreads, deduplicates recent threads, and round-trips backup', () => {
+    expect(DEFAULT_SETTINGS.lastSession).toBeNull()
+    expect(DEFAULT_SETTINGS.recentThreads).toEqual([])
+
+    const sanitized = sanitizeSettings({
+      lastSession: { section: 'home', subreddit: 'r/Rust/', sort: 'top', timeRange: 'month' },
+      recentThreads: [
+        { id: '1', title: 'First', subreddit: 'r/Rust', permalink: '/r/rust/comments/1/first/' },
+        { id: '1', title: 'Dup', subreddit: 'rust', permalink: '/r/rust/comments/1/first/' },
+        { id: 'bad', title: 'Bad link', subreddit: 'rust', permalink: 'https://evil.example/' }
+      ]
+    })
+    expect(sanitized.lastSession).toEqual({
+      section: null,
+      subreddit: 'rust',
+      sort: 'top',
+      timeRange: 'month'
+    })
+    expect(sanitized.recentThreads).toEqual([
+      { id: '1', title: 'First', subreddit: 'rust', permalink: '/r/rust/comments/1/first/' }
+    ])
+
+    let next = recordRecentThread(sanitized, {
+      id: '2',
+      title: 'Second',
+      subreddit: 'TypeScript',
+      permalink: '/r/typescript/comments/2/second/'
+    })
+    next = recordRecentThread(
+      next,
+      {
+        id: '3',
+        title: 'Third',
+        subreddit: 'linux',
+        permalink: '/r/linux/comments/3/third/'
+      },
+      2
+    )
+    expect(next.recentThreads.map((t) => t.id)).toEqual(['3', '2'])
+
+    const reparsed = parseSettingsBackup(serializeSettingsBackup(next))
+    expect(reparsed.ok).toBe(true)
+    if (reparsed.ok) {
+      expect(reparsed.partial.lastSession).toEqual(next.lastSession)
+      expect(reparsed.partial.recentThreads).toEqual(next.recentThreads)
+    }
   })
 })

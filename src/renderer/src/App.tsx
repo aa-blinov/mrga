@@ -42,6 +42,7 @@ import {
   recordHiddenPostIds,
   recordReadPostId,
   recordReadPostIds,
+  recordRecentThread,
   removeHiddenPostId,
   removeHiddenPostIds,
   resolveEffectiveTheme,
@@ -248,6 +249,12 @@ export function App() {
   const [dragging, setDragging] = useState(false)
   const [updateDismissed, setUpdateDismissed] = useState(false)
   const [findRequestNonce, setFindRequestNonce] = useState(0)
+  const [translatePostNonce, setTranslatePostNonce] = useState(0)
+  const [lightboxRequestNonce, setLightboxRequestNonce] = useState(0)
+  const [galleryStepRequest, setGalleryStepRequest] = useState<{
+    nonce: number
+    delta: -1 | 1
+  } | null>(null)
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
     return window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -330,6 +337,9 @@ export function App() {
   const feedReqIdRef = useRef(0)
   const feedCacheRef = useRef(new FeedCache())
   const forceFeedRefreshRef = useRef(false)
+  const savedIndexLoadedRef = useRef(false)
+  const savedIndexOwnerRef = useRef<string | null>(null)
+  const savedIndexPostsRef = useRef<RedditPost[]>([])
   const [rateLimitedUntil, setRateLimitedUntil] = useState(0)
   const [rateLimitNow, setRateLimitNow] = useState(() => Date.now())
   const rateLimitedUntilRef = useRef(0)
@@ -524,11 +534,32 @@ export function App() {
       }
 
       const reqId = ++feedReqIdRef.current
+      if (!isAppend && cur.activeSection === 'saved' && !savedIndexLoadedRef.current && bridge.getSavedIndex) {
+        savedIndexLoadedRef.current = true
+        try {
+          const loaded = await bridge.getSavedIndex()
+          if (reqId !== feedReqIdRef.current) return
+          if (loaded && Array.isArray(loaded.posts)) {
+            savedIndexPostsRef.current = loaded.posts
+          }
+        } catch {
+          savedIndexLoadedRef.current = false
+        }
+      }
+
       setLoadMoreError(null)
       if (isAppend) {
         loadingMoreRef.current = true
         setLoadingMore(true)
       } else {
+        if (
+          cur.activeSection === 'saved' &&
+          !forceRefresh &&
+          savedIndexPostsRef.current.length > 0 &&
+          postsRef.current.length === 0
+        ) {
+          setPosts(savedIndexPostsRef.current)
+        }
         emptyAppendPagesRef.current = 0
         advanceSelectionAfterAppendRef.current = false
         feedLoadingRef.current = true
@@ -587,17 +618,27 @@ export function App() {
               clearSessionReadOnLoadRef.current = false
               setSessionReadIds(new Set())
             }
-            setPosts(res.items)
-            afterRef.current = res.after
-            setAfter(res.after)
+            const isSaved = cur.activeSection === 'saved'
+            let nextItems = res.items
+            let nextAfter = res.after
+            if (isSaved && bridge.mergeSavedPage) {
+              const merged = await bridge.mergeSavedPage(res.items, res.after, 'page1')
+              if (reqId !== feedReqIdRef.current) return
+              nextItems = merged.posts
+              nextAfter = merged.resumeAfter
+              savedIndexPostsRef.current = merged.posts
+            }
+            setPosts(nextItems)
+            afterRef.current = nextAfter
+            setAfter(nextAfter)
             feedCacheRef.current.set(feedKey, {
-              items: res.items,
+              items: nextItems,
               inboxItems: [],
-              after: res.after,
+              after: nextAfter,
               sourceTitle: res.sourceTitle,
               scrollTop: 0
             })
-            if (selectedIdRef.current && !res.items.some((p) => p.id === selectedIdRef.current)) {
+            if (selectedIdRef.current && !nextItems.some((p) => p.id === selectedIdRef.current)) {
               setSelectedPostId(null)
             }
             const scrollEl = document.querySelector('.mrga-feed-scroll')
@@ -606,7 +647,16 @@ export function App() {
             }
           } else {
             const prev = postsRef.current
+            const isSaved = cur.activeSection === 'saved'
             const next = mergeFeedPosts(prev, res.items)
+            if (isSaved && bridge.mergeSavedPage) {
+              void bridge
+                .mergeSavedPage(res.items, res.after, 'append')
+                .then((merged) => {
+                  savedIndexPostsRef.current = merged.posts
+                })
+                .catch(() => undefined)
+            }
             const prevIds = new Set(prev.map((p) => p.id))
             const gainedNew = res.items.some((item) => !prevIds.has(item.id))
             if (gainedNew) emptyAppendPagesRef.current = 0
@@ -738,6 +788,30 @@ export function App() {
     [setRateLimitDeadline]
   )
 
+  const recordOpenedThread = useCallback(
+    (post: Pick<RedditPost, 'id' | 'title' | 'subreddit' | 'permalink'>) => {
+      if (!post.permalink || !post.title) return
+      const nextSettings = recordRecentThread(stateRef.current.settings, {
+        id: post.id,
+        title: post.title,
+        subreddit: post.subreddit,
+        permalink: post.permalink
+      })
+      if (nextSettings === stateRef.current.settings) return
+      setState((prev) => ({
+        ...prev,
+        settings: recordRecentThread(prev.settings, {
+          id: post.id,
+          title: post.title,
+          subreddit: post.subreddit,
+          permalink: post.permalink
+        })
+      }))
+      window.mrga?.updateSettings({ recentThreads: nextSettings.recentThreads })
+    },
+    []
+  )
+
   const loadThread = useCallback(
     async (
       permalink: string,
@@ -764,6 +838,7 @@ export function App() {
           setCommentsDeferred(false)
           setActivePostId(cached.post.id)
           markPostRead(cached.post.id)
+          recordOpenedThread(cached.post)
           setActiveThread(cached)
           setThreadStatus('ready')
           setThreadError(null)
@@ -833,6 +908,7 @@ export function App() {
         } else {
           setActivePostId(res.post.id)
           markPostRead(res.post.id)
+          recordOpenedThread(res.post)
           setActiveThread(res)
           setThreadStatus('ready')
           setCommentsLoading(false)
@@ -853,7 +929,7 @@ export function App() {
         }
       }
     },
-    [markPostRead, setRateLimitDeadline]
+    [markPostRead, recordOpenedThread, setRateLimitDeadline]
   )
 
   const handleLoadDeferredComments = useCallback(
@@ -879,13 +955,14 @@ export function App() {
       setSelectedPostId(post.id)
       setActiveInboxItem(null)
       markPostRead(post.id)
+      recordOpenedThread(post)
       window.mrga?.openThread(post.permalink, post.title)
       void loadThread(post.permalink, commentSort, {
         seedPost: post,
         lazyComments: opts?.lazyComments
       })
     },
-    [commentSort, loadThread, markPostRead]
+    [commentSort, loadThread, markPostRead, recordOpenedThread]
   )
 
   const openThreadByPermalink = useCallback(
@@ -959,6 +1036,9 @@ export function App() {
           inboxFilter
         })
         if (isSameLocation) {
+          const now = Date.now()
+          if (now - lastRefreshAtRef.current < 150) return
+          lastRefreshAtRef.current = now
           const scrollEl = document.querySelector('.mrga-feed-scroll')
           if (scrollEl) scrollEl.scrollTop = 0
           feedCacheRef.current.delete(prevKey)
@@ -1397,7 +1477,17 @@ export function App() {
 
   const handleSavePost = useCallback(async (post: RedditPost, saved: boolean) => {
     const prevSaved = post.saved
+    if (saved) {
+      void window.mrga?.upsertSavedPost?.(post)
+    } else {
+      void window.mrga?.removeSavedPost?.(post.id)
+    }
     const revert = () => {
+      if (prevSaved) {
+        void window.mrga?.upsertSavedPost?.(post)
+      } else {
+        void window.mrga?.removeSavedPost?.(post.id)
+      }
       feedCacheRef.current.updatePost(post.id, (p) => ({ ...p, saved: prevSaved }))
       threadCacheRef.current.updatePost(post.id, (p) => ({ ...p, saved: prevSaved }))
       setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, saved: prevSaved } : p)))
@@ -1939,6 +2029,41 @@ export function App() {
         return
       }
       if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        modalRef.current === 'none' &&
+        !stateRef.current.authRequired &&
+        !stateRef.current.modernOverlayUrl
+      ) {
+        const digitMatch = event.code.match(/^Digit([1-9])$/)
+        const digit = digitMatch
+          ? Number.parseInt(digitMatch[1], 10)
+          : /^[1-9]$/.test(event.key)
+            ? Number.parseInt(event.key, 10)
+            : 0
+        if (digit >= 1 && digit <= 9) {
+          const fav = stateRef.current.settings.favorites[digit - 1]
+          if (fav) {
+            event.preventDefault()
+            if (event.repeat) return
+            const cur = stateRef.current
+            if (
+              cur.activeSubreddit?.toLowerCase() === fav.toLowerCase() &&
+              !cur.activeSection &&
+              !cur.activeQuery &&
+              !cur.activeCustomFeed &&
+              !cur.activeUser &&
+              !cur.activeFlair
+            ) {
+              return
+            }
+            handleSelectSubreddit(fav)
+            return
+          }
+        }
+      }
+      if (
         !editable &&
         (event.metaKey || event.ctrlKey) &&
         !event.shiftKey &&
@@ -2009,6 +2134,55 @@ export function App() {
         jumpThreadRootBranch(-1)
         return
       }
+      if (
+        key === 'm' &&
+        !event.defaultPrevented &&
+        !event.repeat &&
+        !event.shiftKey &&
+        !target?.closest?.('.mrga-video-player') &&
+        !(document.activeElement as HTMLElement | null)?.closest?.('.mrga-video-player')
+      ) {
+        event.preventDefault()
+        updateSettings({ videoMuted: !stateRef.current.settings.videoMuted })
+        return
+      }
+      if (
+        key === 't' &&
+        activePermalinkRef.current &&
+        !event.defaultPrevented &&
+        !event.repeat &&
+        !event.shiftKey &&
+        !document.fullscreenElement
+      ) {
+        event.preventDefault()
+        setTranslatePostNonce((n) => n + 1)
+        return
+      }
+      if (
+        key === 'l' &&
+        activePermalinkRef.current &&
+        !event.defaultPrevented &&
+        !event.repeat &&
+        !event.shiftKey &&
+        !document.fullscreenElement
+      ) {
+        event.preventDefault()
+        setLightboxRequestNonce((n) => n + 1)
+        return
+      }
+      if (
+        (key === '[' || key === ']') &&
+        activePermalinkRef.current &&
+        !event.defaultPrevented &&
+        !event.repeat &&
+        !event.shiftKey &&
+        !document.fullscreenElement
+      ) {
+        event.preventDefault()
+        const delta: -1 | 1 = key === '[' ? -1 : 1
+        setGalleryStepRequest((prev) => ({ nonce: (prev?.nonce ?? 0) + 1, delta }))
+        return
+      }
 
       const detailOpen = Boolean(activePermalinkRef.current || activeInboxItemRef.current)
       const activeEl = document.activeElement as HTMLElement | null
@@ -2017,7 +2191,53 @@ export function App() {
           activeEl?.closest?.('.mrga-thread-pane') ||
           lastInteractionInThreadRef.current
       )
+      const readerFocused =
+        inThread || (detailOpen && (isNarrowRef.current || stateRef.current.focusMode))
       const role = target?.getAttribute?.('role')
+
+      if (
+        (event.key === ' ' || event.code === 'Space') &&
+        readerFocused &&
+        detailOpen &&
+        !event.defaultPrevented &&
+        !document.fullscreenElement &&
+        target?.tagName !== 'BUTTON' &&
+        target?.tagName !== 'A' &&
+        !target?.closest?.('.mrga-video-player') &&
+        !activeEl?.closest?.('.mrga-video-player')
+      ) {
+        const scrollEl = document.querySelector<HTMLElement>('.mrga-thread-scroll')
+        if (scrollEl) {
+          event.preventDefault()
+          if (!event.shiftKey && commentsDeferredRef.current) {
+            handleLoadDeferredComments(false)
+          }
+          const page = Math.max(120, Math.round((scrollEl.clientHeight || 600) * 0.85))
+          scrollEl.scrollBy?.({ top: event.shiftKey ? -page : page, behavior: 'smooth' })
+          return
+        }
+      }
+      if (
+        (key === 'Home' || key === 'End') &&
+        readerFocused &&
+        detailOpen &&
+        !event.defaultPrevented &&
+        !document.fullscreenElement &&
+        role !== 'separator' &&
+        role !== 'slider' &&
+        !target?.closest?.('.mrga-video-player') &&
+        !activeEl?.closest?.('.mrga-video-player')
+      ) {
+        const scrollEl = document.querySelector<HTMLElement>('.mrga-thread-scroll')
+        if (scrollEl) {
+          event.preventDefault()
+          scrollEl.scrollTo?.({
+            top: key === 'Home' ? 0 : scrollEl.scrollHeight,
+            behavior: 'smooth'
+          })
+          return
+        }
+      }
 
       if (key === 'ArrowLeft' || key === 'ArrowRight') {
         if (
@@ -2231,7 +2451,7 @@ export function App() {
       window.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('mouseup', onMouseUp)
     }
-  }, [closeThread, handleGoBack, handleHidePost, handleLoadDeferredComments, handleLoadMore, handleSavePost, handleUndoHide, handleUnhidePost, handleVotePost, openPost, triggerRefresh, updateSettings])
+  }, [closeThread, handleGoBack, handleHidePost, handleLoadDeferredComments, handleLoadMore, handleSavePost, handleSelectSubreddit, handleUndoHide, handleUnhidePost, handleVotePost, openPost, triggerRefresh, updateSettings])
 
   useEffect(() => {
     if (!dragging) return
@@ -2396,6 +2616,9 @@ export function App() {
   const handleSignOut = useCallback(() => {
     threadCacheRef.current.clear()
     feedCacheRef.current.clear()
+    savedIndexLoadedRef.current = false
+    savedIndexPostsRef.current = []
+    savedIndexOwnerRef.current = null
     setModal('none')
     setPosts([])
     setInboxItems([])
@@ -2529,6 +2752,18 @@ export function App() {
     }, 1000)
     return () => window.clearInterval(id)
   }, [rateLimitedUntil])
+
+  useEffect(() => {
+    const owner = state.account.username?.trim().toLowerCase() ?? null
+    if (savedIndexOwnerRef.current === owner) return
+    if (savedIndexOwnerRef.current !== null) {
+      feedCacheRef.current.clear()
+      threadCacheRef.current.clear()
+    }
+    savedIndexOwnerRef.current = owner
+    savedIndexLoadedRef.current = false
+    savedIndexPostsRef.current = []
+  }, [state.account.username])
 
   const rateLimitRemainingSec =
     rateLimitedUntil > rateLimitNow
@@ -3069,6 +3304,9 @@ export function App() {
                       videoMuted={state.settings.videoMuted}
                       collapseAutoModerator={state.settings.collapseAutoModerator}
                       findRequestNonce={findRequestNonce}
+                      translatePostNonce={translatePostNonce}
+                      lightboxRequestNonce={lightboxRequestNonce}
+                      galleryStepRequest={galleryStepRequest}
                       isNarrow={isNarrow}
                       focusMode={state.focusMode}
                       mediaPaused={mediaPaused || inlineFeedVideoActive}
@@ -3116,6 +3354,7 @@ export function App() {
           subreddits={state.account.subreddits}
           customFeeds={state.account.customFeeds ?? []}
           recentSubreddits={state.settings.recentSubreddits}
+          recentThreads={state.settings.recentThreads}
           onSelectSubreddit={handleSelectSubreddit}
           onSelectCustomFeed={handleSelectCustomFeed}
           onSelectUser={handleSelectUser}

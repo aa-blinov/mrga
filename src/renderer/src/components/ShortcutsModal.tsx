@@ -27,6 +27,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { action: 'Open selected post', keys: ['Enter', 'O'], sep: '/' },
       { action: 'Upvote / Downvote selected post', keys: ['U', 'D'], sep: '/' },
       { action: 'Save / Hide selected post', keys: ['S', 'H'], sep: '/' },
+      { action: 'Toggle silent mode (mute videos)', keys: ['M'] },
       { action: 'Undo last hide', keys: ['Cmd/Ctrl+Z'] },
       { action: 'Refresh feed', keys: ['Cmd/Ctrl+R'] }
     ]
@@ -36,6 +37,11 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     rows: [
       { action: 'Find in comments', keys: ['Cmd/Ctrl+F'] },
       { action: 'Next / Previous top-level branch', keys: ['N', 'P'], sep: '/' },
+      { action: 'Page scroll down / up', keys: ['Space', 'Shift+Space'], sep: '/' },
+      { action: 'Scroll to top / bottom', keys: ['Home', 'End'], sep: '/' },
+      { action: 'Translate active post', keys: ['T'] },
+      { action: 'Open image / gallery fullscreen', keys: ['L'] },
+      { action: 'Gallery previous / next slide', keys: ['[', ']'], sep: '/' },
       { action: 'Lightbox zoom in / out / reset', keys: ['+', '-', '0'], sep: '/' },
       { action: 'Lightbox gallery navigation', keys: ['Left', 'Right'], sep: '/' }
     ]
@@ -44,6 +50,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: 'Navigation & Layout',
     rows: [
       { action: 'Quick switcher / URL jump', keys: ['Cmd/Ctrl+K', '/'], sep: 'or' },
+      { action: 'Jump to Favorite 1-9', keys: ['Cmd/Ctrl+1..9'] },
       { action: 'Switch focus between feed and reader', keys: ['Left', 'Right'], sep: '/' },
       { action: 'Back to previous feed', keys: ['Cmd+[', 'Alt+Left'], sep: '/' },
       { action: 'Toggle sidebar', keys: ['Cmd/Ctrl+B'] },

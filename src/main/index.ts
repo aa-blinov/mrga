@@ -101,6 +101,14 @@ function registerIpcHandlers(getVm: () => ViewManager | null): void {
   )
   ipcMain.handle(IPC.GET_TRANSLATION_CACHE, () => getVm()?.getTranslationCache())
   ipcMain.handle(IPC.CLEAR_TRANSLATION_CACHE, () => getVm()?.clearTranslationCache())
+  ipcMain.handle(IPC.GET_SAVED_INDEX, () => getVm()?.getSavedIndex())
+  ipcMain.handle(
+    IPC.MERGE_SAVED_PAGE,
+    (_e, items, after: string | null, mode: 'page1' | 'append') =>
+      getVm()?.mergeSavedPage(items, after, mode)
+  )
+  ipcMain.handle(IPC.UPSERT_SAVED_POST, (_e, post) => getVm()?.upsertSavedPost(post))
+  ipcMain.handle(IPC.REMOVE_SAVED_POST, (_e, postId: string) => getVm()?.removeSavedPost(postId))
   ipcMain.handle(IPC.TOGGLE_FAVORITE, (_e, sub: string) => getVm()?.toggleFavorite(sub))
   ipcMain.handle(IPC.TOGGLE_FOCUS_MODE, () => getVm()?.toggleFocusMode())
   ipcMain.handle(IPC.SET_OVERLAY_OPEN, (_e, open: boolean) => getVm()?.setOverlayOpen(open))

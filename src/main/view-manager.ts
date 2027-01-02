@@ -14,6 +14,7 @@ import type {
   FeedTimeRange,
   RedditComment,
   RedditCustomFeed,
+  RedditPost,
   RedgifsResolveResult,
   SaveMediaParams,
   SaveMediaResult,
@@ -26,6 +27,12 @@ import type {
   UserProfileResult,
   UserProfileTab
 } from '../core/reddit-types'
+import {
+  mergeSavedIndexPage,
+  removeSavedIndexState,
+  upsertSavedIndexState,
+  type SavedIndexState
+} from '../core/saved-index'
 import { sanitizeSavedFolders } from '../core/saved-organizer'
 import {
   normalizeSubredditName,
@@ -63,6 +70,12 @@ import {
 } from '../shared/ipc'
 import { copyImageToClipboard, saveMediaToDisk } from './media-actions'
 import { RedditService } from './reddit-service'
+import {
+  clearSavedIndexFile,
+  loadSavedIndexState,
+  saveSavedIndexStateAsync,
+  saveSavedIndexStateSync
+} from './saved-index-persistence'
 import { RedgifsResolver } from './redgifs-resolver'
 import {
   backupPersistedSettings,
@@ -123,6 +136,9 @@ export class ViewManager {
   private signInCheckTimer: ReturnType<typeof setTimeout> | null = null
   private settingsSaveTimer: ReturnType<typeof setTimeout> | null = null
   private settingsDirty = false
+  private savedIndex: SavedIndexState | null = null
+  private savedIndexSaveTimer: ReturnType<typeof setTimeout> | null = null
+  private savedIndexDirty = false
   private activeFeedAbort: AbortController | null = null
   private activeThreadAbort: AbortController | null = null
   private prefetchThreadAbort: AbortController | null = null
@@ -137,6 +153,24 @@ export class ViewManager {
     this.settings = loadPersistedSettings()
     if (this.settings.sidebarDefaultCollapsed) {
       this.settings = { ...this.settings, sidebarCollapsed: true }
+    }
+    const lastSession = this.settings.lastSession ?? null
+    if (lastSession) {
+      this.feedSort = lastSession.sort
+      this.feedTimeRange = lastSession.timeRange
+      if (lastSession.subreddit) {
+        this.activeSection = null
+        this.activeSubreddit = lastSession.subreddit
+        this.feedUrl = buildSubredditUrl(
+          lastSession.subreddit,
+          lastSession.sort === 'best' ? undefined : lastSession.sort,
+          'old.reddit.com'
+        )
+      } else if (lastSession.section) {
+        this.activeSection = lastSession.section
+        this.activeSubreddit = null
+        this.feedUrl = buildSectionUrl(lastSession.section, null, 'old.reddit.com')
+      }
     }
 
     this.cleanUA = sanitizeUserAgent(this.partitionSession.getUserAgent())
@@ -886,8 +920,97 @@ export class ViewManager {
     this.activeFlair = null
     this.thread = { url: null, title: '', status: 'empty', errorMessage: null }
     this.focusMode = false
+    if (this.savedIndexSaveTimer) {
+      clearTimeout(this.savedIndexSaveTimer)
+      this.savedIndexSaveTimer = null
+    }
+    this.savedIndex = null
+    this.savedIndexDirty = false
+    clearSavedIndexFile()
+    this.settings = { ...this.settings, recentThreads: [], lastSession: null }
+    this.flushSettingsSave()
+    savePersistedSettings(this.settings)
     this.updateBounds()
     this.emitState()
+  }
+
+  private ensureSavedIndex(): SavedIndexState {
+    const user = this.account.username?.trim().toLowerCase() ?? null
+    if (!this.savedIndex || this.savedIndex.username !== user) {
+      this.savedIndex = loadSavedIndexState(user)
+    }
+    return this.savedIndex
+  }
+
+  private scheduleSavedIndexSave(): void {
+    this.savedIndexDirty = true
+    if (this.savedIndexSaveTimer) clearTimeout(this.savedIndexSaveTimer)
+    this.savedIndexSaveTimer = setTimeout(() => {
+      this.savedIndexSaveTimer = null
+      if (!this.savedIndexDirty || !this.savedIndex) return
+      this.savedIndexDirty = false
+      void saveSavedIndexStateAsync(this.savedIndex)
+    }, 300)
+  }
+
+  private flushSavedIndexSave(): void {
+    if (this.savedIndexSaveTimer) {
+      clearTimeout(this.savedIndexSaveTimer)
+      this.savedIndexSaveTimer = null
+    }
+    if (!this.savedIndexDirty || !this.savedIndex) return
+    this.savedIndexDirty = false
+    saveSavedIndexStateSync(this.savedIndex)
+  }
+
+  public getSavedIndex(): SavedIndexState {
+    return this.ensureSavedIndex()
+  }
+
+  public mergeSavedPage(
+    items: RedditPost[],
+    after: string | null,
+    mode: 'page1' | 'append'
+  ): { posts: RedditPost[]; resumeAfter: string | null } {
+    const current = this.ensureSavedIndex()
+    const safeItems = Array.isArray(items) ? items : []
+    const safeMode = mode === 'append' ? 'append' : 'page1'
+    const result = mergeSavedIndexPage(current, safeItems, after ?? null, safeMode)
+    this.savedIndex = result.state
+    this.scheduleSavedIndexSave()
+    return { posts: result.state.posts, resumeAfter: result.resumeAfter }
+  }
+
+  public upsertSavedPost(post: RedditPost): void {
+    const current = this.ensureSavedIndex()
+    const next = upsertSavedIndexState(current, post)
+    if (next === current) return
+    this.savedIndex = next
+    this.scheduleSavedIndexSave()
+  }
+
+  public removeSavedPost(postId: string): void {
+    if (typeof postId !== 'string' || !postId.trim()) return
+    const current = this.ensureSavedIndex()
+    const next = removeSavedIndexState(current, postId)
+    if (next === current) return
+    this.savedIndex = next
+    this.scheduleSavedIndexSave()
+  }
+
+  private persistCurrentFeedSession(): void {
+    if (this.activeQuery || this.activeCustomFeed || this.activeUser) return
+    if (!this.activeSubreddit && !this.activeSection) return
+    this.settings = {
+      ...this.settings,
+      lastSession: {
+        section: this.activeSubreddit ? null : this.activeSection,
+        subreddit: this.activeSubreddit,
+        sort: this.feedSort,
+        timeRange: this.feedTimeRange
+      }
+    }
+    this.scheduleSettingsSave()
   }
 
   public navigateSection(section: NavSection): void {
@@ -900,6 +1023,7 @@ export class ViewManager {
     this.activeCustomFeed = null
     this.activeQuery = null
     this.activeUser = null
+    this.persistCurrentFeedSession()
     this.feedUrl = buildSectionUrl(section, this.account.username, 'old.reddit.com')
     this.updateBounds()
     this.emitState()
@@ -917,6 +1041,7 @@ export class ViewManager {
     const clean = subreddit.trim().replace(/^\/?r\//i, '').replace(/^\/+|\/+$/g, '').toLowerCase()
     this.activeSubreddit = clean || null
     this.settings = recordRecentSubreddit(this.settings, clean)
+    this.persistCurrentFeedSession()
     this.scheduleSettingsSave()
     this.feedUrl = buildSubredditUrl(
       clean,
@@ -991,11 +1116,13 @@ export class ViewManager {
 
   public setSort(sort: FeedSort): void {
     this.feedSort = sort
+    this.persistCurrentFeedSession()
     this.emitState()
   }
 
   public setTimeRange(range: FeedTimeRange): void {
     this.feedTimeRange = range
+    this.persistCurrentFeedSession()
     this.emitState()
   }
 
@@ -1361,6 +1488,7 @@ export class ViewManager {
   public dispose(): void {
     this.isDestroyed = true
     this.flushSettingsSave()
+    this.flushSavedIndexSave()
     this.activeFeedAbort?.abort()
     this.activeFeedAbort = null
     this.activeThreadAbort?.abort()

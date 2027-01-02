@@ -1826,4 +1826,256 @@ describe('App cold-start transient error recovery', () => {
     fireEvent.keyDown(window, { key: 'ArrowUp', code: 'ArrowUp' })
     expect(screen.getByRole('heading', { name: 'Focus post 1' })).toBeInTheDocument()
   })
+
+  it('supports Cmd/Ctrl+1..9 Favorites jump, M silent toggle, recent thread recording, and Saved index merge', async () => {
+    const p1 = {
+      id: 'sv1',
+      fullname: 't3_sv1',
+      title: 'Live saved post',
+      author: 'alice',
+      subreddit: 'rust',
+      score: 10,
+      numComments: 0,
+      createdUtc: Math.floor(Date.now() / 1000) - 300,
+      permalink: '/r/rust/comments/sv1/live/',
+      url: 'https://old.reddit.com/r/rust/comments/sv1/live/',
+      domain: 'self.rust',
+      isSelf: true,
+      selftext: 'Hello',
+      over18: false,
+      spoiler: false,
+      stickied: false,
+      saved: true,
+      likes: null,
+      thumbnailUrl: null,
+      flairText: null,
+      media: { kind: 'none' as const }
+    }
+    const oldSaved = { ...p1, id: 'sv0', fullname: 't3_sv0', title: 'Indexed older saved post', permalink: '/r/rust/comments/sv0/old/' }
+    const updateSettings = vi.fn((partial) => {
+      snap = { ...snap, settings: { ...snap.settings, ...partial } }
+      listener?.(snap)
+    })
+    const mergeSavedPage = vi.fn(async (items: typeof p1[]) => ({
+      posts: [...items, oldSaved],
+      resumeAfter: 'tail-cursor'
+    }))
+    const upsertSavedPost = vi.fn(async () => undefined)
+    const removeSavedPost = vi.fn(async () => undefined)
+    let snap: ShellStateSnapshot = {
+      ...createTransientSnapshot(),
+      account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: ['rust', 'linux'] },
+      settings: {
+        ...createTransientSnapshot().settings,
+        favorites: ['rust', 'linux'],
+        videoMuted: false
+      }
+    }
+    let listener: ((s: ShellStateSnapshot) => void) | null = null
+    const fetchFeed = vi.fn(async (req?: { section?: string | null; subreddit?: string | null }) => {
+      if (req?.section === 'saved') {
+        return { items: [p1], after: 'page2', sourceTitle: 'Saved' }
+      }
+      if (req?.subreddit === 'linux') {
+        return { items: [{ ...p1, id: 'lx1', title: 'Linux post', subreddit: 'linux' }], after: null, sourceTitle: 'r/linux' }
+      }
+      return { items: [p1], after: null, sourceTitle: 'Home' }
+    })
+    ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+      getState: vi.fn(async () => snap),
+      onStateUpdated: vi.fn((cb: (s: ShellStateSnapshot) => void) => {
+        listener = cb
+        return () => undefined
+      }),
+      onShellCommand: vi.fn(() => () => undefined),
+      fetchFeed,
+      fetchThread: vi.fn(async () => ({ post: p1, comments: [], sort: 'confidence' as const })),
+      getSavedIndex: vi.fn(async () => ({
+        version: 1 as const,
+        username: 'alice',
+        posts: [oldSaved],
+        tailCursor: 'tail-cursor',
+        complete: false
+      })),
+      mergeSavedPage,
+      upsertSavedPost,
+      removeSavedPost,
+      save: vi.fn(async () => ({ ok: true })),
+      openThread: vi.fn(),
+      navigateSubreddit: vi.fn(async (sub: string) => {
+        snap = { ...snap, activeSection: null, activeSubreddit: sub }
+        listener?.(snap)
+      }),
+      navigateSection: vi.fn(async (section) => {
+        snap = { ...snap, activeSection: section, activeSubreddit: null }
+        listener?.(snap)
+      }),
+      refreshFeed: vi.fn(),
+      updateSettings,
+      setOverlayOpen: vi.fn(),
+      setFocusMode: vi.fn()
+    } as unknown as MrgaBridge
+
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByRole('button', { name: 'Live saved post' })
+
+    // M toggles global silent mode, ignoring repeat and Shift+M
+    fireEvent.keyDown(window, { key: 'm', code: 'KeyM', repeat: true })
+    fireEvent.keyDown(window, { key: 'M', code: 'KeyM', shiftKey: true })
+    expect(updateSettings).not.toHaveBeenCalledWith(expect.objectContaining({ videoMuted: true }))
+    fireEvent.keyDown(window, { key: 'm', code: 'KeyM' })
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ videoMuted: true }))
+
+    // Opening post records recent thread once
+    await user.click(screen.getByRole('button', { name: 'Live saved post' }))
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recentThreads: [
+          expect.objectContaining({
+            id: 'sv1',
+            title: 'Live saved post',
+            subreddit: 'rust'
+          })
+        ]
+      })
+    )
+
+    // Cmd+2 jumps to 2nd favorite (r/linux); repeated Cmd+2 on active favorite makes 0 extra fetches
+    const callsBeforeFav = fetchFeed.mock.calls.length
+    fireEvent.keyDown(window, { key: '2', code: 'Digit2', metaKey: true })
+    expect(await screen.findByRole('button', { name: 'Linux post' })).toBeInTheDocument()
+    expect(fetchFeed).toHaveBeenCalledTimes(callsBeforeFav + 1)
+
+    fireEvent.keyDown(window, { key: '2', code: 'Digit2', metaKey: true, repeat: true })
+    fireEvent.keyDown(window, { key: '2', code: 'Digit2', metaKey: true })
+    expect(fetchFeed).toHaveBeenCalledTimes(callsBeforeFav + 1)
+
+    // Opening Saved merges via main-owned IPC and displays local saved index + live page
+    const savedNavBtn = screen
+      .getAllByRole('button', { name: 'Saved' })
+      .find((el) => el.classList.contains('mrga-nav-item'))!
+    await user.click(savedNavBtn)
+    expect(await screen.findByRole('button', { name: 'Indexed older saved post' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Live saved post' })).toBeInTheDocument()
+    expect(mergeSavedPage).toHaveBeenCalledWith([p1], 'page2', 'page1')
+  })
+
+  it('guards slow getSavedIndex navigation race and reverts only the failed save on overlap', async () => {
+    const mkPost = (id: string, title: string, saved = false) => ({
+      id,
+      fullname: `t3_${id}`,
+      title,
+      author: 'alice',
+      subreddit: 'rust',
+      score: 10,
+      numComments: 0,
+      createdUtc: Math.floor(Date.now() / 1000) - 300,
+      permalink: `/r/rust/comments/${id}/post/`,
+      url: `https://old.reddit.com/r/rust/comments/${id}/post/`,
+      domain: 'self.rust',
+      isSelf: true,
+      selftext: '',
+      over18: false,
+      spoiler: false,
+      stickied: false,
+      saved,
+      likes: null,
+      thumbnailUrl: null,
+      flairText: null,
+      media: { kind: 'none' as const }
+    })
+    const pA = mkPost('ovA', 'Overlap A', false)
+    const pB = mkPost('ovB', 'Overlap B', false)
+    const savedOld = mkPost('svOld', 'Stale saved post', true)
+
+    let resolveSlowIndex!: (v: {
+      version: 1
+      username: string
+      posts: (typeof pA)[]
+      tailCursor: null
+      complete: boolean
+    }) => void
+    const upsertSavedPost = vi.fn(async () => undefined)
+    const removeSavedPost = vi.fn(async () => undefined)
+    const save = vi.fn(async (fullname: string) => ({ ok: fullname !== 't3_ovA' }))
+
+    let snap: ShellStateSnapshot = {
+      ...createTransientSnapshot(),
+      account: { loggedIn: true, username: 'alice', unreadCount: 0, subreddits: ['linux'] }
+    }
+    let listener: ((s: ShellStateSnapshot) => void) | null = null
+
+    const fetchFeed = vi.fn(async (req?: { section?: string | null; subreddit?: string | null }) => {
+      if (req?.subreddit === 'linux') {
+        return { items: [mkPost('lx9', 'Linux arrived', false)], after: null, sourceTitle: 'r/linux' }
+      }
+      return { items: [pA, pB], after: null, sourceTitle: 'Home' }
+    })
+
+    ;(window as unknown as { mrga: MrgaBridge }).mrga = {
+      getState: vi.fn(async () => snap),
+      onStateUpdated: vi.fn((cb: (s: ShellStateSnapshot) => void) => {
+        listener = cb
+        return () => undefined
+      }),
+      onShellCommand: vi.fn(() => () => undefined),
+      fetchFeed,
+      getSavedIndex: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveSlowIndex = resolve
+          })
+      ),
+      upsertSavedPost,
+      removeSavedPost,
+      save,
+      openThread: vi.fn(),
+      navigateSubreddit: vi.fn(async (sub: string) => {
+        snap = { ...snap, activeSection: null, activeSubreddit: sub }
+        listener?.(snap)
+      }),
+      navigateSection: vi.fn(async (section) => {
+        snap = { ...snap, activeSection: section, activeSubreddit: null }
+        listener?.(snap)
+      }),
+      refreshFeed: vi.fn(),
+      updateSettings: vi.fn(),
+      setOverlayOpen: vi.fn(),
+      setFocusMode: vi.fn()
+    } as unknown as MrgaBridge
+
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByRole('button', { name: 'Overlap A' })
+
+    // Overlapping saves: A fails, B succeeds -> only A is removed from disk index
+    fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown' })
+    fireEvent.keyDown(window, { key: 's', code: 'KeyS' })
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ' })
+    fireEvent.keyDown(window, { key: 's', code: 'KeyS' })
+    await vi.waitFor(() => {
+      expect(upsertSavedPost).toHaveBeenCalledTimes(2)
+      expect(removeSavedPost).toHaveBeenCalledTimes(1)
+      expect(removeSavedPost).toHaveBeenCalledWith('ovA')
+    })
+
+    // Navigate to Saved (slow index read), then immediately switch to r/linux
+    const savedNav = screen
+      .getAllByRole('button', { name: 'Saved' })
+      .find((el) => el.classList.contains('mrga-nav-item'))!
+    await user.click(savedNav)
+    await user.click(screen.getByRole('button', { name: 'r/linux' }))
+    expect(await screen.findByRole('button', { name: 'Linux arrived' })).toBeInTheDocument()
+
+    resolveSlowIndex({
+      version: 1,
+      username: 'alice',
+      posts: [savedOld],
+      tailCursor: null,
+      complete: true
+    })
+    await Promise.resolve()
+    expect(screen.queryByRole('button', { name: 'Stale saved post' })).not.toBeInTheDocument()
+  })
 })

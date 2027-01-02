@@ -4017,3 +4017,56 @@ button.mrga-saved-folder-badge:hover {
   -webkit-user-select: none !important;
   cursor: col-resize !important;
 }
+
+.mrga-thread-pane {
+  position: relative;
+}
+
+.mrga-read-progress {
+  height: 2px;
+  width: 100%;
+  background: transparent;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.mrga-read-progress-bar {
+  height: 100%;
+  width: 100%;
+  background: var(--accent);
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  will-change: transform;
+}
+
+.mrga-back-to-top {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg-elevated);
+  border-color: var(--border-subtle);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.mrga-comments-header-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mrga-comments-header-controls .mrga-btn.is-translated {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mrga-switcher-thread-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

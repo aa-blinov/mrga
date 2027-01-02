@@ -175,13 +175,19 @@ export const Sidebar = memo(function Sidebar({
           {favorites.length > 0 && (
             <div className="mrga-nav-group">
               <h2 className="mrga-nav-heading">Favorites</h2>
-              {favorites.map((sub) => {
+              {favorites.map((sub, idx) => {
                 const isActive = activeSubreddit === sub && !activeCustomFeedPath
+                const modKey =
+                  typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
+                    ? 'Cmd'
+                    : 'Ctrl'
+                const shortcutHint = idx < 9 ? ` (${modKey}+${idx + 1})` : ''
                 return (
                   <div key={sub} className="mrga-nav-row">
                     <button
                       type="button"
                       className="mrga-nav-item"
+                      title={`r/${sub}${shortcutHint}`}
                       aria-current={isActive ? 'page' : undefined}
                       onClick={() => onSelectSubreddit(sub)}
                     >

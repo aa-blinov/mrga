@@ -114,7 +114,29 @@ export function Lightbox({
 
   useEffect(() => {
     if (!open) return
-    const blockedNavKeys = new Set(['j', 'k', 'n', 'p', 'u', 'd', 's', 'h', 'o', 'Enter', '/', '?', 'ArrowUp', 'ArrowDown'])
+    const blockedNavKeys = new Set([
+      'j',
+      'k',
+      'n',
+      'p',
+      'u',
+      'd',
+      's',
+      'h',
+      'o',
+      'm',
+      't',
+      'l',
+      '[',
+      ']',
+      'Home',
+      'End',
+      'Enter',
+      '/',
+      '?',
+      'ArrowUp',
+      'ArrowDown'
+    ])
     const onKeyDown = (event: KeyboardEvent) => {
       const key = resolveShortcutKey(event)
       if (key === 'Escape') {
@@ -141,6 +163,17 @@ export function Lightbox({
         event.preventDefault()
         event.stopImmediatePropagation()
         applyZoom(1)
+      } else if (event.key === ' ' || event.code === 'Space') {
+        if ((event.target as HTMLElement | null)?.tagName !== 'BUTTON') {
+          event.preventDefault()
+        }
+        event.stopImmediatePropagation()
+      } else if (
+        (event.metaKey || event.ctrlKey) &&
+        (/^Digit[1-9]$/.test(event.code) || /^[1-9]$/.test(event.key))
+      ) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
       } else if (!event.metaKey && !event.ctrlKey && !event.altKey && blockedNavKeys.has(key)) {
         event.preventDefault()
         event.stopImmediatePropagation()

@@ -4,6 +4,23 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.13] - 2027-01-02
+
+### Added
+
+- Full keyboard reading controls in Reader: `Space` / `Shift+Space` page scrolling (auto-loading deferred comments on first scroll down), `Home` / `End` jump to top/bottom, `T` to translate the active post, `M` to toggle global Silent mode, `L` to open image/gallery fullscreen (revealing blurred NSFW/Spoiler media first instead of bypassing blur), and `[` / `]` to step gallery slides inline.
+- `Cmd/Ctrl+1..9` shortcuts for the first 9 `Favorites` subreddits (with shortcut hints in Sidebar tooltips) and automatic last-session restore (`lastSession`: feed/subreddit, sort, time range) in `ViewManager` before initial fetch.
+- `Recent threads` history (up to 20 opened threads) inside `QuickSwitcher` (`Cmd/Ctrl+K`), searchable by title or subreddit (`r/sub` supported).
+- Batch `Translate top comments` button in `ThreadPane` (sequential local Bergamot WASM translation up to 25 visible top-level comments with `Stop` progress, already-in-language notice, and stale-edit protection).
+- Main-process-owned local `Saved` index (`saved-index.json`, up to 1,000 posts) with strict post/media/URL validation, overlap `tailCursor` resume, full `page1` reconciliation, debounced async persistence, sync flush on exit, and per-account isolation cleared on sign-out.
+- Reading progress strip under the Reader header (updated via `rAF` and `ResizeObserver`) and floating `Top` button after scrolling past `420px`.
+
+### Fixed
+
+- Prevented `Cmd/Ctrl+1..9` key repeat and redundant active-favorite triggers from sending unthrottled feed fetches, added 150ms throttling to same-location navigation, and blocked `M`, `T`, `L`, `[`, `]`, `Space`, `Home`, `End`, and `Cmd/Ctrl+1..9` while `Lightbox` is open.
+- Prevented stale nonce replay (`Lightbox`, translate, gallery step) when `ThreadPane` remounts, prevented `L` from bypassing NSFW/Spoiler blur, guarded `T`/`L`/`[`/`]`/`M` against key repeat, Shift variants, and fullscreen video, enabled `Space`/`Home`/`End` in narrow and focus modes, and fixed slow `getSavedIndex` navigation races and overlapping save rollback.
+- Deduplicated `recordRecentThread` writes (skipping IPC when the top entry is unchanged), moved IPC outside `setState` updaters, validated thread permalinks against `//host` and non-thread paths, and recorded `ThreadCache` hits in `Recent threads`.
+
 ## [1.1.12] - 2027-01-02
 
 ### Added

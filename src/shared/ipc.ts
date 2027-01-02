@@ -8,6 +8,7 @@ import type {
   InboxFilter,
   RedditComment,
   RedditCustomFeed,
+  RedditPost,
   RedgifsResolveResult,
   SaveMediaParams,
   SaveMediaResult,
@@ -20,6 +21,7 @@ import type {
   UserProfileResult,
   UserProfileTab
 } from '../core/reddit-types'
+import type { SavedIndexState } from '../core/saved-index'
 import type { MrgaSettings } from '../core/settings-store'
 import type { TranslationPair, TranslationTargetLang } from '../core/translation'
 import type { NavSection } from '../core/url-router'
@@ -133,6 +135,10 @@ export const IPC = {
   TRANSLATION_PROGRESS: 'mrga:translation-progress',
   GET_TRANSLATION_CACHE: 'mrga:get-translation-cache',
   CLEAR_TRANSLATION_CACHE: 'mrga:clear-translation-cache',
+  GET_SAVED_INDEX: 'mrga:get-saved-index',
+  MERGE_SAVED_PAGE: 'mrga:merge-saved-page',
+  UPSERT_SAVED_POST: 'mrga:upsert-saved-post',
+  REMOVE_SAVED_POST: 'mrga:remove-saved-post',
   TOGGLE_FAVORITE: 'mrga:toggle-favorite',
   TOGGLE_FOCUS_MODE: 'mrga:toggle-focus-mode',
   SET_OVERLAY_OPEN: 'mrga:set-overlay-open',
@@ -209,6 +215,14 @@ export interface MrgaBridge {
   onTranslationProgress: (callback: (event: TranslationProgressEvent) => void) => () => void
   getTranslationCache: () => Promise<TranslationCacheInfo>
   clearTranslationCache: () => Promise<{ ok: boolean; error?: string }>
+  getSavedIndex?: () => Promise<SavedIndexState>
+  mergeSavedPage?: (
+    items: RedditPost[],
+    after: string | null,
+    mode: 'page1' | 'append'
+  ) => Promise<{ posts: RedditPost[]; resumeAfter: string | null }>
+  upsertSavedPost?: (post: RedditPost) => Promise<void>
+  removeSavedPost?: (postId: string) => Promise<void>
   toggleFavorite: (subreddit: string) => Promise<void>
   toggleFocusMode: () => Promise<void>
   setOverlayOpen: (open: boolean) => Promise<void>

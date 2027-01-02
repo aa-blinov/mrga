@@ -53,6 +53,11 @@ const bridge: MrgaBridge = {
   },
   getTranslationCache: () => ipcRenderer.invoke(IPC.GET_TRANSLATION_CACHE),
   clearTranslationCache: () => ipcRenderer.invoke(IPC.CLEAR_TRANSLATION_CACHE),
+  getSavedIndex: () => ipcRenderer.invoke(IPC.GET_SAVED_INDEX),
+  mergeSavedPage: (items, after, mode) =>
+    ipcRenderer.invoke(IPC.MERGE_SAVED_PAGE, items, after, mode),
+  upsertSavedPost: (post) => ipcRenderer.invoke(IPC.UPSERT_SAVED_POST, post),
+  removeSavedPost: (postId) => ipcRenderer.invoke(IPC.REMOVE_SAVED_POST, postId),
   toggleFavorite: (subreddit) => ipcRenderer.invoke(IPC.TOGGLE_FAVORITE, subreddit),
   toggleFocusMode: () => ipcRenderer.invoke(IPC.TOGGLE_FOCUS_MODE),
   setOverlayOpen: (open) => ipcRenderer.invoke(IPC.SET_OVERLAY_OPEN, open),

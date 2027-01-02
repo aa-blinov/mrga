@@ -1186,4 +1186,141 @@ describe('ThreadPane', () => {
     expect(onLoadDeferredComments).toHaveBeenCalledTimes(2)
     expect(onLoadDeferredComments).toHaveBeenLastCalledWith(true)
   })
+
+  it('supports batch comment translation, keyboard gallery/lightbox/translate nonces, and back-to-top button', async () => {
+    const user = userEvent.setup()
+    const onTranslateText = vi.fn(async (text: string) => ({
+      ok: true,
+      translatedText: `RU:${text}`,
+      from: 'en' as const,
+      to: 'ru' as const
+    }))
+    const galleryPost: RedditPost = {
+      ...POST,
+      id: 'kb1',
+      media: {
+        kind: 'gallery',
+        items: [
+          { url: 'https://i.redd.it/one.jpg', fullUrl: 'https://i.redd.it/one.jpg' },
+          { url: 'https://i.redd.it/two.jpg', fullUrl: 'https://i.redd.it/two.jpg' }
+        ]
+      }
+    }
+
+    const { container, rerender } = render(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: galleryPost, comments: COMMENTS, sort: 'confidence' }}
+        onTranslateText={onTranslateText}
+      />
+    )
+
+    // Batch translate visible top-level comments and toggle back to original
+    await user.click(screen.getByRole('button', { name: 'Translate top comments' }))
+    expect(await screen.findByText(`RU:${COMMENTS[0].body}`)).toBeInTheDocument()
+
+    // Editing a comment hides stale batch translation
+    const editedComments = [{ ...COMMENTS[0], body: 'Edited comment body' }, ...COMMENTS.slice(1)]
+    rerender(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: galleryPost, comments: editedComments, sort: 'confidence' }}
+        onTranslateText={onTranslateText}
+      />
+    )
+    expect(screen.getByText('Edited comment body')).toBeInTheDocument()
+    expect(screen.queryByText(`RU:${COMMENTS[0].body}`)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Original comments' }))
+    expect(screen.getByText('Edited comment body')).toBeInTheDocument()
+
+    // Gallery step request advances slide from 1/2 to 2/2
+    expect(screen.getByText('1 / 2')).toBeInTheDocument()
+    rerender(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: galleryPost, comments: COMMENTS, sort: 'confidence' }}
+        galleryStepRequest={{ nonce: 1, delta: 1 }}
+        onTranslateText={onTranslateText}
+      />
+    )
+    expect(screen.getByText('2 / 2')).toBeInTheDocument()
+
+    // Lightbox request opens at active gallery slide
+    rerender(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: galleryPost, comments: COMMENTS, sort: 'confidence' }}
+        galleryStepRequest={{ nonce: 1, delta: 1 }}
+        lightboxRequestNonce={1}
+        onTranslateText={onTranslateText}
+      />
+    )
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: /close/i }))
+
+    // Translate post request translates post title
+    rerender(
+      <ThreadPane
+        {...baseProps}
+        thread={{ post: galleryPost, comments: COMMENTS, sort: 'confidence' }}
+        translatePostNonce={1}
+        onTranslateText={onTranslateText}
+      />
+    )
+    expect(await screen.findByText(`RU:${galleryPost.title}`)).toBeInTheDocument()
+
+    // Scroll progress bar exists and Back-to-top button appears after scrolling > 420px
+    expect(container.querySelector('.mrga-read-progress-bar')).not.toBeNull()
+    const scrollEl = container.querySelector('.mrga-thread-scroll') as HTMLDivElement
+    Object.defineProperty(scrollEl, 'scrollHeight', { value: 1200, configurable: true })
+    Object.defineProperty(scrollEl, 'clientHeight', { value: 400, configurable: true })
+    scrollEl.scrollTop = 500
+    const origRaf = window.requestAnimationFrame
+    window.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      cb(0)
+      return 1
+    }
+    try {
+      fireEvent.scroll(scrollEl)
+      expect(screen.getByRole('button', { name: 'Scroll back to top' })).toBeInTheDocument()
+    } finally {
+      window.requestAnimationFrame = origRaf
+    }
+  })
+
+  it('does not replay non-zero nonces on remount and reveals blurred NSFW media on L without opening lightbox', () => {
+    const nsfwPost: RedditPost = {
+      ...POST,
+      id: 'nsfw1',
+      over18: true,
+      media: { kind: 'image', url: 'https://i.redd.it/nsfw.jpg', fullUrl: 'https://i.redd.it/nsfw.jpg' }
+    }
+    const { rerender } = render(
+      <ThreadPane
+        {...baseProps}
+        blurNsfw={true}
+        thread={{ post: nsfwPost, comments: [], sort: 'confidence' }}
+        lightboxRequestNonce={5}
+        translatePostNonce={3}
+      />
+    )
+    // Mounting with non-zero nonces must NOT replay Lightbox
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByText('Reveal media')).toBeInTheDocument()
+
+    // Incrementing lightboxRequestNonce on blurred NSFW media reveals it without opening Lightbox
+    rerender(
+      <ThreadPane
+        {...baseProps}
+        blurNsfw={true}
+        thread={{ post: nsfwPost, comments: [], sort: 'confidence' }}
+        lightboxRequestNonce={6}
+        translatePostNonce={3}
+      />
+    )
+    expect(screen.queryByText('Reveal media')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
 })
