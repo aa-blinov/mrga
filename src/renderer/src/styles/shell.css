@@ -2867,6 +2867,9 @@ body:has(.mrga-modal-backdrop:not([data-state='closing']), .mrga-drawer-backdrop
 .mrga-post-row.is-read .mrga-post-title-btn {
   color: var(--text-secondary);
   font-weight: 450;
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-secondary) 52%, transparent);
+  text-decoration-thickness: 1px;
 }
 
 .mrga-post-row.is-read:not(.is-active):not(:hover) .mrga-post-title-btn {
@@ -2883,24 +2886,6 @@ body:has(.mrga-modal-backdrop:not([data-state='closing']), .mrga-drawer-backdrop
   opacity: 0.56;
   filter: saturate(0.55);
   transition: opacity 140ms ease, filter 140ms ease;
-}
-
-.mrga-read-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 6px;
-  border-radius: var(--radius-badge);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-sidebar);
-  color: var(--text-secondary);
-  font-size: calc(10.5px * var(--effective-scale));
-  font-weight: 500;
-  line-height: 1.3;
-}
-
-.mrga-post-row.is-active .mrga-read-pill {
-  border-color: var(--border-strong);
 }
 
 .mrga-post-thumb-btn.is-blurred .mrga-post-thumb {

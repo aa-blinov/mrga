@@ -14,7 +14,6 @@ import type { DensityMode, FeedPreviewMode } from '@core/settings-store'
 import { UNTAGGED_SAVED_FOLDER, validateSavedFolderName } from '@core/saved-organizer'
 import {
   IconArrowLeft,
-  IconCheck,
   IconCheckCheck,
   IconClose,
   IconEye,
@@ -699,12 +698,6 @@ const FeedPostRow = memo(function FeedPostRow({
                 <span>{folder}</span>
               </button>
             ))}
-          {isRead && !isHiddenSection && (
-            <span className="mrga-read-pill" aria-label="Read">
-              <IconCheck width={10} height={10} />
-              <span>Read</span>
-            </span>
-          )}
         </div>
 
         {fullPreview && fullPreview.kind === 'video' ? (

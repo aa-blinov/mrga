@@ -858,7 +858,7 @@ describe('FeedPane', () => {
     expect(excerpt?.textContent).not.toContain('preview.redd.it')
   })
 
-  it('shows Read pill and is-read class on read posts except in hidden section', () => {
+  it('marks read posts with is-read class without rendering a Read pill', () => {
     const unreadPost: RedditPost = {
       ...SAMPLE_POST,
       id: 'unread_p',
@@ -883,7 +883,7 @@ describe('FeedPane', () => {
     expect(unreadRow).not.toHaveClass('is-read')
     expect(unreadRow?.querySelector('.mrga-read-pill')).toBeNull()
     expect(readRow).toHaveClass('is-read')
-    expect(readRow?.querySelector('.mrga-read-pill')).toHaveTextContent('Read')
+    expect(readRow?.querySelector('.mrga-read-pill')).toBeNull()
 
     rerender(
       <FeedPane
