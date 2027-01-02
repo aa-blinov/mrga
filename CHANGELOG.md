@@ -4,6 +4,12 @@ All notable changes to MRGA (Misha's Reddit Great Again) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.16] - 2027-01-03
+
+### Changed
+
+- Replaced the `Read` pill badge next to post flairs with a subtle `1px` strikethrough on read post titles.
+
 ## [1.1.15] - 2027-01-02
 
 ### Fixed
